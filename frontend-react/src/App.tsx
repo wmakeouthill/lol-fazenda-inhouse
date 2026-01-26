@@ -38,9 +38,8 @@ const NAV_ITEMS = [
 ] as const;
 
 function AppContent() {
-  const { currentView, isConnected, isInQueue, setView, modals, status } = useApp();
+  const { currentView, isInQueue, setView, modals, status } = useApp();
   const currentPlayer = useAuthStore((s) => s.currentPlayer);
-  const { isElectron } = useElectron();
 
   return (
     <S.AppContainer>

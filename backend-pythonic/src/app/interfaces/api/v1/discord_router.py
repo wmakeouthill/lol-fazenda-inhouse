@@ -171,6 +171,17 @@ async def get_discord_config(
     return _config_to_payload(config)
 
 
+@router.get("/users")
+async def get_discord_users(
+    link_repo: SQLAlchemyDiscordLolLinkRepository = Depends(get_discord_link_repository),
+):
+    """Retorna usuários vinculados ao Discord (ativos)."""
+    links = await link_repo.get_active_links()
+    return {
+        "users": [_link_to_payload(link) for link in links],
+    }
+
+
 @router.put("/config")
 async def update_discord_config(
     server_id: Optional[str] = None,
@@ -284,13 +295,12 @@ async def create_discord_link(
         )
 
     service = await _get_discord_runtime(config_repo)
-    service.add_link(
-        ExternalDiscordLolLink(
-            discord_id=cast(str, link.discord_id),
-            summoner_name=cast(str, link.summoner_name),
-            verified=cast(bool, link.verified),
-        )
+    external_link = ExternalDiscordLolLink(
+        cast(str, link.discord_id),
+        cast(str, link.summoner_name),
     )
+    external_link.verified = cast(bool, link.verified)
+    service.add_link(external_link)
 
     return _link_to_payload(link)
 

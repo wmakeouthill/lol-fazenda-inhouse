@@ -1,7 +1,5 @@
 // Match History Types
 
-import type { Match, Player } from '@/shared/types';
-
 export type MatchTab = 'riot' | 'custom';
 
 export interface MatchHistoryState {

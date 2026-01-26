@@ -52,7 +52,7 @@ export function useMatchLinking() {
         setCurrentSession({ ...session }); // Update state reference
 
         // Start monitoring
-        startGameMonitoring(sessionId);
+        startGameMonitoring();
 
         // Notify backend
         try {

@@ -6,15 +6,19 @@ Endpoints para gerenciamento da fila de matchmaking.
 
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Header, HTTPException, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
 
 from app.domain.schemas.queue_schema import (
     JoinQueueRequest,
     QueuePlayerInfo,
     QueueStatusResponse,
 )
-from app.interfaces.api.v1.dependencies.services import get_queue_service
+from app.interfaces.api.v1.dependencies.services import (
+    get_match_service,
+    get_queue_service,
+)
 from app.application.services.queue_service import QueueService
+from app.application.services.match_service import MatchService
 
 router = APIRouter(prefix="/queue")
 
@@ -156,3 +160,61 @@ async def force_sync_queue(
         "message": "Fila sincronizada",
         "removed_stale": removed,
     }
+
+
+@router.post(
+    "/refresh",
+    summary="Alias para sincronização da fila",
+    description="Compatibilidade com frontend legado.",
+)
+async def refresh_queue(
+    service: QueueService = Depends(get_queue_service),
+) -> dict:
+    """Alias de /force-sync para compatibilidade."""
+    removed = await service.cleanup_stale_entries()
+    return {
+        "success": True,
+        "message": "Fila sincronizada",
+        "removed_stale": removed,
+    }
+
+
+@router.get(
+    "/my-active-match",
+    summary="Busca partida ativa do jogador",
+    description="Retorna draft/jogo em andamento para restaurar estado do app.",
+)
+async def get_my_active_match(
+    summoner_name: Optional[str] = Query(None, alias="summonerName"),
+    x_summoner_name: Optional[str] = Header(None, alias="X-Summoner-Name"),
+    match_service: MatchService = Depends(get_match_service),
+):
+    """Retorna partida ativa do jogador, se existir."""
+    player_name = summoner_name or x_summoner_name
+    if not player_name:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="summonerName é obrigatório",
+        )
+
+    match = await match_service.get_current_match(player_name)
+    if not match:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Nenhuma partida ativa",
+        )
+
+    response = match.model_dump(by_alias=True)
+    pick_ban_data = match.pick_ban_data or {}
+    if isinstance(pick_ban_data, dict):
+        response.update(pick_ban_data)
+
+    response.setdefault("matchId", response.get("id"))
+    response.setdefault("team1", response.get("team1_players"))
+    response.setdefault("team2", response.get("team2_players"))
+
+    status_value = response.get("status")
+    if status_value is not None and hasattr(status_value, "value"):
+        response["status"] = status_value.value
+
+    return response

@@ -57,7 +57,7 @@ export function MatchFound() {
                 $declined={status === 'declined' || status === 'timeout'}
             >
                 <S.AcceptanceStatus $status={status as any}>
-                    {getAcceptanceIcon(status)}
+                    {getAcceptanceIcon(String(status))}
                 </S.AcceptanceStatus>
 
                 <S.PlayerAvatar>

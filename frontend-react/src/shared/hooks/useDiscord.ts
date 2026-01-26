@@ -2,13 +2,15 @@
 // Migrated from Angular DiscordIntegrationService logic
 
 import { useEffect, useCallback, useRef } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
-import { useDiscordStore, type DiscordUser } from '@/stores/discord.store';
+// import { useQueryClient } from '@tanstack/react-query';
+import { useDiscordStore } from '@/stores/discord.store';
+import { useAuthStore } from '@/stores/auth.store';
 import { api, type QueueUpdateEvent } from '@/shared/services/api';
 
 export function useDiscord() {
     const store = useDiscordStore();
-    const queryClient = useQueryClient();
+    // const queryClient = useQueryClient();
+    const { currentPlayer } = useAuthStore();
     const ListenersSetup = useRef(false);
 
     // Computed properties
@@ -18,7 +20,6 @@ export function useDiscord() {
 
     // Setup listeners
     useEffect(() => {
-        if (ListenersSetup.current || !window.electronAPI) return;
 
         ListenersSetup.current = true;
 
@@ -60,11 +61,11 @@ export function useDiscord() {
         if (!lcuData.gameName || !lcuData.tagLine) return false;
 
         // Localizar usuário Discord correspondente
-        const lcuFullName = `${lcuData.gameName}#${lcuData.tagLine}`;
+        const lcuFullName = `${lcuData.gameName} #${lcuData.tagLine} `;
 
         const matchingUser = store.users.find(user => {
             if (typeof user.linkedNickname === 'object' && user.linkedNickname.gameName) {
-                const discordFullName = `${user.linkedNickname.gameName}#${user.linkedNickname.tagLine}`;
+                const discordFullName = `${user.linkedNickname.gameName} #${user.linkedNickname.tagLine} `;
                 return discordFullName === lcuFullName;
             }
             return false;

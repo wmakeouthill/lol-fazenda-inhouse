@@ -21,7 +21,7 @@ from app.application.services.draft_service import get_draft_service
 from app.application.services.game_monitoring_service import get_game_monitoring_service
 from app.application.services.match_acceptance_service import get_match_acceptance_service
 from app.infrastructure.config.settings import settings
-from app.infrastructure.database.session import engine
+from app.infrastructure.database.session import AsyncSessionLocal, engine
 from app.infrastructure.external.champion_service import get_champion_service
 from app.infrastructure.tasks.base import get_task_manager
 from app.infrastructure.tasks.champion_refresh_task import ChampionRefreshTask
@@ -30,6 +30,7 @@ from app.infrastructure.tasks.draft_timeout_task import DraftTimeoutTask
 from app.infrastructure.tasks.game_monitoring_task import GameMonitoringTask
 from app.infrastructure.tasks.match_acceptance_timeout_task import MatchAcceptanceTimeoutTask
 from app.infrastructure.tasks.queue_broadcast_task import QueueBroadcastTask
+from app.application.services.database_seeder_service import DatabaseSeederService
 from app.interfaces.api.v1.routers import (
     admin_router,
     champion_router,
@@ -81,6 +82,13 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     # Verifica conexão com banco
     async with engine.connect() as connection:
         await connection.execute(text("SELECT 1"))
+
+    # Seed inicial (somente em desenvolvimento)
+    if settings.is_development:
+        async with AsyncSessionLocal() as session:
+            seeder = DatabaseSeederService(session)
+            await seeder.seed_settings()
+            await session.commit()
 
     # Registra e inicia background tasks
     task_manager = get_task_manager()

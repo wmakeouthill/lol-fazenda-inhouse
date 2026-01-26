@@ -39,10 +39,7 @@ export function Queue() {
         setShowLaneSelector, // Close handler needs this
         handleJoinClick,
         handleConfirmJoin,
-        handleLeaveClick,
-
-        // Helpers
-        checkPlayerOnDiscord
+        handleLeaveClick
     } = useQueue();
 
     const getLaneIcon = (laneId: string) => {

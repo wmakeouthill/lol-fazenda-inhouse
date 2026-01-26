@@ -7,10 +7,13 @@ Endpoints para gerenciamento de partidas.
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy import func, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.application.services.match_service import MatchService
 from app.application.services.match_vote_service import MatchVoteService
 from app.domain.enums.match_status import MatchStatus
+from app.domain.entities.match import Match
 from app.domain.schemas.match_schema import (
     MatchCreate,
     MatchHistory,
@@ -22,6 +25,7 @@ from app.interfaces.api.v1.dependencies.services import (
     get_match_service,
     get_vote_service,
 )
+from app.infrastructure.database.session import get_session
 
 router = APIRouter()
 
@@ -131,3 +135,53 @@ async def remake_match(
 ):
     """Solicita remake de uma partida."""
     return await service.remake(match_id)
+
+
+@router.get("/matches/custom/{summoner_name}")
+async def get_custom_matches(
+    summoner_name: str,
+    offset: int = Query(0, ge=0),
+    limit: int = Query(10, ge=1, le=100),
+    service: MatchService = Depends(get_match_service),
+    session: AsyncSession = Depends(get_session),
+):
+    """Retorna partidas customizadas do jogador (compatibilidade frontend)."""
+    matches = await service.get_player_matches(summoner_name, limit=offset + limit)
+    sliced = matches[offset:offset + limit]
+
+    count_result = await session.execute(
+        select(func.count()).select_from(Match).where(
+            or_(
+                Match.team1_players_json.contains(summoner_name),
+                Match.team2_players_json.contains(summoner_name),
+            )
+        )
+    )
+    total = count_result.scalar() or 0
+
+    return {
+        "success": True,
+        "matches": [m.model_dump(by_alias=True) for m in sliced],
+        "total": total,
+    }
+
+
+@router.get("/matches/custom/{summoner_name}/count")
+async def get_custom_matches_count(
+    summoner_name: str,
+    session: AsyncSession = Depends(get_session),
+):
+    """Retorna contagem de partidas customizadas do jogador."""
+    count_result = await session.execute(
+        select(func.count()).select_from(Match).where(
+            or_(
+                Match.team1_players_json.contains(summoner_name),
+                Match.team2_players_json.contains(summoner_name),
+            )
+        )
+    )
+    total = count_result.scalar() or 0
+    return {
+        "success": True,
+        "count": total,
+    }

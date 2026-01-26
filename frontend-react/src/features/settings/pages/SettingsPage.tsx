@@ -121,7 +121,7 @@ export function SettingsPage() {
 
                         <S.PlayerProfileCard>
                             <S.ProfileImage
-                                src={getProfileIconUrl(currentPlayer.profileIconId)}
+                                src={getProfileIconUrl(currentPlayer.profileIconId || 29)}
                                 onError={(e) => (e.currentTarget.src = getProfileIconUrl(29))}
                                 alt="Profile"
                             />

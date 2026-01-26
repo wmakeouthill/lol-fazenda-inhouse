@@ -150,7 +150,7 @@ class SpecialUserService:
                 value = await repo.get_value(LEGACY_SPECIAL_USERS_SETTING_KEY, "")
 
             if value:
-                users = set(u.strip() for u in value.split(",") if u.strip())
+                users = {u.strip() for u in value.split(",") if u.strip()}
                 # Atualiza cache
                 await memory_store.set(
                     SPECIAL_USERS_KEY,

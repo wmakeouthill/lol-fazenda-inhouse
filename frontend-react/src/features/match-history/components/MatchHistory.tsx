@@ -3,7 +3,7 @@
 
 import { useMatchHistory } from '../hooks/useMatchHistory';
 import * as S from './MatchHistory.styles';
-import { getChampionIconUrl, getItemIconUrl } from '@/shared/utils/assets'; // Need to ensure these exist or create them
+// import { getChampionIconUrl, getItemIconUrl } from '@/shared/utils/assets'; // Need to ensure these exist or create them
 
 // Helpers for assets (mock for now if update needed later)
 const getChampionImg = (name: string | number) => `https://ddragon.leagueoflegends.com/cdn/13.24.1/img/champion/${name}.png`;
@@ -24,11 +24,11 @@ export function MatchHistory() {
         currentPlayer
     } = useMatchHistory();
 
-    const getLaneIcon = (lane: string) => {
-        // Basic mapping, can be improved with real icons
-        const map: Record<string, string> = { TOP: '🛡️', JUNGLE: '🌲', MIDDLE: '⚡', BOTTOM: '🏹', SUPPORT: '💊' };
-        return map[lane] || '❓';
-    };
+    // const getLaneIcon = (lane: string) => {
+    //     // Basic mapping, can be improved with real icons
+    //     const map: Record<string, string> = { TOP: '🛡️', JUNGLE: '🌲', MIDDLE: '⚡', BOTTOM: '🏹', SUPPORT: '💊' };
+    //     return map[lane] || '❓';
+    // };
 
     const getTimeAgo = (date: Date | string) => {
         const d = new Date(date);

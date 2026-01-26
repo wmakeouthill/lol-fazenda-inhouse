@@ -15,7 +15,6 @@ interface UseAppReturn {
 
     // Computed
     isElectron: boolean;
-    isConnected: boolean;
     isInQueue: boolean;
     status: {
         backend: boolean;
@@ -40,7 +39,6 @@ export function useApp(): UseAppReturn {
 
     // Auth state
     const isElectron = useAuthStore((s) => s.isElectron);
-    const isConnected = useAuthStore((s) => s.isConnected);
 
     // Queue state
     const isInQueue = useQueueStore((s) => s.isInQueue);
@@ -63,7 +61,6 @@ export function useApp(): UseAppReturn {
     return {
         currentView,
         isElectron,
-        isConnected: backendConnected, // Legacy support
         isInQueue,
         status: {
             backend: backendConnected,

@@ -5,7 +5,7 @@ import { useQuery } from '@tanstack/react-query';
 import { MatchHistoryService } from '../services/match-history.service';
 import { useAuthStore } from '@/stores/auth.store';
 import type { MatchTab, MatchStats } from '../types';
-import type { Match } from '@/shared/types';
+// import type { Match } from '@/shared/types';
 
 export function useMatchHistory() {
     const { currentPlayer } = useAuthStore();
@@ -18,7 +18,7 @@ export function useMatchHistory() {
         data: lcuData,
         isLoading: isLoadingLCU,
         error: errorLCU,
-        refetch: refetchLCU
+        // refetch: refetchLCU
     } = useQuery({
         queryKey: ['matches', 'riot', page],
         queryFn: () => MatchHistoryService.getLCUMatches(page * 20, 20),
@@ -29,7 +29,7 @@ export function useMatchHistory() {
         data: customData,
         isLoading: isLoadingCustom,
         error: errorCustom,
-        refetch: refetchCustom
+        // refetch: refetchCustom
     } = useQuery({
         queryKey: ['matches', 'custom', currentPlayer?.displayName, page],
         queryFn: () => MatchHistoryService.getCustomMatches(
@@ -86,7 +86,7 @@ export function useMatchHistory() {
             totalAssists += match.playerStats?.assists || 0;
 
             // Champ
-            const champ = match.playerStats?.championName || 'Unknown';
+            const champ = match.playerStats?.champion || 'Unknown';
             championCounts[champ] = (championCounts[champ] || 0) + 1;
         });
 

@@ -4,6 +4,8 @@ Settings Router
 Endpoints para configurações administrativas.
 """
 
+import json
+
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel
 
@@ -44,6 +46,28 @@ async def list_settings(
         SettingResponse(key=item.key, value=item.value)
         for item in settings_list
     ]
+
+
+@router.get("/config/settings")
+async def get_config_settings(
+    setting_repo: SQLAlchemySettingRepository = Depends(get_setting_repository),
+):
+    """Retorna configurações no formato esperado pelo frontend legado."""
+    settings_list = await setting_repo.get_all(limit=500)
+    settings_map: dict[str, str | None] = {
+        item.key: item.value for item in settings_list
+    }
+
+    # Compatibilidade com chave especial
+    special_users_raw = (
+        settings_map.get("system.special_users")
+        or settings_map.get("special_users")
+        or ""
+    )
+    users = [u.strip() for u in special_users_raw.split(",") if u.strip()]
+    settings_map["special_users"] = json.dumps(users)
+
+    return {"settings": settings_map}
 
 
 @router.get("/settings/{key}", response_model=SettingResponse)

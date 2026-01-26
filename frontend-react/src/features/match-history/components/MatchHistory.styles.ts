@@ -3,12 +3,6 @@
 
 import styled, { css, keyframes } from 'styled-components';
 
-const pulse = keyframes`
-  0% { transform: scale(1); box-shadow: 0 0 0 0 rgba(52, 152, 219, 0.7); }
-  70% { transform: scale(1.01); box-shadow: 0 0 0 10px rgba(52, 152, 219, 0); }
-  100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(52, 152, 219, 0); }
-`;
-
 const glow = keyframes`
   from { box-shadow: 0 0 5px #ffd700, 0 0 10px #ffd700; }
   to { box-shadow: 0 0 15px #ffd700, 0 0 20px #ffd700; }

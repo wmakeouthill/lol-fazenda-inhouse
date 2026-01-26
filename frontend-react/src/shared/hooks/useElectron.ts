@@ -18,6 +18,15 @@ interface UseElectronReturn {
     isElectron: boolean;
     setupListeners: () => void;
     cleanup: () => void;
+    // Game Actions
+    acceptMatch: (matchData: any) => Promise<boolean>;
+    declineMatch: (matchData: any) => Promise<boolean>;
+    joinQueue: (queueData: any) => Promise<boolean>;
+    leaveQueue: (queueData: any) => Promise<boolean>;
+    pickChampion: (pickData: any) => Promise<boolean>;
+    banChampion: (banData: any) => Promise<boolean>;
+    confirmDraft: (draftData: any) => Promise<boolean>;
+    voteWinner: (voteData: any) => Promise<boolean>;
 }
 
 export function useElectron(): UseElectronReturn {

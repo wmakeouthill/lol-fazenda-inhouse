@@ -5,9 +5,8 @@ import { useState, useCallback, useEffect, useMemo } from 'react';
 import { useQueueStore } from '@/stores/queue.store';
 import { useAuthStore } from '@/stores/auth.store';
 import { useDiscord } from '@/shared/hooks/useDiscord';
-import { useLaneSelector } from './useLaneSelector';
 import type { QueuePreferences } from '@/shared/types';
-import type { QueuePlayerDisplay } from '../types/queue.types';
+// import type { QueuePlayerDisplay } from '../types/queue.types';
 
 export function useQueue() {
     const queueStatus = useQueueStore(s => s.queueStatus) || {
@@ -25,7 +24,7 @@ export function useQueue() {
         isConnected: isDiscordConnected,
         users: discordUsers,
         checkPlayerOnDiscord,
-        joinDiscordQueue // Hook-based join (if needed, but store handles it mostly)
+        // joinDiscordQueue // Hook-based join (if needed, but store handles it mostly)
     } = useDiscord();
 
     // Local state
@@ -104,18 +103,18 @@ export function useQueue() {
     }, [queueTimer]);
 
     // Combined players list for table
-    const displayPlayers = useMemo(() => {
-        if (activeTab === 'queue') {
-            // Only queue players
-            return queueStatus.playersInQueueList;
-        } else if (activeTab === 'lobby') {
-            // Only lobby users (mocking queue-like structure for table)
-            // This is tricky because table expects QueuePlayerDisplay.
-            // The original angular component had two separate tables for 'queue' and 'lobby/all'.
-            // We might want to expose both lists separately and let the component decide.
-        }
-        return queueStatus.playersInQueueList;
-    }, [activeTab, queueStatus.playersInQueueList, discordUsers]);
+    // const displayPlayers = useMemo(() => {
+    //     if (activeTab === 'queue') {
+    //         // Only queue players
+    //         return queueStatus.playersInQueueList;
+    //     } else if (activeTab === 'lobby') {
+    //         // Only lobby users (mocking queue-like structure for table)
+    //         // This is tricky because table expects QueuePlayerDisplay.
+    //         // The original angular component had two separate tables for 'queue' and 'lobby/all'.
+    //         // We might want to expose both lists separately and let the component decide.
+    //     }
+    //     return queueStatus.playersInQueueList;
+    // }, [activeTab, queueStatus.playersInQueueList, discordUsers]);
 
     // Handlers
     const handleJoinClick = useCallback(() => {

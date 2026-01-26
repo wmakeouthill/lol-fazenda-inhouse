@@ -4,7 +4,6 @@
 import { useAuthStore } from '@/stores/auth.store';
 import { useQueueStore } from '@/stores/queue.store';
 import { Dashboard } from '../../components';
-import { api } from '@/shared/services/api'; // For queue joining logic
 
 interface DashboardPageProps {
     onNavigate: (view: 'dashboard' | 'queue' | 'history' | 'leaderboard' | 'settings') => void;

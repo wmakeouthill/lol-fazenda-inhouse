@@ -1,9 +1,8 @@
 // Dashboard Hooks
 // Migrated from Angular dashboard.ts component logic
 
-import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { useEffect, useCallback, useMemo, useRef } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useAuthStore } from '@/stores/auth.store';
 import { api } from '@/shared/services/api';
 import type { Player, Match } from '@/shared/types';
 import type { DashboardStats, RankInfo, UseDashboardReturn } from '../types/dashboard.types';
@@ -109,80 +108,81 @@ export function useDashboard(player: Player | null): UseDashboardReturn {
     const recentMatches: Match[] = recentMatchesData || [];
 
     // Use stats calculation hook
-    winRate, totalGames, highestMMR,
+    const {
+        winRate, totalGames, highestMMR,
         currentStreak, streakType, todayWins, currentTip, getRankColor
-} = useDashboardStats(player, recentMatches);
+    } = useDashboardStats(player, recentMatches);
 
-// Override leaderboard position with fetched one
-const stats: DashboardStats = useMemo(() => ({
-    winRate,
-    totalGames,
-    leaderboardPosition,
-    highestMMR,
-    currentStreak,
-    streakType,
-    todayWins,
-    customMatchesCount,
-}), [winRate, totalGames, leaderboardPosition, highestMMR, currentStreak, streakType, todayWins, customMatchesCount]);
+    // Override leaderboard position with fetched one
+    const stats: DashboardStats = useMemo(() => ({
+        winRate,
+        totalGames,
+        leaderboardPosition,
+        highestMMR,
+        currentStreak,
+        streakType,
+        todayWins,
+        customMatchesCount,
+    }), [winRate, totalGames, leaderboardPosition, highestMMR, currentStreak, streakType, todayWins, customMatchesCount]);
 
-// Rank info
-const rankInfo: RankInfo = useMemo(() => {
-    const soloQueue = player?.rankedData?.soloQueue;
-    const flexQueue = player?.rankedData?.flexQueue;
-    const basicRank = player?.rank;
+    // Rank info
+    const rankInfo: RankInfo = useMemo(() => {
+        const soloQueue = player?.rankedData?.soloQueue;
+        const flexQueue = player?.rankedData?.flexQueue;
+        const basicRank = player?.rank;
 
-    const hasSoloRank = !!(soloQueue?.tier || basicRank?.tier);
-    const hasFlexRank = !!flexQueue?.tier;
+        const hasSoloRank = !!(soloQueue?.tier || basicRank?.tier);
+        const hasFlexRank = !!flexQueue?.tier;
 
-    let status = 'Unranked';
-    if (!hasSoloRank && !hasFlexRank) {
-        status = 'Unranked';
-    }
+        let status = 'Unranked';
+        if (!hasSoloRank && !hasFlexRank) {
+            status = 'Unranked';
+        }
+
+        return {
+            soloQueue: {
+                display: soloQueue
+                    ? `${soloQueue.tier} ${soloQueue.rank || 'IV'}`
+                    : basicRank
+                        ? (basicRank.display || `${basicRank.tier} ${basicRank.rank}`)
+                        : 'Unranked',
+                lp: soloQueue?.lp ?? basicRank?.lp ?? 0,
+                hasRank: hasSoloRank,
+            },
+            flexQueue: {
+                display: flexQueue
+                    ? `${flexQueue.tier} ${flexQueue.rank || 'IV'}`
+                    : 'Unranked',
+                lp: flexQueue?.lp ?? 0,
+                hasRank: hasFlexRank,
+            },
+            color: getRankColor(soloQueue?.tier || basicRank?.tier),
+            status,
+        };
+    }, [player, getRankColor]);
+
+    // Actions
+    const refreshData = useCallback(() => {
+        queryClient.invalidateQueries({ queryKey: ['dashboard-matches'] });
+        queryClient.invalidateQueries({ queryKey: ['custom-matches-count'] });
+        queryClient.invalidateQueries({ queryKey: ['leaderboard-position'] });
+    }, [queryClient]);
+
+    const loadRecentMatches = useCallback(() => {
+        refetchMatches();
+    }, [refetchMatches]);
 
     return {
-        soloQueue: {
-            display: soloQueue
-                ? `${soloQueue.tier} ${soloQueue.rank || 'IV'}`
-                : basicRank
-                    ? (basicRank.display || `${basicRank.tier} ${basicRank.rank}`)
-                    : 'Unranked',
-            lp: soloQueue?.lp ?? basicRank?.lp ?? 0,
-            hasRank: hasSoloRank,
-        },
-        flexQueue: {
-            display: flexQueue
-                ? `${flexQueue.tier} ${flexQueue.rank || 'IV'}`
-                : 'Unranked',
-            lp: flexQueue?.lp ?? 0,
-            hasRank: hasFlexRank,
-        },
-        color: getRankColor(soloQueue?.tier || basicRank?.tier),
-        status,
+        stats,
+        rankInfo,
+        recentMatches,
+        currentTip,
+        isLoadingMatches,
+        isLoadingCustomCount,
+        matchHistoryError: matchesError ? 'Erro ao carregar histórico' : null,
+        refreshData,
+        loadRecentMatches,
     };
-}, [player, getRankColor]);
-
-// Actions
-const refreshData = useCallback(() => {
-    queryClient.invalidateQueries({ queryKey: ['dashboard-matches'] });
-    queryClient.invalidateQueries({ queryKey: ['custom-matches-count'] });
-    queryClient.invalidateQueries({ queryKey: ['leaderboard-position'] });
-}, [queryClient]);
-
-const loadRecentMatches = useCallback(() => {
-    refetchMatches();
-}, [refetchMatches]);
-
-return {
-    stats,
-    rankInfo,
-    recentMatches,
-    currentTip,
-    isLoadingMatches,
-    isLoadingCustomCount,
-    matchHistoryError: matchesError ? 'Erro ao carregar histórico' : null,
-    refreshData,
-    loadRecentMatches,
-};
 }
 
 // Mock data generator

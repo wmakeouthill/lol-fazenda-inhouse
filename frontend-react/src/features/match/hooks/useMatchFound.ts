@@ -5,7 +5,7 @@ import { useMatchStore } from '@/stores/match.store';
 import { useAuthStore } from '@/stores/auth.store';
 import { useAudio } from '@/shared/hooks/useAudio';
 import { useElectron } from '@/shared/hooks/useElectron';
-import type { MatchFound, UnifiedTeamPlayer } from '@/shared/types'; // Assuming types exist
+import type { UnifiedTeamPlayer } from '@/shared/types'; // Assuming types exist
 
 export function useMatchFound() {
     const { currentMatch: matchData } = useMatchStore();

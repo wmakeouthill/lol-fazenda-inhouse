@@ -91,7 +91,7 @@ class DatabaseSeederService:
             # Sistema
             "system.maintenance_mode": "false",
             "system.max_queue_size": "50",
-            "system.special_users": "",
+            "system.special_users": "FZD Ratoso#fzd",
             
             # Rate limits
             "ratelimit.riot_api_per_second": "20",

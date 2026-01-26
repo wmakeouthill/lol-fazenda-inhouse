@@ -99,3 +99,31 @@ async def get_top_players(
 ):
     """Retorna ranking dos melhores jogadores."""
     return await service.get_rankings(sort_by=sort_by, limit=limit)
+
+
+@router.post("/player/refresh-by-display-name")
+async def refresh_player_by_display_name(
+    payload: dict,
+    service: PlayerService = Depends(get_player_service),
+):
+    """Compatibilidade: atualiza dados do jogador por Riot ID (gameName#tagLine)."""
+    display_name = payload.get("displayName") or payload.get("display_name")
+    if not display_name:
+        return {
+            "success": False,
+            "message": "displayName é obrigatório",
+        }
+
+    try:
+        player = await service.get_by_summoner_name(display_name)
+    except Exception:
+        return {
+            "success": False,
+            "message": "Jogador não encontrado",
+        }
+
+    return {
+        "success": True,
+        "data": player,
+        "message": "Dados do jogador retornados",
+    }
