@@ -1,0 +1,17 @@
+"""
+SQLAlchemy Base
+
+Base declarativa para todas as entidades.
+"""
+
+from sqlalchemy.orm import DeclarativeBase
+
+
+class Base(DeclarativeBase):
+    """
+    Base declarativa para entidades SQLAlchemy.
+    
+    Todas as entidades devem herdar desta classe.
+    """
+    
+    pass

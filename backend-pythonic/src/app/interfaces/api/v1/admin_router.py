@@ -1,0 +1,378 @@
+"""
+Admin Router
+
+Endpoints administrativos para gerenciamento do sistema.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import csv
+import io
+from pathlib import Path
+from typing import Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.application.services.match_service import MatchService
+from app.application.services.matchmaking_service import MatchmakingService, TeamAssignment
+from app.application.services.queue_service import QueueService
+from app.application.services.unified_log_service import LogLevel, get_unified_log_service
+from app.domain.entities.player import Player
+from app.infrastructure.cache import memory_store
+from app.infrastructure.config.settings import settings
+from app.infrastructure.database.session import get_session
+from app.infrastructure.repositories import (
+    SQLAlchemyEventInboxRepository,
+    SQLAlchemyPlayerRepository,
+    SQLAlchemySettingRepository,
+)
+from app.interfaces.api.v1.dependencies.services import (
+    get_event_inbox_repository,
+    get_match_service,
+    get_matchmaking_service,
+    get_player_repository,
+    get_queue_service,
+    get_setting_repository,
+)
+
+router = APIRouter()
+
+MATCH_TEAM_VALUES = {"blue": 1, "1": 1, "red": 2, "2": 2}
+
+
+# === System ===
+
+@router.get("/health/detailed")
+async def get_detailed_health(
+    session: AsyncSession = Depends(get_session),
+):
+    """Retorna health check detalhado com status de todos os serviços."""
+    db_status = "connected"
+    try:
+        await session.execute(text("SELECT 1"))
+    except Exception:
+        db_status = "error"
+
+    discord_status = "not_configured"
+    if settings.DISCORD_BOT_TOKEN:
+        discord_status = "configured"
+
+    lcu_status = "enabled" if settings.LCU_GATEWAY_ENABLED else "disabled"
+
+    return {
+        "status": "ok" if db_status == "connected" else "degraded",
+        "database": db_status,
+        "cache": "in_memory",
+        "discord": discord_status,
+        "lcu": lcu_status,
+    }
+
+
+@router.get("/settings")
+async def get_all_settings(
+    setting_repo: SQLAlchemySettingRepository = Depends(get_setting_repository),
+):
+    """Lista todas as configurações do sistema."""
+    settings_list = await setting_repo.get_all(limit=500)
+    return [
+        {
+            "key": s.key,
+            "value": s.value,
+        }
+        for s in settings_list
+    ]
+
+
+@router.put("/settings/{key}")
+async def update_setting(
+    key: str,
+    value: str,
+    setting_repo: SQLAlchemySettingRepository = Depends(get_setting_repository),
+):
+    """Atualiza uma configuração do sistema."""
+    updated = await setting_repo.set_value(key, value)
+    return {"key": updated.key, "value": updated.value}
+
+
+# === Cache ===
+
+@router.post("/cache/clear")
+async def clear_cache(pattern: Optional[str] = None):
+    """Limpa cache do Redis."""
+    cleared = await memory_store.clear(pattern or "*")
+    return {"cleared": cleared, "pattern": pattern or "*"}
+
+
+@router.get("/cache/stats")
+async def get_cache_stats():
+    """Retorna estatísticas do cache Redis."""
+    keys = await memory_store.keys("*")
+    sample = keys[:20]
+    return {
+        "backend": "in_memory",
+        "keys_count": len(keys),
+        "sample_keys": sample,
+    }
+
+
+# === Players ===
+
+@router.post("/players/import")
+async def import_players_from_csv(
+    file_path: str,
+    player_repo: SQLAlchemyPlayerRepository = Depends(get_player_repository),
+):
+    """Importa jogadores de um arquivo CSV."""
+    created = 0
+    updated = 0
+    content = await asyncio.to_thread(Path(file_path).read_text, encoding="utf-8")
+    reader = csv.DictReader(io.StringIO(content))
+    for row in reader:
+        summoner_name = (row.get("summoner_name") or row.get("summonerName") or "").strip()
+        if not summoner_name:
+            continue
+
+        existing = await player_repo.get_by_summoner_name(summoner_name)
+        custom_mmr = int(row.get("custom_mmr", row.get("customMmr", 1000)) or 1000)
+        custom_lp = int(row.get("custom_lp", row.get("customLp", 0)) or 0)
+        region = (row.get("region") or "br1").strip() or "br1"
+
+        if existing:
+            existing.custom_mmr = custom_mmr
+            existing.custom_lp = custom_lp
+            existing.region = region
+            await player_repo.update(existing)
+            updated += 1
+            continue
+
+        player = Player(
+            summoner_name=summoner_name,
+            custom_mmr=custom_mmr,
+            custom_lp=custom_lp,
+            region=region,
+        )
+        await player_repo.add(player)
+        created += 1
+
+    return {"created": created, "updated": updated}
+
+
+@router.post("/players/export")
+async def export_players_to_csv(
+    player_repo: SQLAlchemyPlayerRepository = Depends(get_player_repository),
+):
+    """Exporta jogadores para CSV."""
+    players = await player_repo.get_all(skip=0, limit=10000)
+    buffer = io.StringIO()
+    writer = csv.DictWriter(
+        buffer,
+        fieldnames=[
+            "summoner_name",
+            "region",
+            "custom_mmr",
+            "custom_lp",
+            "custom_wins",
+            "custom_losses",
+        ],
+    )
+    writer.writeheader()
+    for player in players:
+        writer.writerow(
+            {
+                "summoner_name": player.summoner_name,
+                "region": player.region,
+                "custom_mmr": player.custom_mmr,
+                "custom_lp": player.custom_lp,
+                "custom_wins": player.custom_wins,
+                "custom_losses": player.custom_losses,
+            }
+        )
+
+    return {"count": len(players), "csv": buffer.getvalue()}
+
+
+@router.post("/players/reset-all-stats")
+async def reset_all_player_stats(
+    confirm: bool = False,
+    player_repo: SQLAlchemyPlayerRepository = Depends(get_player_repository),
+):
+    """Reseta estatísticas de todos os jogadores (requer confirmação)."""
+    if not confirm:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Confirme com ?confirm=true",
+        )
+
+    processed = 0
+    page = 0
+    page_size = 200
+    while True:
+        players = await player_repo.get_all(skip=page * page_size, limit=page_size)
+        if not players:
+            break
+        for player in players:
+            player.custom_wins = 0
+            player.custom_losses = 0
+            player.custom_games_played = 0
+            player.custom_lp = 0
+            player.custom_mmr = 1000
+            player.custom_peak_mmr = 1000
+            player.avg_kills = 0.0
+            player.avg_deaths = 0.0
+            player.avg_assists = 0.0
+            player.kda_ratio = 0.0
+            await player_repo.update(player)
+            processed += 1
+        page += 1
+
+    return {"updated": processed}
+
+
+# === Matches ===
+
+@router.post("/matches/force-end/{match_id}")
+async def force_end_match(
+    match_id: int,
+    winner_team: Optional[str] = None,
+    match_service: MatchService = Depends(get_match_service),
+):
+    """Força o encerramento de uma partida."""
+    if winner_team is None:
+        return await match_service.cancel(match_id, reason="forced_end")
+
+    winner = MATCH_TEAM_VALUES.get(winner_team.lower())
+    if not winner:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="winner_team inválido (use blue/red/1/2)",
+        )
+
+    return await match_service.end_match(match_id, winner)
+
+
+@router.post("/matches/cleanup-stale")
+async def cleanup_stale_matches(
+    match_service: MatchService = Depends(get_match_service),
+):
+    """Limpa partidas travadas ou abandonadas."""
+    cleaned = await match_service.cleanup_stale()
+    return {"cleaned": cleaned}
+
+
+# === Queue ===
+
+@router.post("/queue/clear")
+async def clear_queue(
+    queue_service: QueueService = Depends(get_queue_service),
+):
+    """Limpa a fila de jogadores."""
+    cleared = await queue_service.clear_queue()
+    return {"cleared": cleared}
+
+
+@router.post("/queue/force-match")
+async def force_create_match(
+    summoner_names: list[str],
+    matchmaking_service: MatchmakingService = Depends(get_matchmaking_service),
+):
+    """Força criação de partida com jogadores específicos."""
+    if len(summoner_names) != 10:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Forneça exatamente 10 jogadores",
+        )
+
+    if len(set(summoner_names)) != 10:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Jogadores duplicados não são permitidos",
+        )
+
+    blue_team = TeamAssignment(
+        top=summoner_names[0],
+        jungle=summoner_names[1],
+        mid=summoner_names[2],
+        adc=summoner_names[3],
+        support=summoner_names[4],
+    )
+    red_team = TeamAssignment(
+        top=summoner_names[5],
+        jungle=summoner_names[6],
+        mid=summoner_names[7],
+        adc=summoner_names[8],
+        support=summoner_names[9],
+    )
+
+    match = await matchmaking_service.force_create_match(blue_team, red_team)
+    return {
+        "match_id": match.id,
+        "blue_team": blue_team.members,
+        "red_team": red_team.members,
+    }
+
+
+# === Logs ===
+
+@router.get("/logs")
+async def get_system_logs(
+    level: str = Query("INFO", pattern="^(DEBUG|INFO|WARNING|ERROR)$"),
+    limit: int = Query(100, ge=1, le=1000),
+):
+    """Retorna logs recentes do sistema."""
+    log_service = get_unified_log_service()
+    log_level = LogLevel(level.lower())
+    logs = await log_service.get_logs(level=log_level, limit=limit)
+    return [entry.to_dict() for entry in logs]
+
+
+@router.get("/events")
+async def get_event_inbox(
+    processed: Optional[bool] = None,
+    limit: int = Query(50, ge=1, le=200),
+    event_repo: SQLAlchemyEventInboxRepository = Depends(get_event_inbox_repository),
+):
+    """Lista eventos do inbox."""
+    if processed is None:
+        events = await event_repo.get_all(limit=limit)
+    elif processed is False:
+        events = await event_repo.get_unprocessed(limit=limit)
+    else:
+        events = await event_repo.get_all(limit=limit)
+        events = [e for e in events if e.processed is True]
+
+    return [
+        {
+            "id": event.id,
+            "event_id": event.event_id,
+            "event_type": event.event_type,
+            "match_id": event.match_id,
+            "backend_id": event.backend_id,
+            "payload": event.payload,
+            "processed": event.processed,
+            "timestamp": event.timestamp,
+        }
+        for event in events
+    ]
+
+
+# === Database ===
+
+@router.post("/db/backup")
+async def create_database_backup():
+    """Cria backup do banco de dados."""
+    raise HTTPException(
+        status_code=status.HTTP_501_NOT_IMPLEMENTED,
+        detail="Backup automático não implementado",
+    )
+
+
+@router.get("/db/stats")
+async def get_database_stats():
+    """Retorna estatísticas do banco de dados."""
+    raise HTTPException(
+        status_code=status.HTTP_501_NOT_IMPLEMENTED,
+        detail="Estatísticas do banco não implementadas",
+    )

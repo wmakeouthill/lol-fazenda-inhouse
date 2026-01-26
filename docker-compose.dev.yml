@@ -1,0 +1,181 @@
+version: "3.8"
+
+# =============================================================================
+# Docker Compose para DESENVOLVIMENTO LOCAL
+# Foco: Hot-reload, Debugging e Facilidade de Acesso
+#
+# Serviços:
+# - PostgreSQL: Banco de dados (porta 5432)
+# - Backend Python: FastAPI (porta 8080)
+# - Frontend Angular: Angular dev server (porta 4200)
+# - Frontend React: Vite dev server (porta 3000)
+# =============================================================================
+
+services:
+  # ========================================
+  # 🗄️ Banco de Dados PostgreSQL
+  # ========================================
+  postgres:
+    image: postgres:16-alpine
+    container_name: lol-matchmaking-postgres-dev
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_DB: ${POSTGRES_DB:-lol_matchmaking}
+    ports:
+      # ⚠️ Porta exposta para acesso via DBeaver/DataGrip (apenas DEV!)
+      - "5432:5432"
+    volumes:
+      - postgres_dev_data:/var/lib/postgresql/data
+      # Se houver scripts de inicialização, descomente:
+      # - ./backend-pythonic/migrations:/docker-entrypoint-initdb.d
+    networks:
+      - lol-dev-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres}"]
+      timeout: 20s
+      retries: 10
+      interval: 5s
+    restart: unless-stopped
+
+  # ========================================
+  # 🐍 Backend Python/FastAPI (Hot-Reload)
+  # ========================================
+  backend-python:
+    build:
+      context: ./backend-pythonic
+      dockerfile: Dockerfile.dev
+    container_name: lol-matchmaking-backend-python-dev
+    environment:
+      # Configuração do servidor
+      HOST: 0.0.0.0
+      PORT: 8080
+      DEBUG: "true"
+      ENVIRONMENT: development
+
+      # Configuração PostgreSQL
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-lol_matchmaking}
+
+      # CORS - Permitir ambos os frontends
+      CORS_ORIGINS: '["http://localhost:4200","http://localhost:3000"]'
+
+      # Acesso ao host (para LCU)
+      LCU_HOST: host.docker.internal
+
+      # Outras configurações do .env (raiz do projeto)
+      RIOT_API_KEY: ${RIOT_API_KEY:-}
+      DISCORD_BOT_TOKEN: ${DISCORD_BOT_TOKEN:-}
+      # NOTA: DISCORD_GUILD_ID e DISCORD_QUEUE_CHANNEL_ID são configurados
+      # na tela de configurações do app, não via .env
+      SECRET_KEY: ${SECRET_KEY:-dev-secret-key-change-in-production}
+    ports:
+      - "8080:8080" # API
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - lol-dev-network
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      # Hot-reload: Mapeia código-fonte para recarregamento automático
+      - ./backend-pythonic/src:/app/src
+      - ./backend-pythonic/pyproject.toml:/app/pyproject.toml:ro
+      # Migrations (necessário para Alembic)
+      - ./backend-pythonic/migrations:/app/migrations
+      - ./backend-pythonic/alembic.ini:/app/alembic.ini:ro
+      # Scripts
+      - ./backend-pythonic/scripts:/app/scripts
+      # Evita conflito de dependências entre host e container
+      - python_cache:/root/.cache
+    restart: unless-stopped
+    stdin_open: true
+    tty: true
+
+  # ========================================
+  # 🎨 Frontend Angular (Hot-Reload)
+  # ========================================
+  frontend-angular:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile.dev
+    container_name: lol-matchmaking-frontend-angular-dev
+    environment:
+      # Polling para compatibilidade com Windows
+      CHOKIDAR_USEPOLLING: "true"
+      WATCHPACK_POLLING: "true"
+      # Desabilitar prompt de analytics do Angular CLI (necessário para containers não-interativos)
+      NG_CLI_ANALYTICS: "ci"
+      # URL do backend (proxy)
+      API_URL: http://backend-python:8080
+    ports:
+      - "4200:4200" # Angular dev server
+    networks:
+      - lol-dev-network
+    volumes:
+      # Hot-reload: Mapeia código-fonte para recompilação automática
+      - ./frontend/src:/app/src
+      - ./frontend/angular.json:/app/angular.json:ro
+      - ./frontend/tsconfig.json:/app/tsconfig.json:ro
+      - ./frontend/tsconfig.app.json:/app/tsconfig.app.json:ro
+      - ./frontend/package.json:/app/package.json:ro
+      # Evita conflito de node_modules entre host e container
+      - frontend_angular_node_modules:/app/node_modules
+    depends_on:
+      - backend-python
+    restart: unless-stopped
+    stdin_open: true
+    tty: true
+
+  # ========================================
+  # ⚛️ Frontend React (Hot-Reload)
+  # ========================================
+  frontend-react:
+    build:
+      context: ./frontend-react
+      dockerfile: Dockerfile.dev
+    container_name: lol-matchmaking-frontend-react-dev
+    environment:
+      # Polling para compatibilidade com Windows
+      CHOKIDAR_USEPOLLING: "true"
+      WATCHPACK_POLLING: "true"
+      # URL do backend (proxy)
+      VITE_API_URL: http://backend-python:8080
+    ports:
+      - "3000:3000" # Vite dev server
+    networks:
+      - lol-dev-network
+    volumes:
+      # Hot-reload: Mapeia código-fonte para recompilação automática
+      - ./frontend-react/src:/app/src
+      - ./frontend-react/vite.config.ts:/app/vite.config.ts:ro
+      - ./frontend-react/tsconfig.json:/app/tsconfig.json:ro
+      - ./frontend-react/package.json:/app/package.json:ro
+      - ./frontend-react/index.html:/app/index.html:ro
+      # Evita conflito de node_modules entre host e container
+      - frontend_react_node_modules:/app/node_modules
+    depends_on:
+      - backend-python
+    restart: unless-stopped
+    stdin_open: true
+    tty: true
+
+# ========================================
+# 📦 Volumes
+# ========================================
+volumes:
+  postgres_dev_data:
+    driver: local
+  python_cache:
+    driver: local
+  frontend_angular_node_modules:
+    driver: local
+  frontend_react_node_modules:
+    driver: local
+
+# ========================================
+# 🌐 Rede
+# ========================================
+networks:
+  lol-dev-network:
+    driver: bridge

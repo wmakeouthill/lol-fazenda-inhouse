@@ -1,0 +1,95 @@
+"""
+Exception Handlers
+
+Handlers globais de exceções para respostas consistentes.
+"""
+
+from fastapi import FastAPI, Request, status
+from fastapi.responses import JSONResponse
+
+from app.domain.exceptions import (
+    DomainError,
+    NotFoundError,
+    ValidationError,
+    ConflictError,
+    UnauthorizedError,
+)
+
+
+def setup_exception_handlers(app: FastAPI) -> None:
+    """
+    Configura exception handlers globais.
+    
+    Args:
+        app: Instância do FastAPI
+    """
+    
+    @app.exception_handler(NotFoundError)
+    async def not_found_handler(request: Request, exc: NotFoundError) -> JSONResponse:
+        """Handler para recursos não encontrados."""
+        return JSONResponse(
+            status_code=status.HTTP_404_NOT_FOUND,
+            content={
+                "detail": exc.message,
+                "code": exc.code,
+            },
+        )
+    
+    @app.exception_handler(ValidationError)
+    async def validation_handler(request: Request, exc: ValidationError) -> JSONResponse:
+        """Handler para erros de validação de domínio."""
+        return JSONResponse(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            content={
+                "detail": exc.message,
+                "code": exc.code,
+                "field": exc.field if hasattr(exc, "field") else None,
+            },
+        )
+    
+    @app.exception_handler(ConflictError)
+    async def conflict_handler(request: Request, exc: ConflictError) -> JSONResponse:
+        """Handler para conflitos de estado."""
+        return JSONResponse(
+            status_code=status.HTTP_409_CONFLICT,
+            content={
+                "detail": exc.message,
+                "code": exc.code,
+            },
+        )
+    
+    @app.exception_handler(UnauthorizedError)
+    async def unauthorized_handler(request: Request, exc: UnauthorizedError) -> JSONResponse:
+        """Handler para erros de autorização."""
+        return JSONResponse(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            content={
+                "detail": exc.message,
+                "code": exc.code,
+            },
+        )
+    
+    @app.exception_handler(DomainError)
+    async def domain_error_handler(request: Request, exc: DomainError) -> JSONResponse:
+        """Handler genérico para erros de domínio."""
+        return JSONResponse(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            content={
+                "detail": exc.message,
+                "code": exc.code,
+            },
+        )
+    
+    @app.exception_handler(Exception)
+    async def generic_error_handler(request: Request, exc: Exception) -> JSONResponse:
+        """Handler para exceções não tratadas."""
+        # Log do erro (em produção, enviar para sistema de monitoramento)
+        print(f"Unhandled exception: {exc}")
+        
+        return JSONResponse(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            content={
+                "detail": "Erro interno do servidor",
+                "code": "INTERNAL_ERROR",
+            },
+        )

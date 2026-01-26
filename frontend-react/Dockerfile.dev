@@ -1,0 +1,24 @@
+# =============================================================================
+# Dockerfile para DESENVOLVIMENTO - React + Vite
+# Hot-reload via Vite HMR com polling para Windows
+# =============================================================================
+
+FROM node:22-alpine
+WORKDIR /app
+
+# Instalar dependências primeiro (cache layer)
+COPY package*.json ./
+RUN npm ci
+
+# Copiar código-fonte (será sobrescrito por volume em dev)
+COPY . .
+
+# Porta do dev server Vite
+EXPOSE 3000
+
+# Variáveis de ambiente para hot-reload no Windows
+ENV CHOKIDAR_USEPOLLING=true
+ENV WATCHPACK_POLLING=true
+
+# Rodar Vite dev server com host 0.0.0.0 para acessar fora do container
+CMD ["npm", "run", "dev", "--", "--host", "0.0.0.0"]

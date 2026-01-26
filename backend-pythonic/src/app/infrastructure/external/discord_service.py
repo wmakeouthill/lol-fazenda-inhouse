@@ -1,0 +1,1001 @@
+"""
+Discord Service - Integração com Discord via discord.py.
+
+Funcionalidades:
+- Bot Discord para gerenciar partidas
+- Monitoramento de canais de voz
+- Slash commands (/fila, /vincular, /status)
+- Mover jogadores para canais de time
+- Vinculação Discord ↔ LoL account
+
+Segue Clean Architecture e padrões Python 3.12+.
+"""
+
+import asyncio
+import logging
+from dataclasses import dataclass, field
+from datetime import datetime, UTC
+from enum import Enum
+from typing import Protocol, Callable, Any, cast
+
+try:
+    import discord
+    from discord import app_commands
+    from discord.ext import commands
+    DISCORD_AVAILABLE = True
+except ImportError:
+    DISCORD_AVAILABLE = False
+    discord = cast(Any, None)
+    app_commands = cast(Any, None)
+    commands = cast(Any, None)
+
+from app.domain.exceptions import DiscordError
+from app.infrastructure.external.riot_api_service import get_riot_api_service
+
+logger = logging.getLogger(__name__)
+
+BOT_NOT_CONNECTED = "Bot não está conectado"
+
+
+# ============================================================================
+# DATACLASSES
+# ============================================================================
+
+@dataclass(frozen=True, slots=True)
+class DiscordUser:
+    """Usuário do Discord."""
+    id: str
+    username: str
+    display_name: str
+    avatar_url: str | None = None
+    discriminator: str = "0"
+
+
+@dataclass(frozen=True, slots=True)
+class VoiceChannelInfo:
+    """Informações de um canal de voz."""
+    id: str
+    name: str
+    guild_id: str
+    member_count: int
+    members: list[DiscordUser] = field(default_factory=list)
+
+
+@dataclass(frozen=True, slots=True)
+class GuildInfo:
+    """Informações de um servidor Discord."""
+    id: str
+    name: str
+    icon_url: str | None = None
+    member_count: int = 0
+
+
+@dataclass(slots=True)
+class DiscordConfig:
+    """Configuração do bot para um servidor."""
+    guild_id: str
+    lobby_voice_channel_id: str | None = None
+    blue_team_channel_id: str | None = None
+    red_team_channel_id: str | None = None
+    notification_channel_id: str | None = None
+    admin_role_id: str | None = None
+
+
+@dataclass(slots=True)
+class DiscordLolLink:
+    """Vinculação entre conta Discord e conta LoL."""
+    discord_id: str
+    summoner_name: str
+    puuid: str | None = None
+    linked_at: datetime = field(default_factory=lambda: datetime.now(UTC))
+    verified: bool = False
+
+
+class BotStatus(str, Enum):
+    """Status do bot Discord."""
+    DISCONNECTED = "disconnected"
+    CONNECTING = "connecting"
+    CONNECTED = "connected"
+    ERROR = "error"
+
+
+# ============================================================================
+# PROTOCOLS
+# ============================================================================
+
+class DiscordEventHandler(Protocol):
+    """Interface para handlers de eventos Discord."""
+    
+    async def on_voice_state_update(
+        self,
+        user_id: str,
+        before_channel_id: str | None,
+        after_channel_id: str | None
+    ) -> None:
+        """Chamado quando usuário entra/sai de canal de voz."""
+        ...
+    
+    async def on_member_join(self, user: DiscordUser, guild_id: str) -> None:
+        """Chamado quando membro entra no servidor."""
+        ...
+
+
+# ============================================================================
+# DISCORD SERVICE
+# ============================================================================
+
+class DiscordService:
+    """
+    Serviço de integração com Discord.
+    
+    Gerencia o bot Discord para:
+    - Monitorar canais de voz
+    - Executar slash commands
+    - Mover jogadores entre canais
+    - Vincular contas Discord ↔ LoL
+    """
+    
+    def __init__(
+        self,
+        bot_token: str,
+        guild_configs: dict[str, DiscordConfig] | None = None
+    ):
+        if not DISCORD_AVAILABLE:
+            raise DiscordError("discord.py não está instalado. Execute: pip install discord.py")
+        
+        self._token = bot_token
+        self._guild_configs = guild_configs or {}
+        self._links: dict[str, DiscordLolLink] = {}  # discord_id -> link
+        self._status = BotStatus.DISCONNECTED
+        self._bot: Any | None = None
+        self._bot_task: asyncio.Task | None = None
+        self._event_handlers: list[DiscordEventHandler] = []
+        self._lock = asyncio.Lock()
+        self._ready_event = asyncio.Event()
+        
+        # Callbacks para eventos customizados
+        self._on_queue_join_callback: Callable[[str, str], Any] | None = None
+        self._on_queue_leave_callback: Callable[[str], Any] | None = None
+
+    def _require_bot(self) -> Any:
+        """Retorna bot configurado ou lança erro."""
+        if not self._bot:
+            raise DiscordError("Bot não inicializado")
+        return self._bot
+    
+    # ------------------------------------------------------------------------
+    # LIFECYCLE
+    # ------------------------------------------------------------------------
+    
+    async def start(self) -> None:
+        """Inicia o bot Discord."""
+        async with self._lock:
+            if self._status == BotStatus.CONNECTED:
+                return
+            
+            self._status = BotStatus.CONNECTING
+            
+            try:
+                # Configurar intents
+                intents = discord.Intents.default()
+                intents.message_content = True
+                intents.voice_states = True
+                intents.guilds = True
+                intents.members = True
+                
+                # Criar bot
+                self._bot = commands.Bot(
+                    command_prefix="!",
+                    intents=intents,
+                    help_command=None
+                )
+                
+                # Registrar eventos
+                self._setup_events()
+                
+                # Registrar slash commands
+                self._setup_commands()
+                
+                # Iniciar em background
+                self._bot_task = asyncio.create_task(self._run_bot())
+                
+                # Aguardar conexão (timeout 30s)
+                try:
+                    await asyncio.wait_for(self._ready_event.wait(), timeout=30.0)
+                    self._status = BotStatus.CONNECTED
+                    logger.info("Bot Discord conectado com sucesso")
+                except asyncio.TimeoutError:
+                    self._status = BotStatus.ERROR
+                    raise DiscordError("Timeout ao conectar bot Discord")
+                    
+            except Exception as e:
+                self._status = BotStatus.ERROR
+                logger.error(f"Erro ao iniciar bot Discord: {e}")
+                raise DiscordError(f"Erro ao iniciar bot: {e}") from e
+    
+    async def stop(self) -> None:
+        """Para o bot Discord."""
+        async with self._lock:
+            if self._bot and not self._bot.is_closed():
+                await self._bot.close()
+            self._status = BotStatus.DISCONNECTED
+            self._ready_event.clear()
+            logger.info("Bot Discord desconectado")
+    
+    async def _run_bot(self) -> None:
+        """Executa o bot (bloqueante)."""
+        try:
+            bot = self._require_bot()
+            await bot.start(self._token)
+        except Exception as e:
+            logger.error(f"Bot Discord encerrou com erro: {e}")
+            self._status = BotStatus.ERROR
+    
+    # ------------------------------------------------------------------------
+    # EVENT SETUP
+    # ------------------------------------------------------------------------
+    
+    def _setup_events(self) -> None:
+        """Configura event handlers do bot."""
+        bot = self._require_bot()
+
+        @bot.event
+        async def on_ready():
+            await self._handle_ready()
+
+        @bot.event
+        async def on_voice_state_update(
+            member: Any,
+            before: Any,
+            after: Any
+        ):
+            await self._handle_voice_state_update(member, before, after)
+
+    async def _handle_ready(self) -> None:
+        """Handler para evento on_ready."""
+        bot = self._require_bot()
+        logger.info(f"Bot logado como {bot.user}")
+        try:
+            synced = await bot.tree.sync()
+            logger.info(f"Sincronizados {len(synced)} slash commands")
+        except Exception as e:
+            logger.error(f"Erro ao sincronizar commands: {e}")
+        self._ready_event.set()
+
+    async def _handle_voice_state_update(
+        self,
+        member: Any,
+        before: Any,
+        after: Any,
+    ) -> None:
+        """Handler para entrada/saída de canal de voz."""
+        before_id = str(before.channel.id) if before.channel else None
+        after_id = str(after.channel.id) if after.channel else None
+        await self._notify_voice_handlers(member, before_id, after_id)
+        await self._handle_lobby_transitions(member, before_id, after_id)
+
+    async def _notify_voice_handlers(
+        self,
+        member: Any,
+        before_id: str | None,
+        after_id: str | None,
+    ) -> None:
+        for handler in self._event_handlers:
+            try:
+                await handler.on_voice_state_update(
+                    str(member.id),
+                    before_id,
+                    after_id,
+                )
+            except Exception as e:
+                logger.error(f"Erro em handler de voice_state: {e}")
+
+    async def _handle_lobby_transitions(
+        self,
+        member: Any,
+        before_id: str | None,
+        after_id: str | None,
+    ) -> None:
+        guild_config = self._guild_configs.get(str(member.guild.id))
+        if not guild_config:
+            return
+
+        lobby_channel_id = guild_config.lobby_voice_channel_id
+        if not lobby_channel_id:
+            return
+
+        if after_id == lobby_channel_id:
+            await self._handle_lobby_join(member)
+            return
+
+        if before_id == lobby_channel_id and after_id != lobby_channel_id:
+            await self._handle_lobby_leave(member)
+
+    async def _handle_lobby_join(self, member: Any) -> None:
+        if not self._on_queue_join_callback:
+            return
+        link = self._links.get(str(member.id))
+        if link:
+            await self._on_queue_join_callback(link.summoner_name, str(member.id))
+
+    async def _handle_lobby_leave(self, member: Any) -> None:
+        if self._on_queue_leave_callback:
+            await self._on_queue_leave_callback(str(member.id))
+    
+    def _setup_commands(self) -> None:
+        """Registra slash commands."""
+        bot = self._require_bot()
+
+        @bot.tree.command(name="fila", description="Entrar/sair da fila de partidas")
+        async def fila_command(interaction: Any):
+            link = self._links.get(str(interaction.user.id))
+            if not link:
+                await interaction.response.send_message(
+                    "❌ Você precisa vincular sua conta LoL primeiro. Use `/vincular`",
+                    ephemeral=True
+                )
+                return
+            
+            if self._on_queue_join_callback:
+                await self._on_queue_join_callback(link.summoner_name, str(interaction.user.id))
+                await interaction.response.send_message(
+                    f"✅ {link.summoner_name} entrou na fila!",
+                    ephemeral=False
+                )
+                return
+
+            await interaction.response.send_message(
+                "✅ Fila registrada no Discord. Integração de fila indisponível.",
+                ephemeral=True,
+            )
+        
+        @bot.tree.command(name="vincular", description="Vincular conta LoL")
+        @app_commands.describe(summoner="Nome de invocador (ex: Faker)")
+        async def vincular_command(interaction: Any, summoner: str):
+            discord_id = str(interaction.user.id)
+
+            verified = False
+            try:
+                riot_service = get_riot_api_service()
+                verified = await riot_service.get_summoner_by_name(summoner) is not None
+            except Exception as exc:
+                logger.warning("Falha ao verificar summoner via Riot API: %s", exc)
+
+            link = DiscordLolLink(
+                discord_id=discord_id,
+                summoner_name=summoner,
+                verified=verified,
+            )
+            self._links[discord_id] = link
+            
+            await interaction.response.send_message(
+                f"✅ Conta vinculada: **{summoner}**\n"
+                f"{'✅ Verificado com sucesso.' if verified else '⚠️ Verificação pendente.'}",
+                ephemeral=True
+            )
+        
+        @bot.tree.command(name="status", description="Ver status da fila")
+        async def status_command(interaction: Any):
+            await interaction.response.send_message(
+                "📊 **Status da Fila**\n"
+                "Status indisponível no momento.",
+                ephemeral=True,
+            )
+        
+        @bot.tree.command(name="perfil", description="Ver seu perfil")
+        async def perfil_command(interaction: Any):
+            link = self._links.get(str(interaction.user.id))
+            if not link:
+                await interaction.response.send_message(
+                    "❌ Conta não vinculada. Use `/vincular`",
+                    ephemeral=True
+                )
+                return
+            
+            embed = discord.Embed(
+                title=f"🎮 {link.summoner_name}",
+                color=discord.Color.blue()
+            )
+            embed.add_field(name="Verificado", value="✅" if link.verified else "❌")
+            embed.add_field(name="Vinculado em", value=link.linked_at.strftime("%d/%m/%Y"))
+            embed.set_thumbnail(url=interaction.user.display_avatar.url)
+            
+            await interaction.response.send_message(embed=embed, ephemeral=True)
+    
+    # ------------------------------------------------------------------------
+    # VOICE CHANNEL OPERATIONS
+    # ------------------------------------------------------------------------
+    
+    async def get_voice_channel_members(
+        self,
+        guild_id: str,
+        channel_id: str
+    ) -> list[DiscordUser]:
+        """Retorna membros de um canal de voz."""
+        await asyncio.sleep(0)
+        if not self._bot or self._status != BotStatus.CONNECTED:
+            raise DiscordError(BOT_NOT_CONNECTED)
+
+        bot = self._require_bot()
+        guild = bot.get_guild(int(guild_id))
+        if not guild:
+            raise DiscordError(f"Guild {guild_id} não encontrada")
+        
+        channel = guild.get_channel(int(channel_id))
+        if not channel or not isinstance(channel, discord.VoiceChannel):
+            raise DiscordError(f"Canal de voz {channel_id} não encontrado")
+        
+        return [
+            DiscordUser(
+                id=str(member.id),
+                username=member.name,
+                display_name=member.display_name,
+                avatar_url=str(member.display_avatar.url) if member.display_avatar else None,
+                discriminator=member.discriminator or "0"
+            )
+            for member in channel.members
+        ]
+    
+    async def get_lobby_members(self, guild_id: str) -> list[DiscordUser]:
+        """Retorna membros do canal de lobby configurado."""
+        config = self._guild_configs.get(guild_id)
+        if not config or not config.lobby_voice_channel_id:
+            raise DiscordError(f"Canal de lobby não configurado para guild {guild_id}")
+        
+        return await self.get_voice_channel_members(guild_id, config.lobby_voice_channel_id)
+    
+    async def move_to_team_channel(
+        self,
+        guild_id: str,
+        user_id: str,
+        team: str  # "blue" ou "red"
+    ) -> bool:
+        """Move usuário para canal do time."""
+        if not self._bot or self._status != BotStatus.CONNECTED:
+            raise DiscordError(BOT_NOT_CONNECTED)
+
+        config = self._guild_configs.get(guild_id)
+        if not config:
+            raise DiscordError(f"Configuração não encontrada para guild {guild_id}")
+        
+        channel_id = (
+            config.blue_team_channel_id if team == "blue"
+            else config.red_team_channel_id
+        )
+        
+        if not channel_id:
+            raise DiscordError(f"Canal do time {team} não configurado")
+        
+        bot = self._require_bot()
+        guild = bot.get_guild(int(guild_id))
+        if not guild:
+            raise DiscordError(f"Guild {guild_id} não encontrada")
+        
+        member = guild.get_member(int(user_id))
+        if not member:
+            raise DiscordError(f"Membro {user_id} não encontrado")
+        
+        channel = guild.get_channel(int(channel_id))
+        if not channel or not isinstance(channel, discord.VoiceChannel):
+            raise DiscordError(f"Canal {channel_id} não é um canal de voz válido")
+        
+        try:
+            await member.move_to(channel)
+            logger.info(f"Movido {member.display_name} para {channel.name}")
+            return True
+        except discord.Forbidden:
+            raise DiscordError("Sem permissão para mover membros")
+        except Exception as e:
+            raise DiscordError(f"Erro ao mover membro: {e}") from e
+    
+    async def move_teams_to_channels(
+        self,
+        guild_id: str,
+        blue_team_user_ids: list[str],
+        red_team_user_ids: list[str]
+    ) -> dict[str, bool]:
+        """Move todos os jogadores para seus respectivos canais."""
+        results: dict[str, bool] = {}
+        
+        for user_id in blue_team_user_ids:
+            try:
+                results[user_id] = await self.move_to_team_channel(guild_id, user_id, "blue")
+            except Exception as e:
+                logger.error(f"Erro ao mover {user_id} para blue: {e}")
+                results[user_id] = False
+        
+        for user_id in red_team_user_ids:
+            try:
+                results[user_id] = await self.move_to_team_channel(guild_id, user_id, "red")
+            except Exception as e:
+                logger.error(f"Erro ao mover {user_id} para red: {e}")
+                results[user_id] = False
+        
+        return results
+
+    async def move_to_lobby(self, guild_id: str, user_id: str) -> bool:
+        """Move usuário para o canal de lobby configurado."""
+        if not self._bot or self._status != BotStatus.CONNECTED:
+            raise DiscordError(BOT_NOT_CONNECTED)
+
+        config = self._guild_configs.get(guild_id)
+        if not config or not config.lobby_voice_channel_id:
+            raise DiscordError(f"Canal de lobby não configurado para guild {guild_id}")
+
+        bot = self._require_bot()
+        guild = bot.get_guild(int(guild_id))
+        if not guild:
+            raise DiscordError(f"Guild {guild_id} não encontrada")
+
+        member = guild.get_member(int(user_id))
+        if not member:
+            raise DiscordError(f"Membro {user_id} não encontrado")
+
+        channel = guild.get_channel(int(config.lobby_voice_channel_id))
+        if not channel or not isinstance(channel, discord.VoiceChannel):
+            raise DiscordError("Canal de lobby inválido")
+
+        try:
+            await member.move_to(channel)
+            logger.info(f"Movido {member.display_name} para {channel.name}")
+            return True
+        except discord.Forbidden:
+            raise DiscordError("Sem permissão para mover membros")
+        except Exception as e:
+            raise DiscordError(f"Erro ao mover membro: {e}") from e
+    
+    # ------------------------------------------------------------------------
+    # MESSAGING
+    # ------------------------------------------------------------------------
+    
+    async def send_notification(
+        self,
+        guild_id: str,
+        message: str,
+        embed: dict | None = None
+    ) -> bool:
+        """Envia notificação no canal configurado."""
+        if not self._bot or self._status != BotStatus.CONNECTED:
+            raise DiscordError(BOT_NOT_CONNECTED)
+        
+        config = self._guild_configs.get(guild_id)
+        if not config or not config.notification_channel_id:
+            raise DiscordError(f"Canal de notificação não configurado para guild {guild_id}")
+        
+        bot = self._require_bot()
+        guild = bot.get_guild(int(guild_id))
+        if not guild:
+            raise DiscordError(f"Guild {guild_id} não encontrada")
+        
+        channel = guild.get_channel(int(config.notification_channel_id))
+        if not channel or not isinstance(channel, discord.TextChannel):
+            raise DiscordError("Canal de notificação inválido")
+        
+        try:
+            discord_embed = None
+            if embed:
+                discord_embed = discord.Embed(
+                    title=embed.get("title"),
+                    description=embed.get("description"),
+                    color=discord.Color.from_str(embed.get("color", "#5865F2"))
+                )
+                for field_data in embed.get("fields", []):
+                    discord_embed.add_field(
+                        name=field_data["name"],
+                        value=field_data["value"],
+                        inline=field_data.get("inline", False)
+                    )
+            
+            if discord_embed is None:
+                await channel.send(content=message)
+            else:
+                await channel.send(content=message, embed=discord_embed)
+            return True
+        except Exception as e:
+            logger.error(f"Erro ao enviar notificação: {e}")
+            raise DiscordError(f"Erro ao enviar: {e}") from e
+
+    async def send_message(
+        self,
+        guild_id: str,
+        channel_id: str,
+        message: str,
+        embed: dict | None = None
+    ) -> bool:
+        """Envia mensagem para um canal específico."""
+        if not self._bot or self._status != BotStatus.CONNECTED:
+            raise DiscordError(BOT_NOT_CONNECTED)
+
+        bot = self._require_bot()
+        guild = bot.get_guild(int(guild_id))
+        if not guild:
+            raise DiscordError(f"Guild {guild_id} não encontrada")
+
+        channel = guild.get_channel(int(channel_id))
+        if not channel or not isinstance(channel, discord.TextChannel):
+            raise DiscordError("Canal de texto inválido")
+
+        try:
+            discord_embed = None
+            if embed:
+                discord_embed = discord.Embed(
+                    title=embed.get("title"),
+                    description=embed.get("description"),
+                    color=discord.Color.from_str(embed.get("color", "#5865F2"))
+                )
+                for field_data in embed.get("fields", []):
+                    discord_embed.add_field(
+                        name=field_data["name"],
+                        value=field_data["value"],
+                        inline=field_data.get("inline", False)
+                    )
+
+            if discord_embed is None:
+                await channel.send(content=message)
+            else:
+                await channel.send(content=message, embed=discord_embed)
+            return True
+        except Exception as e:
+            logger.error(f"Erro ao enviar mensagem: {e}")
+            raise DiscordError(f"Erro ao enviar: {e}") from e
+    
+    async def notify_match_found(
+        self,
+        guild_id: str,
+        player_names: list[str]
+    ) -> bool:
+        """Notifica que partida foi encontrada."""
+        embed = {
+            "title": "🎮 Partida Encontrada!",
+            "description": "Aceite a partida no cliente!",
+            "color": "#00ff00",
+            "fields": [
+                {"name": "Jogadores", "value": "\n".join(player_names), "inline": False}
+            ]
+        }
+        return await self.send_notification(guild_id, "**PARTIDA ENCONTRADA**", embed)
+    
+    async def notify_draft_started(
+        self,
+        guild_id: str,
+        blue_team: list[str],
+        red_team: list[str]
+    ) -> bool:
+        """Notifica início do draft."""
+        embed = {
+            "title": "📝 Draft Iniciado!",
+            "description": "Escolham seus campeões!",
+            "color": "#0099ff",
+            "fields": [
+                {"name": "🔵 Time Azul", "value": "\n".join(blue_team), "inline": True},
+                {"name": "🔴 Time Vermelho", "value": "\n".join(red_team), "inline": True}
+            ]
+        }
+        return await self.send_notification(guild_id, "", embed)
+    
+    # ------------------------------------------------------------------------
+    # ACCOUNT LINKING
+    # ------------------------------------------------------------------------
+    
+    def get_link(self, discord_id: str) -> DiscordLolLink | None:
+        """Busca vinculação por Discord ID."""
+        return self._links.get(discord_id)
+    
+    def get_link_by_summoner(self, summoner_name: str) -> DiscordLolLink | None:
+        """Busca vinculação por nome de invocador."""
+        summoner_lower = summoner_name.lower()
+        for link in self._links.values():
+            if link.summoner_name.lower() == summoner_lower:
+                return link
+        return None
+    
+    def add_link(self, link: DiscordLolLink) -> None:
+        """Adiciona vinculação."""
+        self._links[link.discord_id] = link
+    
+    def remove_link(self, discord_id: str) -> bool:
+        """Remove vinculação."""
+        if discord_id in self._links:
+            del self._links[discord_id]
+            return True
+        return False
+    
+    def verify_link(self, discord_id: str, puuid: str) -> bool:
+        """Verifica vinculação com PUUID."""
+        link = self._links.get(discord_id)
+        if link:
+            self._links[discord_id] = DiscordLolLink(
+                discord_id=link.discord_id,
+                summoner_name=link.summoner_name,
+                puuid=puuid,
+                linked_at=link.linked_at,
+                verified=True
+            )
+            return True
+        return False
+    
+    # ------------------------------------------------------------------------
+    # CONFIGURATION
+    # ------------------------------------------------------------------------
+    
+    def set_guild_config(self, config: DiscordConfig) -> None:
+        """Define configuração de um servidor."""
+        self._guild_configs[config.guild_id] = config
+    
+    def get_guild_config(self, guild_id: str) -> DiscordConfig | None:
+        """Busca configuração de um servidor."""
+        return self._guild_configs.get(guild_id)
+    
+    def register_event_handler(self, handler: DiscordEventHandler) -> None:
+        """Registra handler de eventos."""
+        self._event_handlers.append(handler)
+    
+    def set_queue_callbacks(
+        self,
+        on_join: Callable[[str, str], Any] | None = None,
+        on_leave: Callable[[str], Any] | None = None
+    ) -> None:
+        """Define callbacks para eventos de fila."""
+        self._on_queue_join_callback = on_join
+        self._on_queue_leave_callback = on_leave
+    
+    # ------------------------------------------------------------------------
+    # STATUS
+    # ------------------------------------------------------------------------
+    
+    @property
+    def status(self) -> BotStatus:
+        """Status atual do bot."""
+        return self._status
+    
+    @property
+    def is_connected(self) -> bool:
+        """Verifica se bot está conectado."""
+        return self._status == BotStatus.CONNECTED
+    
+    async def get_bot_info(self) -> dict:
+        """Retorna informações do bot."""
+        await asyncio.sleep(0)
+        if not self._bot or self._status != BotStatus.CONNECTED:
+            return {"status": self._status.value}
+        bot = self._require_bot()
+        return {
+            "status": self._status.value,
+            "username": str(bot.user),
+            "guilds": len(bot.guilds),
+            "latency_ms": round(bot.latency * 1000, 2)
+        }
+
+    async def get_voice_channels(self, guild_id: str) -> list[VoiceChannelInfo]:
+        """Lista canais de voz disponíveis no servidor."""
+        await asyncio.sleep(0)
+        if not self._bot or self._status != BotStatus.CONNECTED:
+            raise DiscordError(BOT_NOT_CONNECTED)
+
+        bot = self._require_bot()
+        guild = bot.get_guild(int(guild_id))
+        if not guild:
+            raise DiscordError(f"Guild {guild_id} não encontrada")
+
+        voice_channels: list[VoiceChannelInfo] = []
+        for channel in guild.voice_channels:
+            members = [
+                DiscordUser(
+                    id=str(member.id),
+                    username=member.name,
+                    display_name=member.display_name,
+                    avatar_url=str(member.display_avatar.url) if member.display_avatar else None,
+                    discriminator=member.discriminator or "0"
+                )
+                for member in channel.members
+            ]
+            voice_channels.append(
+                VoiceChannelInfo(
+                    id=str(channel.id),
+                    name=channel.name,
+                    guild_id=str(guild.id),
+                    member_count=len(channel.members),
+                    members=members,
+                )
+            )
+
+        return voice_channels
+
+    async def get_online_users(self, guild_id: str) -> list[DiscordUser]:
+        """Lista usuários online no servidor."""
+        await asyncio.sleep(0)
+        if not self._bot or self._status != BotStatus.CONNECTED:
+            raise DiscordError(BOT_NOT_CONNECTED)
+
+        bot = self._require_bot()
+        guild = bot.get_guild(int(guild_id))
+        if not guild:
+            raise DiscordError(f"Guild {guild_id} não encontrada")
+
+        online_users: list[DiscordUser] = []
+        for member in guild.members:
+            if member.status == discord.Status.offline:
+                continue
+            online_users.append(
+                DiscordUser(
+                    id=str(member.id),
+                    username=member.name,
+                    display_name=member.display_name,
+                    avatar_url=str(member.display_avatar.url) if member.display_avatar else None,
+                    discriminator=member.discriminator or "0"
+                )
+            )
+
+        return online_users
+
+
+# ============================================================================
+# FACTORY / SINGLETON
+# ============================================================================
+
+_discord_service: DiscordService | None = None
+_service_lock = asyncio.Lock()
+
+
+async def get_discord_service(
+    bot_token: str | None = None,
+    guild_configs: dict[str, DiscordConfig] | None = None
+) -> DiscordService:
+    """
+    Factory para obter instância do DiscordService.
+    
+    Singleton - retorna mesma instância após primeira criação.
+    """
+    global _discord_service
+    
+    async with _service_lock:
+        if _discord_service is None:
+            if not bot_token:
+                raise DiscordError("Bot token é necessário para criar DiscordService")
+            
+            _discord_service = DiscordService(
+                bot_token=bot_token,
+                guild_configs=guild_configs
+            )
+        
+        return _discord_service
+
+
+async def shutdown_discord_service() -> None:
+    """Desliga o serviço Discord."""
+    global _discord_service
+    
+    async with _service_lock:
+        if _discord_service:
+            await _discord_service.stop()
+            _discord_service = None
+
+
+# ============================================================================
+# NULL OBJECT (para quando Discord não está configurado)
+# ============================================================================
+
+class NullDiscordService:
+    """
+    Implementação nula do DiscordService.
+    
+    Usada quando Discord não está configurado ou discord.py não está instalado.
+    Todas as operações são no-op mas não lançam exceções.
+    """
+    
+    @property
+    def status(self) -> BotStatus:
+        return BotStatus.DISCONNECTED
+    
+    @property
+    def is_connected(self) -> bool:
+        return False
+
+    async def _noop_bool(self, value: bool = False) -> bool:
+        await asyncio.sleep(0)
+        return value
+
+    async def _noop_list(self) -> list[Any]:
+        await asyncio.sleep(0)
+        return []
+
+    async def _noop_dict(self) -> dict[str, bool]:
+        await asyncio.sleep(0)
+        return {}
+    
+    async def start(self) -> None:
+        logger.warning("DiscordService não configurado - operação ignorada")
+        await asyncio.sleep(0)
+    
+    async def stop(self) -> None:
+        # Método intencionalmente vazio: não há recursos a encerrar.
+        await asyncio.sleep(0)
+    
+    async def get_voice_channel_members(self, _guild_id: str, _channel_id: str) -> list[DiscordUser]:
+        return await self._noop_list()
+    
+    async def get_lobby_members(self, _guild_id: str) -> list[DiscordUser]:
+        return await self._noop_list()
+    
+    async def move_to_team_channel(self, _guild_id: str, _user_id: str, _team: str) -> bool:
+        return await self._noop_bool(False)
+    
+    async def move_teams_to_channels(
+        self,
+        _guild_id: str,
+        _blue_team_user_ids: list[str],
+        _red_team_user_ids: list[str]
+    ) -> dict[str, bool]:
+        return await self._noop_dict()
+
+    async def move_to_lobby(self, _guild_id: str, _user_id: str) -> bool:
+        return await self._noop_bool(False)
+    
+    async def send_notification(self, _guild_id: str, _message: str, _embed: dict | None = None) -> bool:
+        return await self._noop_bool(False)
+    
+    async def notify_match_found(self, _guild_id: str, _player_names: list[str]) -> bool:
+        return await self._noop_bool(False)
+    
+    async def notify_draft_started(
+        self,
+        _guild_id: str,
+        _blue_team: list[str],
+        _red_team: list[str]
+    ) -> bool:
+        return await self._noop_bool(False)
+
+    async def send_message(
+        self,
+        _guild_id: str,
+        _channel_id: str,
+        _message: str,
+        _embed: dict | None = None
+    ) -> bool:
+        return await self._noop_bool(False)
+    
+    def get_link(self, _discord_id: str) -> DiscordLolLink | None:
+        return None
+    
+    def get_link_by_summoner(self, _summoner_name: str) -> DiscordLolLink | None:
+        return None
+    
+    def add_link(self, _link: DiscordLolLink) -> None:
+        return None
+    
+    def remove_link(self, _discord_id: str) -> bool:
+        return False
+    
+    def verify_link(self, _discord_id: str, _puuid: str) -> bool:
+        return False
+    
+    def set_guild_config(self, _config: DiscordConfig) -> None:
+        return None
+    
+    def get_guild_config(self, _guild_id: str) -> DiscordConfig | None:
+        return None
+    
+    def register_event_handler(self, _handler: DiscordEventHandler) -> None:
+        return None
+    
+    def set_queue_callbacks(
+        self,
+        _on_join: Callable[[str, str], Any] | None = None,
+        _on_leave: Callable[[str], Any] | None = None
+    ) -> None:
+        return None
+    
+    async def get_bot_info(self) -> dict:
+        await asyncio.sleep(0)
+        return {"status": "not_configured"}
+
+    async def get_voice_channels(self, _guild_id: str) -> list[VoiceChannelInfo]:
+        return await self._noop_list()
+
+    async def get_online_users(self, _guild_id: str) -> list[DiscordUser]:
+        return await self._noop_list()
+
+
+def get_null_discord_service() -> NullDiscordService:
+    """Retorna implementação nula do DiscordService."""
+    return NullDiscordService()

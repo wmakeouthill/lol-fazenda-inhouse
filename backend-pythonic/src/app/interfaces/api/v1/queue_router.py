@@ -1,0 +1,158 @@
+"""
+Queue Router
+
+Endpoints para gerenciamento da fila de matchmaking.
+"""
+
+from typing import Optional
+
+from fastapi import APIRouter, Depends, Header, HTTPException, status
+
+from app.domain.schemas.queue_schema import (
+    JoinQueueRequest,
+    QueuePlayerInfo,
+    QueueStatusResponse,
+)
+from app.interfaces.api.v1.dependencies.services import get_queue_service
+from app.application.services.queue_service import QueueService
+
+router = APIRouter(prefix="/queue")
+
+
+@router.get(
+    "/status",
+    response_model=QueueStatusResponse,
+    summary="Status da fila de matchmaking",
+    description="Retorna informações sobre a fila: jogadores, tempo médio, etc.",
+)
+async def get_queue_status(
+    x_summoner_name: Optional[str] = Header(None, alias="X-Summoner-Name"),
+    service: QueueService = Depends(get_queue_service),
+) -> QueueStatusResponse:
+    """
+    Obtém status atual da fila de matchmaking.
+    
+    - **players_in_queue**: Número de jogadores na fila
+    - **average_wait_time**: Tempo médio de espera em segundos
+    - **estimated_match_time**: Estimativa para próxima partida
+    - **is_current_player_in_queue**: Se o jogador atual está na fila
+    """
+    state = await service.get_queue_state()
+
+    def format_wait_time(seconds: int) -> str:
+        minutes, secs = divmod(max(0, seconds), 60)
+        return f"{minutes:02d}:{secs:02d}"
+
+    players_info: list[QueuePlayerInfo] = []
+    current_in_queue = False
+
+    for index, player in enumerate(state.players, start=1):
+        is_current = (
+            x_summoner_name is not None
+            and player.summoner_name.lower() == x_summoner_name.lower()
+        )
+        current_in_queue = current_in_queue or is_current
+
+        players_info.append(
+            QueuePlayerInfo(
+                summoner_name=player.summoner_name,
+                position=index,
+                wait_time=format_wait_time(player.wait_time_seconds),
+                custom_lp=0,
+                custom_mmr=0,
+                primary_lane=player.primary_lane.value,
+                secondary_lane=player.secondary_lane.value,
+                is_current_player=is_current,
+            )
+        )
+
+    return QueueStatusResponse(
+        players_in_queue=state.total_players,
+        players_in_queue_list=players_info,
+        average_wait_time=state.average_wait_time_seconds,
+        estimated_match_time=0,
+        is_active=True,
+        is_current_player_in_queue=current_in_queue,
+    )
+
+
+@router.post(
+    "/join",
+    status_code=status.HTTP_201_CREATED,
+    summary="Entrar na fila de matchmaking",
+    description="Adiciona o jogador à fila de matchmaking.",
+)
+async def join_queue(
+    request: JoinQueueRequest,
+    x_summoner_name: str = Header(..., alias="X-Summoner-Name"),
+    service: QueueService = Depends(get_queue_service),
+) -> dict:
+    """
+    Adiciona jogador à fila de matchmaking.
+    
+    Validações:
+    - Jogador não pode estar em outra partida
+    - Jogador não pode já estar na fila
+    - Deve estar conectado ao Discord (se configurado)
+    """
+    # Validar que o header corresponde ao request
+    if x_summoner_name.lower() != request.summoner_name.lower():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Nome do invocador não corresponde ao header",
+        )
+    
+    await service.join_queue(request)
+    state = await service.get_queue_state()
+
+    position = next(
+        (idx + 1 for idx, p in enumerate(state.players)
+         if p.summoner_name.lower() == request.summoner_name.lower()),
+        None,
+    )
+
+    return {
+        "success": True,
+        "message": f"Jogador {request.summoner_name} adicionado à fila",
+        "position": position,
+    }
+
+
+@router.post(
+    "/leave",
+    summary="Sair da fila de matchmaking",
+    description="Remove o jogador da fila de matchmaking.",
+)
+async def leave_queue(
+    x_summoner_name: str = Header(..., alias="X-Summoner-Name"),
+    service: QueueService = Depends(get_queue_service),
+) -> dict:
+    """
+    Remove jogador da fila de matchmaking.
+    """
+    await service.leave_queue(x_summoner_name)
+    return {
+        "success": True,
+        "message": f"Jogador {x_summoner_name} removido da fila",
+    }
+
+
+@router.post(
+    "/force-sync",
+    summary="Força sincronização da fila (Admin)",
+    description="Sincroniza cache Redis com banco de dados.",
+)
+async def force_sync_queue(
+    service: QueueService = Depends(get_queue_service),
+) -> dict:
+    """
+    Força sincronização do cache da fila com o banco.
+    
+    Uso administrativo apenas.
+    """
+    removed = await service.cleanup_stale_entries()
+    return {
+        "success": True,
+        "message": "Fila sincronizada",
+        "removed_stale": removed,
+    }

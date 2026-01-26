@@ -1,0 +1,148 @@
+"""
+API v1 Dependencies
+
+Factories de injeção para repositórios e serviços.
+"""
+
+from fastapi import Depends
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.application.services.draft_service import get_draft_service as get_draft_service_singleton
+from app.application.services.match_history_service import (
+    MatchHistoryService,
+    get_match_history_service as get_match_history_service_factory,
+)
+from app.application.services.match_service import MatchService
+from app.application.services.match_vote_service import get_match_vote_service
+from app.application.services.matchmaking_service import MatchmakingService
+from app.application.services.player_service import PlayerService
+from app.application.services.queue_service import QueueService
+from app.application.services.unified_log_service import (
+    UnifiedLogService,
+    get_unified_log_service,
+)
+from app.infrastructure.database.session import get_session
+from app.infrastructure.external.champion_service import get_champion_service
+from app.infrastructure.repositories import (
+    SQLAlchemyDiscordConfigRepository,
+    SQLAlchemyDiscordLolLinkRepository,
+    SQLAlchemyEventInboxRepository,
+    SQLAlchemyMatchRepository,
+    SQLAlchemyPlayerRepository,
+    SQLAlchemyQueuePlayerRepository,
+    SQLAlchemySettingRepository,
+)
+
+
+def get_player_repository(
+    session: AsyncSession = Depends(get_session),
+) -> SQLAlchemyPlayerRepository:
+    """Retorna repositório de jogadores."""
+    return SQLAlchemyPlayerRepository(session)
+
+
+def get_queue_repository(
+    session: AsyncSession = Depends(get_session),
+) -> SQLAlchemyQueuePlayerRepository:
+    """Retorna repositório de fila."""
+    return SQLAlchemyQueuePlayerRepository(session)
+
+
+def get_match_repository(
+    session: AsyncSession = Depends(get_session),
+) -> SQLAlchemyMatchRepository:
+    """Retorna repositório de partidas."""
+    return SQLAlchemyMatchRepository(session)
+
+
+def get_setting_repository(
+    session: AsyncSession = Depends(get_session),
+) -> SQLAlchemySettingRepository:
+    """Retorna repositório de configurações."""
+    return SQLAlchemySettingRepository(session)
+
+
+def get_event_inbox_repository(
+    session: AsyncSession = Depends(get_session),
+) -> SQLAlchemyEventInboxRepository:
+    """Retorna repositório de eventos (inbox)."""
+    return SQLAlchemyEventInboxRepository(session)
+
+
+def get_discord_config_repository(
+    session: AsyncSession = Depends(get_session),
+) -> SQLAlchemyDiscordConfigRepository:
+    """Retorna repositório de configuração do Discord."""
+    return SQLAlchemyDiscordConfigRepository(session)
+
+
+def get_discord_link_repository(
+    session: AsyncSession = Depends(get_session),
+) -> SQLAlchemyDiscordLolLinkRepository:
+    """Retorna repositório de vínculo Discord-LoL."""
+    return SQLAlchemyDiscordLolLinkRepository(session)
+
+
+def get_player_service(
+    player_repo: SQLAlchemyPlayerRepository = Depends(get_player_repository),
+) -> PlayerService:
+    """Retorna PlayerService."""
+    return PlayerService(player_repo)
+
+
+def get_queue_service(
+    player_repo: SQLAlchemyPlayerRepository = Depends(get_player_repository),
+    queue_repo: SQLAlchemyQueuePlayerRepository = Depends(get_queue_repository),
+) -> QueueService:
+    """Retorna QueueService."""
+    return QueueService(player_repo, queue_repo)
+
+
+def get_match_service(
+    match_repo: SQLAlchemyMatchRepository = Depends(get_match_repository),
+    player_repo: SQLAlchemyPlayerRepository = Depends(get_player_repository),
+) -> MatchService:
+    """Retorna MatchService."""
+    return MatchService(match_repo, player_repo)
+
+
+def get_matchmaking_service(
+    match_repo: SQLAlchemyMatchRepository = Depends(get_match_repository),
+    player_repo: SQLAlchemyPlayerRepository = Depends(get_player_repository),
+) -> MatchmakingService:
+    """Retorna MatchmakingService."""
+    return MatchmakingService(player_repo, match_repo)
+
+
+def get_vote_service():
+    """Retorna MatchVoteService singleton."""
+    return get_match_vote_service()
+
+
+def get_log_service() -> UnifiedLogService:
+    """Retorna UnifiedLogService singleton."""
+    return get_unified_log_service()
+
+
+def get_match_history_service(
+    session: AsyncSession = Depends(get_session),
+) -> MatchHistoryService:
+    """Retorna MatchHistoryService."""
+    return get_match_history_service_factory(session)
+
+
+async def get_draft_service(
+    champion_service=Depends(get_champion_service),
+):
+    """Retorna DraftService singleton com lista de campeões carregada."""
+    draft_service = get_draft_service_singleton()
+    champions = await champion_service.get_all()
+    draft_service.set_champions_list([
+        {
+            "id": c.id,
+            "name": c.name,
+            "key": c.key,
+        }
+        for c in champions
+    ])
+    return draft_service

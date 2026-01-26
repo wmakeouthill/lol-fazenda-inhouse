@@ -1,0 +1,114 @@
+# =============================================================================
+# .gitignore - Backend Python/FastAPI
+# =============================================================================
+
+# =================================
+# Arquivos de Ambiente e Credenciais
+# =================================
+.env
+.env.local
+.env.*.local
+*.env
+!.env.example
+
+# =================================
+# Python
+# =================================
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+pip-wheel-metadata/
+share/python-wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+MANIFEST
+
+# =================================
+# Virtual Environments
+# =================================
+.venv/
+venv/
+ENV/
+env/
+virtualenv/
+
+# =================================
+# IDEs e Editores
+# =================================
+.vscode/
+!.vscode/settings.json
+!.vscode/extensions.json
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+
+# =================================
+# Testing e Coverage
+# =================================
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+.tox/
+.nox/
+.hypothesis/
+*.cover
+*.py,cover
+.cache
+nosetests.xml
+coverage.xml
+*.log
+
+# =================================
+# Poetry
+# =================================
+poetry.lock
+
+# =================================
+# Alembic (Migrations)
+# =================================
+# Manter migrations versionadas, mas ignorar arquivos temporários
+*.pyc
+
+# =================================
+# Arquivos Sensíveis
+# =================================
+*.key
+*.pem
+*.p12
+*.jks
+*.keystore
+secrets/
+*.secret
+credentials.json
+
+# =================================
+# Logs
+# =================================
+*.log
+logs/
+
+# =================================
+# Arquivos Temporários
+# =================================
+*.tmp
+*.temp
+.temp/
+*.local

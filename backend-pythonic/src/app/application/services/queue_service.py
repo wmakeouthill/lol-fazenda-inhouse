@@ -1,0 +1,280 @@
+"""
+Queue Service
+
+Serviço de gerenciamento da fila de jogadores.
+Equivalente simplificado do QueueManagementService do Java.
+"""
+
+import asyncio
+from datetime import datetime, timedelta, timezone
+from typing import Optional
+
+from app.domain.entities.player import Player
+from app.domain.entities.queue_player import QueuePlayer
+from app.domain.enums.lane import Lane
+from app.domain.enums.player_state import PlayerState
+from app.domain.exceptions import (
+    PlayerAlreadyInQueueError,
+    PlayerBusyError,
+    PlayerNotFoundError,
+    PlayerNotInQueueError,
+)
+from app.domain.repositories.player_repository import PlayerRepository
+from app.domain.repositories.queue_player_repository import QueuePlayerRepository
+from app.domain.schemas.queue_schema import (
+    JoinQueueRequest,
+    QueuePlayerResponse,
+    QueueStateResponse,
+    QueueStatus,
+)
+
+
+class QueueService:
+    """
+    Serviço de gerenciamento da fila.
+    
+    Responsável por:
+    - Entrada/saída de jogadores na fila
+    - Verificação de elegibilidade
+    - Estado da fila
+    - Matchmaking trigger
+    """
+    
+    # Configurações
+    PLAYERS_FOR_MATCH = 10
+    MAX_QUEUE_TIME_MINUTES = 120
+    
+    def __init__(
+        self,
+        player_repo: PlayerRepository,
+        queue_repo: QueuePlayerRepository,
+    ):
+        self._player_repo = player_repo
+        self._queue_repo = queue_repo
+        self._lock = asyncio.Lock()
+    
+    async def join_queue(
+        self,
+        request: JoinQueueRequest,
+    ) -> QueuePlayerResponse:
+        """
+        Adiciona jogador à fila.
+        
+        Validações:
+        - Jogador deve existir
+        - Jogador não pode estar em outra partida
+        - Jogador não pode estar já na fila
+        
+        Returns:
+            Dados do jogador na fila
+            
+        Raises:
+            PlayerNotFoundError: Jogador não existe
+            PlayerBusyError: Jogador em partida/draft
+            PlayerAlreadyInQueueError: Já está na fila
+        """
+        async with self._lock:
+            # Busca jogador
+            player = await self._player_repo.get_by_summoner_name(
+                request.summoner_name
+            )
+            if not player:
+                raise PlayerNotFoundError(request.summoner_name)
+            
+            # Verifica estado
+            if player.state not in (PlayerState.IDLE.value, PlayerState.DISCONNECTED.value):
+                raise PlayerBusyError(request.summoner_name, player.state)
+            
+            # Verifica se já está na fila
+            if await self._queue_repo.is_in_queue(request.summoner_name):
+                raise PlayerAlreadyInQueueError(request.summoner_name)
+            
+            # Cria entrada na fila
+            queue_player = QueuePlayer(
+                summoner_name=request.summoner_name,
+                primary_lane=request.primary_lane.value,
+                secondary_lane=request.secondary_lane.value,
+            )
+            
+            # Salva na fila
+            saved = await self._queue_repo.add(queue_player)
+            
+            # Atualiza estado do jogador
+            await self._player_repo.update_state(
+                request.summoner_name,
+                PlayerState.IN_QUEUE,
+            )
+            
+            return QueuePlayerResponse(
+                summoner_name=saved.summoner_name,
+                primary_lane=saved.primary_lane_enum,
+                secondary_lane=saved.secondary_lane_enum,
+                fill=saved.is_fill,
+                joined_at=saved.join_time,
+                wait_time_seconds=saved.wait_time_seconds,
+            )
+    
+    async def leave_queue(self, summoner_name: str) -> bool:
+        """
+        Remove jogador da fila.
+        
+        Returns:
+            True se removido com sucesso
+            
+        Raises:
+            PlayerNotInQueueError: Jogador não está na fila
+        """
+        async with self._lock:
+            if not await self._queue_repo.is_in_queue(summoner_name):
+                raise PlayerNotInQueueError(summoner_name)
+            
+            # Remove da fila
+            await self._queue_repo.remove_by_summoner_name(summoner_name)
+            
+            # Atualiza estado do jogador
+            await self._player_repo.update_state(
+                summoner_name,
+                PlayerState.IDLE,
+            )
+            
+            return True
+    
+    async def get_queue_state(self) -> QueueStateResponse:
+        """Retorna estado atual da fila."""
+        players = await self._queue_repo.get_all_in_queue()
+        
+        return QueueStateResponse(
+            players=[
+                QueuePlayerResponse(
+                    summoner_name=p.summoner_name,
+                    primary_lane=p.primary_lane_enum,
+                    secondary_lane=p.secondary_lane_enum,
+                    fill=p.is_fill,
+                    joined_at=p.join_time,
+                    wait_time_seconds=p.wait_time_seconds,
+                )
+                for p in players
+            ],
+            total_players=len(players),
+            players_needed=max(0, self.PLAYERS_FOR_MATCH - len(players)),
+            status=self._calculate_status(len(players)),
+            average_wait_time_seconds=int(
+                await self._queue_repo.get_average_wait_time_seconds()
+            ),
+        )
+    
+    def _calculate_status(self, player_count: int) -> QueueStatus:
+        """Calcula status da fila baseado no número de jogadores."""
+        if player_count >= self.PLAYERS_FOR_MATCH:
+            return QueueStatus.READY
+        elif player_count >= self.PLAYERS_FOR_MATCH // 2:
+            return QueueStatus.WAITING
+        else:
+            return QueueStatus.WAITING
+    
+    async def check_ready_for_match(self) -> Optional[list[QueuePlayer]]:
+        """
+        Verifica se há jogadores suficientes para iniciar partida.
+        
+        Returns:
+            Lista de QueuePlayer completos se houver jogadores suficientes,
+            None caso contrário.
+            
+        Os QueuePlayer retornados contêm:
+        - summoner_name
+        - primary_lane
+        - secondary_lane
+        - custom_mmr
+        - custom_lp
+        """
+        players = await self._queue_repo.get_ready_players(self.PLAYERS_FOR_MATCH)
+        
+        if len(players) >= self.PLAYERS_FOR_MATCH:
+            return list(players[:self.PLAYERS_FOR_MATCH])
+        
+        return None
+    
+    async def remove_players_for_match(
+        self,
+        summoner_names: list[str],
+    ) -> int:
+        """
+        Remove jogadores da fila para uma partida.
+        
+        Returns:
+            Número de jogadores removidos
+        """
+        async with self._lock:
+            removed = await self._queue_repo.remove_many(summoner_names)
+            
+            # Atualiza estados
+            await self._player_repo.bulk_update_state(
+                summoner_names,
+                PlayerState.ACCEPTING_MATCH,
+            )
+            
+            return removed
+    
+    async def get_player_in_queue(
+        self,
+        summoner_name: str,
+    ) -> Optional[QueuePlayerResponse]:
+        """Busca jogador específico na fila."""
+        queue_player = await self._queue_repo.get_by_summoner_name(summoner_name)
+        
+        if not queue_player:
+            return None
+        
+        return QueuePlayerResponse(
+            summoner_name=queue_player.summoner_name,
+            primary_lane=queue_player.primary_lane_enum,
+            secondary_lane=queue_player.secondary_lane_enum,
+            fill=queue_player.is_fill,
+            joined_at=queue_player.join_time,
+            wait_time_seconds=queue_player.wait_time_seconds,
+        )
+    
+    async def cleanup_stale_entries(self) -> int:
+        """
+        Remove jogadores que estão na fila há muito tempo.
+        
+        Returns:
+            Número de jogadores removidos
+        """
+        cutoff = datetime.now(timezone.utc) - timedelta(minutes=self.MAX_QUEUE_TIME_MINUTES)
+        players = await self._queue_repo.get_all_in_queue()
+        
+        stale_names = [
+            p.summoner_name for p in players
+            if p.join_time and p.join_time < cutoff
+        ]
+        
+        if stale_names:
+            await self._queue_repo.remove_many(stale_names)
+            await self._player_repo.bulk_update_state(
+                stale_names,
+                PlayerState.IDLE,
+            )
+        
+        return len(stale_names)
+    
+    async def clear_queue(self) -> int:
+        """
+        Limpa toda a fila (admin).
+        
+        Returns:
+            Número de jogadores removidos
+        """
+        async with self._lock:
+            players = await self._queue_repo.get_all_in_queue()
+            summoner_names = [p.summoner_name for p in players]
+            
+            count = await self._queue_repo.clear_all()
+            
+            if summoner_names:
+                await self._player_repo.bulk_update_state(
+                    summoner_names,
+                    PlayerState.IDLE,
+                )
+            
+            return count

@@ -1,0 +1,17 @@
+{
+  "name": "lol-matchmaking-electron",
+  "version": "1.0.0",
+  "description": "Electron app for LoL Matchmaking",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dev": "electron . --dev",
+    "electron:angular": "cross-env ELECTRON_FRONTEND_URL=http://localhost:4200 ELECTRON_FRONTEND_NAME=Angular ELECTRON_DEV=1 electron . --dev",
+    "electron:react": "cross-env ELECTRON_FRONTEND_URL=http://localhost:3000 ELECTRON_FRONTEND_NAME=React ELECTRON_DEV=1 electron . --dev"
+  },
+  "devDependencies": {
+    "electron": "^28.0.0",
+    "ws": "^8.14.2",
+    "cross-env": "^7.0.3"
+  }
+}

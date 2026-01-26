@@ -1,0 +1,636 @@
+"""
+Draft Service
+
+Serviço de gerenciamento do draft de campeões.
+Controla o fluxo completo de picks e bans no estilo League of Legends.
+"""
+
+import asyncio
+import random
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from enum import Enum
+from typing import Any, Callable, Optional
+
+from app.domain.enums.draft_action_type import DraftActionType, DraftPhase
+from app.domain.enums.lane import Lane
+from app.domain.enums.draft_action_type import TeamSide
+from app.domain.exceptions import (
+    DraftNotFoundError,
+    InvalidDraftActionError,
+    ChampionNotAvailableError,
+    NotYourTurnError,
+    DraftAlreadyCompleteError,
+)
+from app.infrastructure.cache.state_manager import (
+    DraftState,
+    DraftPlayerState,
+    state_manager,
+)
+from app.infrastructure.cache.concurrency import event_bus
+
+
+class DraftActionSlot(str, Enum):
+    """Define cada slot do draft na ordem de execução."""
+    
+    # Ban Phase 1 (6 bans)
+    B1_BAN1 = "B1_BAN1"
+    R1_BAN1 = "R1_BAN1"
+    B1_BAN2 = "B1_BAN2"
+    R1_BAN2 = "R1_BAN2"
+    B1_BAN3 = "B1_BAN3"
+    R1_BAN3 = "R1_BAN3"
+    
+    # Pick Phase 1 (6 picks)
+    B1_PICK1 = "B1_PICK1"
+    R1_PICK1 = "R1_PICK1"
+    R1_PICK2 = "R1_PICK2"
+    B1_PICK2 = "B1_PICK2"
+    B1_PICK3 = "B1_PICK3"
+    R1_PICK3 = "R1_PICK3"
+    
+    # Ban Phase 2 (4 bans)
+    R2_BAN1 = "R2_BAN1"
+    B2_BAN1 = "B2_BAN1"
+    R2_BAN2 = "R2_BAN2"
+    B2_BAN2 = "B2_BAN2"
+    
+    # Pick Phase 2 (4 picks)
+    R2_PICK1 = "R2_PICK1"
+    B2_PICK1 = "B2_PICK1"
+    B2_PICK2 = "B2_PICK2"
+    R2_PICK2 = "R2_PICK2"
+
+
+@dataclass(frozen=True)
+class DraftSlotInfo:
+    """Informação sobre um slot do draft."""
+    
+    team: TeamSide
+    action_type: DraftActionType
+    phase: DraftPhase
+
+
+# Mapeamento de slots para informações
+DRAFT_ORDER: list[DraftSlotInfo] = [
+    # Ban Phase 1
+    DraftSlotInfo(TeamSide.BLUE, DraftActionType.BAN, DraftPhase.BAN_PHASE_1),
+    DraftSlotInfo(TeamSide.RED, DraftActionType.BAN, DraftPhase.BAN_PHASE_1),
+    DraftSlotInfo(TeamSide.BLUE, DraftActionType.BAN, DraftPhase.BAN_PHASE_1),
+    DraftSlotInfo(TeamSide.RED, DraftActionType.BAN, DraftPhase.BAN_PHASE_1),
+    DraftSlotInfo(TeamSide.BLUE, DraftActionType.BAN, DraftPhase.BAN_PHASE_1),
+    DraftSlotInfo(TeamSide.RED, DraftActionType.BAN, DraftPhase.BAN_PHASE_1),
+    # Pick Phase 1
+    DraftSlotInfo(TeamSide.BLUE, DraftActionType.PICK, DraftPhase.PICK_PHASE_1),
+    DraftSlotInfo(TeamSide.RED, DraftActionType.PICK, DraftPhase.PICK_PHASE_1),
+    DraftSlotInfo(TeamSide.RED, DraftActionType.PICK, DraftPhase.PICK_PHASE_1),
+    DraftSlotInfo(TeamSide.BLUE, DraftActionType.PICK, DraftPhase.PICK_PHASE_1),
+    DraftSlotInfo(TeamSide.BLUE, DraftActionType.PICK, DraftPhase.PICK_PHASE_1),
+    DraftSlotInfo(TeamSide.RED, DraftActionType.PICK, DraftPhase.PICK_PHASE_1),
+    # Ban Phase 2
+    DraftSlotInfo(TeamSide.RED, DraftActionType.BAN, DraftPhase.BAN_PHASE_2),
+    DraftSlotInfo(TeamSide.BLUE, DraftActionType.BAN, DraftPhase.BAN_PHASE_2),
+    DraftSlotInfo(TeamSide.RED, DraftActionType.BAN, DraftPhase.BAN_PHASE_2),
+    DraftSlotInfo(TeamSide.BLUE, DraftActionType.BAN, DraftPhase.BAN_PHASE_2),
+    # Pick Phase 2
+    DraftSlotInfo(TeamSide.RED, DraftActionType.PICK, DraftPhase.PICK_PHASE_2),
+    DraftSlotInfo(TeamSide.BLUE, DraftActionType.PICK, DraftPhase.PICK_PHASE_2),
+    DraftSlotInfo(TeamSide.BLUE, DraftActionType.PICK, DraftPhase.PICK_PHASE_2),
+    DraftSlotInfo(TeamSide.RED, DraftActionType.PICK, DraftPhase.PICK_PHASE_2),
+]
+
+
+@dataclass
+class DraftActionResult:
+    """Resultado de uma ação de draft."""
+    
+    success: bool
+    action_index: int
+    team: TeamSide
+    action_type: DraftActionType
+    champion_id: int
+    champion_name: Optional[str] = None
+    next_action_index: Optional[int] = None
+    is_complete: bool = False
+    error: Optional[str] = None
+
+
+@dataclass
+class DraftStateResponse:
+    """Resposta com estado do draft para API/WebSocket."""
+    
+    match_id: int
+    phase: DraftPhase
+    current_team: TeamSide
+    current_action_index: int
+    current_action_type: DraftActionType
+    timer_seconds: int
+    
+    blue_bans: list[int]
+    red_bans: list[int]
+    blue_picks: list[dict[str, Any]]  # [{summoner, lane, champion_id, champion_name}]
+    red_picks: list[dict[str, Any]]
+    
+    unavailable_champions: list[int]
+    is_complete: bool
+    
+    # Quem deve fazer a ação atual
+    current_pick_order: Optional[list[str]] = None
+
+
+class DraftService:
+    """
+    Serviço de gerenciamento do draft.
+    
+    Responsabilidades:
+    - Iniciar draft com times definidos
+    - Processar picks e bans
+    - Gerenciar timer e auto-pick
+    - Validar ações
+    - Notificar via WebSocket
+    """
+    
+    DEFAULT_TIMER_SECONDS = 30
+    TOTAL_ACTIONS = 20
+    
+    def __init__(
+        self,
+        timer_seconds: int = DEFAULT_TIMER_SECONDS,
+        all_champions: Optional[list[dict]] = None,
+    ):
+        self._timer_seconds = timer_seconds
+        self._all_champions = all_champions or []
+        self._active_timers: dict[int, asyncio.Task] = {}
+        self._lock = asyncio.Lock()
+    
+    def set_champions_list(self, champions: list[dict]) -> None:
+        """Define a lista de campeões disponíveis."""
+        self._all_champions = champions
+    
+    async def start_draft(
+        self,
+        match_id: int,
+        blue_team: dict[str, Lane],
+        red_team: dict[str, Lane],
+        timer_seconds: Optional[int] = None,
+    ) -> DraftState:
+        """
+        Inicia o draft para uma partida.
+        
+        Args:
+            match_id: ID da partida
+            blue_team: {summoner_name: Lane} do time azul
+            red_team: {summoner_name: Lane} do time vermelho
+            timer_seconds: Tempo por ação (default 30s)
+        
+        Returns:
+            Estado inicial do draft
+        """
+        timer = timer_seconds or self._timer_seconds
+        
+        # Cria estado do draft
+        draft = await state_manager.create_draft(
+            match_id=match_id,
+            blue_team=blue_team,
+            red_team=red_team,
+            timer_seconds=timer,
+        )
+        
+        # Atualiza estado inicial
+        await self._update_draft_phase(match_id)
+        
+        # Inicia timer
+        await self._start_timer(match_id)
+        
+        # Notifica início
+        await self._broadcast_draft_update(match_id, "draft_started")
+        
+        return draft
+    
+    async def process_action(
+        self,
+        match_id: int,
+        summoner_name: str,
+        action_type: DraftActionType,
+        champion_id: int,
+        champion_name: Optional[str] = None,
+    ) -> DraftActionResult:
+        """
+        Processa uma ação de draft (pick ou ban).
+        
+        Args:
+            match_id: ID da partida
+            summoner_name: Jogador fazendo a ação
+            action_type: Tipo da ação (PICK ou BAN)
+            champion_id: ID do campeão
+            champion_name: Nome do campeão (opcional)
+        
+        Returns:
+            Resultado da ação
+        """
+        async with self._lock:
+            draft = await state_manager.get_draft_state(match_id)
+            if not draft:
+                raise DraftNotFoundError(match_id)
+            
+            if draft.is_complete:
+                raise DraftAlreadyCompleteError(match_id)
+            
+            # Valida turno
+            current_slot = DRAFT_ORDER[draft.current_action_index]
+            expected_team = current_slot.team
+            expected_action = current_slot.action_type
+            
+            if action_type != expected_action:
+                raise InvalidDraftActionError(
+                    f"Expected {expected_action.value}, got {action_type.value}"
+                )
+            
+            # Verifica se jogador é do time correto
+            player_team = self._get_player_team(draft, summoner_name)
+            if player_team is None:
+                raise InvalidDraftActionError(f"Player {summoner_name} not in draft")
+            
+            if player_team != expected_team:
+                raise NotYourTurnError(
+                    f"It's {expected_team.value} team's turn, not {player_team.value}"
+                )
+            
+            # Valida campeão disponível
+            if champion_id in draft.unavailable_champions:
+                raise ChampionNotAvailableError(champion_id)
+            
+            # Aplica ação
+            if action_type == DraftActionType.BAN:
+                self._apply_ban(draft, expected_team, champion_id)
+            else:
+                self._apply_pick(draft, summoner_name, expected_team, champion_id, champion_name)
+            
+            # Avança para próxima ação
+            draft.current_action_index += 1
+            
+            # Verifica se completou
+            is_complete = draft.current_action_index >= self.TOTAL_ACTIONS
+            
+            if is_complete:
+                await self._complete_draft(match_id)
+            else:
+                # Atualiza fase e time atual
+                await self._update_draft_phase(match_id)
+                # Reinicia timer
+                await self._restart_timer(match_id)
+            
+            # Salva estado
+            await state_manager.update_draft(match_id, lambda d: None)  # Trigger save
+            
+            # Notifica
+            event_type = "draft_completed" if is_complete else "draft_action"
+            await self._broadcast_draft_update(match_id, event_type)
+            
+            return DraftActionResult(
+                success=True,
+                action_index=draft.current_action_index - 1,
+                team=expected_team,
+                action_type=action_type,
+                champion_id=champion_id,
+                champion_name=champion_name,
+                next_action_index=None if is_complete else draft.current_action_index,
+                is_complete=is_complete,
+            )
+    
+    async def process_ban(
+        self,
+        match_id: int,
+        summoner_name: str,
+        champion_id: int,
+        champion_name: Optional[str] = None,
+    ) -> DraftActionResult:
+        """Alias para processar ban."""
+        return await self.process_action(
+            match_id, summoner_name, DraftActionType.BAN, champion_id, champion_name
+        )
+    
+    async def process_pick(
+        self,
+        match_id: int,
+        summoner_name: str,
+        champion_id: int,
+        champion_name: Optional[str] = None,
+    ) -> DraftActionResult:
+        """Alias para processar pick."""
+        return await self.process_action(
+            match_id, summoner_name, DraftActionType.PICK, champion_id, champion_name
+        )
+    
+    async def auto_pick_random(self, match_id: int) -> DraftActionResult:
+        """
+        Faz pick/ban automático quando timer expira.
+        Seleciona campeão aleatório disponível.
+        """
+        draft = await state_manager.get_draft_state(match_id)
+        if not draft or draft.is_complete:
+            raise DraftNotFoundError(match_id)
+        
+        current_slot = DRAFT_ORDER[draft.current_action_index]
+        team = current_slot.team
+        action_type = current_slot.action_type
+        
+        # Pega jogador do time que deve agir
+        team_players = draft.blue_team if team == TeamSide.BLUE else draft.red_team
+        
+        # Para picks, pega o próximo jogador que não picou
+        if action_type == DraftActionType.PICK:
+            picks = draft.blue_picks if team == TeamSide.BLUE else draft.red_picks
+            summoner_name = None
+            for name in team_players.keys():
+                if name not in picks:
+                    summoner_name = name
+                    break
+            if not summoner_name:
+                # Fallback - primeiro jogador
+                summoner_name = list(team_players.keys())[0]
+        else:
+            # Para bans, qualquer um do time pode
+            summoner_name = list(team_players.keys())[0]
+        
+        # Seleciona campeão aleatório
+        champion = self._get_random_available_champion(draft)
+        
+        return await self.process_action(
+            match_id=match_id,
+            summoner_name=summoner_name,
+            action_type=action_type,
+            champion_id=champion["id"],
+            champion_name=champion.get("name"),
+        )
+    
+    async def get_draft_state(self, match_id: int) -> Optional[DraftStateResponse]:
+        """Retorna estado do draft formatado para API."""
+        draft = await state_manager.get_draft_state(match_id)
+        if not draft:
+            return None
+        
+        current_slot = DRAFT_ORDER[draft.current_action_index] if draft.current_action_index < self.TOTAL_ACTIONS else DRAFT_ORDER[-1]
+        
+        return DraftStateResponse(
+            match_id=match_id,
+            phase=draft.phase,
+            current_team=draft.current_team,
+            current_action_index=draft.current_action_index,
+            current_action_type=current_slot.action_type,
+            timer_seconds=draft.timer_remaining,
+            blue_bans=draft.blue_bans,
+            red_bans=draft.red_bans,
+            blue_picks=self._format_picks(draft.blue_team, draft.blue_picks),
+            red_picks=self._format_picks(draft.red_team, draft.red_picks),
+            unavailable_champions=list(draft.unavailable_champions),
+            is_complete=draft.is_complete,
+        )
+    
+    async def get_available_champions(self, match_id: int) -> list[dict]:
+        """Retorna lista de campeões disponíveis para pick/ban."""
+        draft = await state_manager.get_draft_state(match_id)
+        if not draft:
+            return []
+        
+        unavailable = draft.unavailable_champions
+        return [c for c in self._all_champions if c.get("id") not in unavailable]
+    
+    async def get_timer(self, match_id: int) -> int:
+        """Retorna segundos restantes do timer."""
+        draft = await state_manager.get_draft_state(match_id)
+        return draft.timer_remaining if draft else 0
+    
+    async def get_active_drafts(self) -> list[dict]:
+        """
+        Retorna lista de drafts ativos.
+        Usado pela task de timeout.
+        """
+        drafts = await state_manager.get_all_draft_states()
+        return [
+            self._build_active_draft_summary(draft)
+            for draft in drafts
+            if not draft.is_complete
+        ]
+    
+    async def handle_timeout(self, match_id: int) -> int:
+        """
+        Processa timeout de uma ação de draft.
+        Executa auto-pick aleatório.
+        """
+        await self.auto_pick_random(match_id)
+        draft = await state_manager.get_draft_state(match_id)
+        if not draft:
+            return 0
+        return draft.timer_remaining
+    
+    async def cancel_draft(self, match_id: int, reason: str = "cancelled") -> bool:
+        """Cancela um draft em andamento."""
+        if match_id in self._active_timers:
+            self._active_timers[match_id].cancel()
+            del self._active_timers[match_id]
+        
+        removed = await state_manager.remove_draft(match_id)
+        
+        if removed:
+            await event_bus.publish("draft.cancelled", {
+                "match_id": match_id,
+                "reason": reason,
+            })
+        
+        return removed
+    
+    # === Private Methods ===
+    
+    def _get_player_team(self, draft: DraftState, summoner_name: str) -> Optional[TeamSide]:
+        """Retorna o time do jogador."""
+        if summoner_name in draft.blue_team:
+            return TeamSide.BLUE
+        if summoner_name in draft.red_team:
+            return TeamSide.RED
+        return None
+    
+    def _apply_ban(
+        self,
+        draft: DraftState,
+        team: TeamSide,
+        champion_id: int,
+    ) -> None:
+        """Aplica um ban."""
+        if team == TeamSide.BLUE:
+            draft.blue_bans.append(champion_id)
+        else:
+            draft.red_bans.append(champion_id)
+    
+    def _apply_pick(
+        self,
+        draft: DraftState,
+        summoner_name: str,
+        team: TeamSide,
+        champion_id: int,
+        champion_name: Optional[str],
+    ) -> None:
+        """Aplica um pick."""
+        picks = draft.blue_picks if team == TeamSide.BLUE else draft.red_picks
+        team_players = draft.blue_team if team == TeamSide.BLUE else draft.red_team
+        
+        picks[summoner_name] = champion_id
+        
+        if summoner_name in team_players:
+            team_players[summoner_name].champion_id = champion_id
+            team_players[summoner_name].champion_name = champion_name
+    
+    async def _update_draft_phase(self, match_id: int) -> None:
+        """Atualiza a fase e time atual do draft."""
+        draft = await state_manager.get_draft_state(match_id)
+        if not draft or draft.current_action_index >= self.TOTAL_ACTIONS:
+            return
+        
+        current_slot = DRAFT_ORDER[draft.current_action_index]
+        draft.phase = current_slot.phase
+        draft.current_team = current_slot.team
+    
+    async def _complete_draft(self, match_id: int) -> None:
+        """Marca draft como completo."""
+        draft = await state_manager.get_draft_state(match_id)
+        if not draft:
+            return
+        
+        # Para o timer
+        if match_id in self._active_timers:
+            self._active_timers[match_id].cancel()
+            del self._active_timers[match_id]
+        
+        await event_bus.publish("draft.completed", {
+            "match_id": match_id,
+            "blue_picks": draft.blue_picks,
+            "red_picks": draft.red_picks,
+        })
+    
+    async def _start_timer(self, match_id: int) -> None:
+        """Inicia timer para ação atual."""
+        draft = await state_manager.get_draft_state(match_id)
+        if not draft:
+            return
+        
+        draft.timer_started_at = datetime.now(timezone.utc)
+        
+        # Cria task de timer
+        task = asyncio.create_task(self._timer_task(match_id))
+        self._active_timers[match_id] = task
+    
+    async def _restart_timer(self, match_id: int) -> None:
+        """Reinicia timer para próxima ação."""
+        # Cancela timer anterior
+        if match_id in self._active_timers:
+            self._active_timers[match_id].cancel()
+            await self._active_timers[match_id]
+        
+        await self._start_timer(match_id)
+    
+    async def _timer_task(self, match_id: int) -> None:
+        """Task que gerencia o timer do draft."""
+        try:
+            draft = await state_manager.get_draft_state(match_id)
+            if not draft:
+                return
+            
+            # Broadcast a cada segundo
+            for remaining in range(draft.timer_seconds, -1, -1):
+                await event_bus.publish("draft.timer", {
+                    "match_id": match_id,
+                    "seconds": remaining,
+                    "action_index": draft.current_action_index,
+                })
+                
+                if remaining > 0:
+                    await asyncio.sleep(1)
+            
+            # Timer expirou - auto-pick
+            await self.auto_pick_random(match_id)
+            
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            await event_bus.publish("draft.error", {
+                "match_id": match_id,
+                "error": str(e),
+            })
+    
+    def _get_random_available_champion(self, draft: DraftState) -> dict:
+        """Retorna um campeão aleatório disponível."""
+        available = [
+            c for c in self._all_champions
+            if c.get("id") not in draft.unavailable_champions
+        ]
+        
+        if not available:
+            # Fallback extremo - nunca deve acontecer
+            return {"id": 1, "name": "Annie"}
+        
+        return random.choice(available)
+
+    def _build_active_draft_summary(self, draft: DraftState) -> dict:
+        """Monta resumo de draft ativo para tarefas de timeout."""
+        current_slot = (
+            DRAFT_ORDER[draft.current_action_index]
+            if draft.current_action_index < self.TOTAL_ACTIONS
+            else None
+        )
+        if current_slot:
+            action_info = {
+                "type": current_slot.action_type.value,
+                "team": current_slot.team.value,
+                "started_at": draft.current_action_started_at,
+            }
+        else:
+            action_info = {}
+
+        return {
+            "match_id": draft.match_id,
+            "current_action": action_info,
+        }
+    
+    def _format_picks(
+        self,
+        team_players: dict[str, DraftPlayerState],
+        picks: dict[str, int],
+    ) -> list[dict[str, Any]]:
+        """Formata picks para resposta da API."""
+        result = []
+        for summoner_name, player in team_players.items():
+            result.append({
+                "summoner_name": summoner_name,
+                "lane": player.lane.value if player.lane else None,
+                "champion_id": picks.get(summoner_name),
+                "champion_name": player.champion_name,
+                "has_picked": summoner_name in picks,
+            })
+        return result
+    
+    async def _broadcast_draft_update(
+        self,
+        match_id: int,
+        event_type: str,
+    ) -> None:
+        """Envia atualização de draft via WebSocket."""
+        state = await self.get_draft_state(match_id)
+        if not state:
+            return
+        
+        await event_bus.publish(f"draft.{event_type}", {
+            "match_id": match_id,
+            "state": state.__dict__,
+        })
+
+
+# Factory function para dependency injection
+_draft_service: Optional[DraftService] = None
+
+
+def get_draft_service() -> DraftService:
+    """Retorna instância singleton do DraftService."""
+    global _draft_service
+    if _draft_service is None:
+        _draft_service = DraftService()
+    return _draft_service

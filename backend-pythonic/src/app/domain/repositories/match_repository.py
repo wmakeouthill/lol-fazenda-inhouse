@@ -1,0 +1,89 @@
+"""
+Match Repository Interface
+
+Contrato para acesso a dados de partidas.
+"""
+
+from abc import abstractmethod
+from datetime import datetime
+from typing import Optional, Sequence
+
+from app.domain.entities.match import Match
+from app.domain.enums.match_status import MatchStatus
+from app.domain.repositories.base import BaseRepository
+
+
+class MatchRepository(BaseRepository[Match]):
+    """Interface do repositório de partidas."""
+    
+    @abstractmethod
+    async def get_active(self) -> Sequence[Match]:
+        """Lista partidas ativas (não finalizadas ou canceladas)."""
+        ...
+    
+    @abstractmethod
+    async def get_by_status(self, status: MatchStatus) -> Sequence[Match]:
+        """Lista partidas por status."""
+        ...
+    
+    @abstractmethod
+    async def get_by_player(
+        self,
+        summoner_name: str,
+        limit: int = 50,
+    ) -> Sequence[Match]:
+        """Lista partidas de um jogador."""
+        ...
+    
+    @abstractmethod
+    async def get_current_match_for_player(
+        self,
+        summoner_name: str,
+    ) -> Optional[Match]:
+        """Busca partida ativa do jogador (se houver)."""
+        ...
+    
+    @abstractmethod
+    async def get_by_date_range(
+        self,
+        start: datetime,
+        end: datetime,
+    ) -> Sequence[Match]:
+        """Lista partidas em um período."""
+        ...
+    
+    @abstractmethod
+    async def get_stale_matches(
+        self,
+        older_than_minutes: int = 60,
+    ) -> Sequence[Match]:
+        """Lista partidas travadas (sem atualização por X minutos)."""
+        ...
+    
+    @abstractmethod
+    async def update_status(
+        self,
+        match_id: int,
+        new_status: MatchStatus,
+    ) -> Optional[Match]:
+        """Atualiza status da partida."""
+        ...
+    
+    @abstractmethod
+    async def set_winner(
+        self,
+        match_id: int,
+        winner_team: str,
+    ) -> Optional[Match]:
+        """Define time vencedor."""
+        ...
+    
+    @abstractmethod
+    async def count_by_status(self, status: MatchStatus) -> int:
+        """Conta partidas por status."""
+        ...
+    
+    @abstractmethod
+    async def get_recent(self, limit: int = 10) -> Sequence[Match]:
+        """Lista partidas mais recentes (finalizadas)."""
+        ...

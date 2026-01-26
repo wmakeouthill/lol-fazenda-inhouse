@@ -1,0 +1,199 @@
+"""
+Main FastAPI Application
+
+Ponto de entrada da aplicação. Configura:
+- Routers (endpoints REST)
+- WebSocket handlers
+- Exception handlers
+- Middleware (CORS, logging)
+- Eventos de startup/shutdown
+- Background tasks
+"""
+
+from contextlib import asynccontextmanager
+from typing import AsyncGenerator
+
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy import text
+
+from app.application.services.draft_service import get_draft_service
+from app.application.services.game_monitoring_service import get_game_monitoring_service
+from app.application.services.match_acceptance_service import get_match_acceptance_service
+from app.infrastructure.config.settings import settings
+from app.infrastructure.database.session import engine
+from app.infrastructure.external.champion_service import get_champion_service
+from app.infrastructure.tasks.base import get_task_manager
+from app.infrastructure.tasks.champion_refresh_task import ChampionRefreshTask
+from app.infrastructure.tasks.cleanup_task import CleanupTask
+from app.infrastructure.tasks.draft_timeout_task import DraftTimeoutTask
+from app.infrastructure.tasks.game_monitoring_task import GameMonitoringTask
+from app.infrastructure.tasks.match_acceptance_timeout_task import MatchAcceptanceTimeoutTask
+from app.infrastructure.tasks.queue_broadcast_task import QueueBroadcastTask
+from app.interfaces.api.v1.routers import (
+    admin_router,
+    champion_router,
+    discord_router,
+    draft_router,
+    health_router,
+    history_router,
+    leaderboard_router,
+    lcu_router,
+    logs_router,
+    match_router,
+    player_router,
+    queue_router,
+    settings_router,
+    stats_router,
+    riot_router,
+)
+from app.interfaces.api.exception_handlers import setup_exception_handlers
+from app.interfaces.websocket.connection_manager import ws_manager
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
+    """
+    Gerencia ciclo de vida da aplicação.
+    
+    Startup:
+    - Conectar ao banco de dados
+    - Iniciar background tasks
+    - Carregar cache de campeões
+    
+    Shutdown:
+    - Parar background tasks
+    - Fechar conexões WebSocket
+    - Limpar recursos
+    """
+    # === STARTUP ===
+    print("🚀 Iniciando LoL Matchmaking Backend...")
+    
+    # Inicializa cache de campeões
+    champion_service = get_champion_service()
+    try:
+        count = await champion_service.initialize()
+        print(f"✅ Cache de campeões carregado: {count} campeões")
+        champion_service.start_auto_refresh()
+    except Exception as e:
+        print(f"⚠️ Erro ao carregar campeões: {e}")
+    
+    # Verifica conexão com banco
+    async with engine.connect() as connection:
+        await connection.execute(text("SELECT 1"))
+
+    # Registra e inicia background tasks
+    task_manager = get_task_manager()
+    acceptance_service = get_match_acceptance_service()
+    draft_service = get_draft_service()
+    monitoring_service = get_game_monitoring_service()
+
+    task_manager.register(QueueBroadcastTask())
+    task_manager.register(CleanupTask())
+    task_manager.register(MatchAcceptanceTimeoutTask(acceptance_service))
+    task_manager.register(DraftTimeoutTask(draft_service))
+    task_manager.register(GameMonitoringTask(monitoring_service))
+    task_manager.register(ChampionRefreshTask(champion_service))
+    await task_manager.start_all()
+    print("✅ Background tasks iniciadas")
+    
+    print("✅ Backend inicializado com sucesso!")
+    
+    yield
+    
+    # === SHUTDOWN ===
+    print("🛑 Encerrando LoL Matchmaking Backend...")
+    
+    # Para background tasks
+    await task_manager.stop_all()
+    print("✅ Background tasks paradas")
+    
+    # Para auto-refresh de campeões
+    champion_service.stop_auto_refresh()
+    
+    # Fechar todas as conexões WebSocket
+    await ws_manager.disconnect_all()
+
+    # Fecha pool do banco
+    await engine.dispose()
+    
+    print("✅ Backend encerrado com sucesso!")
+
+
+
+def create_app() -> FastAPI:
+    """
+    Factory para criar a aplicação FastAPI.
+    
+    Permite criar múltiplas instâncias para testes.
+    """
+    app = FastAPI(
+        title=settings.APP_NAME,
+        description="Backend para sistema de matchmaking de partidas customizadas de LoL",
+        version="1.0.0",
+        docs_url="/docs",
+        redoc_url="/redoc",
+        openapi_url="/openapi.json",
+        lifespan=lifespan,
+    )
+    
+    # === CORS ===
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.cors_origins_list,
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+    
+    # === EXCEPTION HANDLERS ===
+    setup_exception_handlers(app)
+    
+    # === ROUTERS (REST API) ===
+    api_prefix = "/api"
+    
+    app.include_router(health_router, tags=["Health"])
+    app.include_router(health_router, prefix=api_prefix, tags=["Health"])
+    app.include_router(queue_router, prefix=api_prefix, tags=["Queue"])
+    app.include_router(player_router, prefix=api_prefix, tags=["Player"])
+    app.include_router(match_router, prefix=api_prefix, tags=["Match"])
+    app.include_router(draft_router, prefix=api_prefix, tags=["Draft"])
+    app.include_router(lcu_router, prefix=api_prefix, tags=["LCU"])
+    app.include_router(discord_router, prefix=f"{api_prefix}/discord", tags=["Discord"])
+    app.include_router(champion_router, tags=["Champions"])
+    app.include_router(riot_router, tags=["Riot API"])
+    app.include_router(admin_router, prefix=api_prefix, tags=["Admin"])
+    app.include_router(stats_router, prefix=api_prefix, tags=["Stats"])
+    app.include_router(leaderboard_router, prefix=api_prefix, tags=["Leaderboard"])
+    app.include_router(history_router, prefix=api_prefix, tags=["History"])
+    app.include_router(settings_router, prefix=api_prefix, tags=["Settings"])
+    app.include_router(logs_router, prefix=api_prefix, tags=["Logs"])
+    
+    # === WEBSOCKET ===
+    @app.websocket("/ws")
+    async def websocket_endpoint(websocket):
+        """Endpoint principal de WebSocket."""
+        await ws_manager.handle_connection(websocket)
+    
+    @app.websocket("/api/ws")
+    async def websocket_endpoint_api(websocket):
+        """Endpoint alternativo de WebSocket (compatibilidade)."""
+        await ws_manager.handle_connection(websocket)
+    
+    return app
+
+
+# Instância principal da aplicação
+app = create_app()
+
+
+if __name__ == "__main__":
+    import uvicorn
+    
+    uvicorn.run(
+        "app.main:app",
+        host=settings.HOST,
+        port=settings.PORT,
+        reload=settings.DEBUG,
+        workers=settings.WORKERS if not settings.DEBUG else 1,
+    )

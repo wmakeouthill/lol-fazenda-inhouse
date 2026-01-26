@@ -1,0 +1,212 @@
+"""
+SQLAlchemy Match Repository
+
+Implementação concreta do MatchRepository usando SQLAlchemy async.
+"""
+
+from datetime import datetime, timedelta, timezone
+from typing import Optional, Sequence
+
+from sqlalchemy import func, or_, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.domain.entities.match import Match
+from app.domain.enums.match_status import MatchStatus
+from app.domain.repositories.match_repository import MatchRepository
+
+
+class SQLAlchemyMatchRepository(MatchRepository):
+    """Implementação do repositório de partidas com SQLAlchemy."""
+    
+    # Status considerados "ativos" (partida em andamento)
+    ACTIVE_STATUSES = tuple(
+        status.value for status in MatchStatus.get_active_statuses()
+    )
+    
+    def __init__(self, session: AsyncSession):
+        self._session = session
+    
+    async def get_by_id(self, id: int) -> Optional[Match]:
+        """Busca partida pelo ID."""
+        result = await self._session.execute(
+            select(Match).where(Match.id == id)
+        )
+        return result.scalars().first()
+    
+    async def get_all(
+        self,
+        skip: int = 0,
+        limit: int = 100,
+    ) -> Sequence[Match]:
+        """Lista partidas com paginação."""
+        result = await self._session.execute(
+            select(Match)
+            .order_by(Match.created_at.desc())
+            .offset(skip)
+            .limit(limit)
+        )
+        return result.scalars().all()
+    
+    async def add(self, entity: Match) -> Match:
+        """Adiciona nova partida."""
+        self._session.add(entity)
+        await self._session.flush()
+        await self._session.refresh(entity)
+        return entity
+    
+    async def update(self, entity: Match) -> Match:
+        """Atualiza partida."""
+        await self._session.merge(entity)
+        await self._session.flush()
+        return entity
+    
+    async def delete(self, id: int) -> bool:
+        """Remove partida (hard delete)."""
+        match = await self.get_by_id(id)
+        if not match:
+            return False
+        await self._session.delete(match)
+        return True
+    
+    async def count(self) -> int:
+        """Conta total de partidas."""
+        result = await self._session.execute(
+            select(func.count()).select_from(Match)
+        )
+        return result.scalar() or 0
+    
+    async def get_active(self) -> Sequence[Match]:
+        """Lista partidas ativas."""
+        result = await self._session.execute(
+            select(Match)
+            .where(Match.status.in_(self.ACTIVE_STATUSES))
+            .order_by(Match.created_at.desc())
+        )
+        return result.scalars().all()
+    
+    async def get_by_status(self, status: MatchStatus) -> Sequence[Match]:
+        """Lista partidas por status."""
+        result = await self._session.execute(
+            select(Match)
+            .where(Match.status == status.value)
+            .order_by(Match.created_at.desc())
+        )
+        return result.scalars().all()
+    
+    async def get_by_player(
+        self,
+        summoner_name: str,
+        limit: int = 50,
+    ) -> Sequence[Match]:
+        """Lista partidas de um jogador."""
+        result = await self._session.execute(
+            select(Match)
+            .where(
+                or_(
+                    Match.team1_players_json.contains(summoner_name),
+                    Match.team2_players_json.contains(summoner_name),
+                )
+            )
+            .order_by(Match.created_at.desc())
+            .limit(limit)
+        )
+        return result.scalars().all()
+    
+    async def get_current_match_for_player(
+        self,
+        summoner_name: str,
+    ) -> Optional[Match]:
+        """Busca partida ativa do jogador."""
+        result = await self._session.execute(
+            select(Match)
+            .where(
+                Match.status.in_(self.ACTIVE_STATUSES),
+                or_(
+                    Match.team1_players_json.contains(summoner_name),
+                    Match.team2_players_json.contains(summoner_name),
+                ),
+            )
+            .order_by(Match.created_at.desc())
+        )
+        return result.scalars().first()
+    
+    async def get_by_date_range(
+        self,
+        start: datetime,
+        end: datetime,
+    ) -> Sequence[Match]:
+        """Lista partidas em um período."""
+        result = await self._session.execute(
+            select(Match)
+            .where(
+                Match.created_at >= start,
+                Match.created_at <= end,
+            )
+            .order_by(Match.created_at.desc())
+        )
+        return result.scalars().all()
+    
+    async def get_stale_matches(
+        self,
+        older_than_minutes: int = 60,
+    ) -> Sequence[Match]:
+        """Lista partidas travadas."""
+        cutoff = datetime.now(timezone.utc) - timedelta(minutes=older_than_minutes)
+        
+        result = await self._session.execute(
+            select(Match)
+            .where(
+                Match.status.in_(self.ACTIVE_STATUSES),
+                Match.created_at < cutoff,
+            )
+        )
+        return result.scalars().all()
+    
+    async def update_status(
+        self,
+        match_id: int,
+        new_status: MatchStatus,
+    ) -> Optional[Match]:
+        """Atualiza status da partida."""
+        await self._session.execute(
+            update(Match)
+            .where(Match.id == match_id)
+            .values(status=new_status.value)
+        )
+        return await self.get_by_id(match_id)
+    
+    async def set_winner(
+        self,
+        match_id: int,
+        winner_team: str,
+    ) -> Optional[Match]:
+        """Define time vencedor."""
+        await self._session.execute(
+            update(Match)
+            .where(Match.id == match_id)
+            .values(
+                winner_team=winner_team,
+                status=MatchStatus.COMPLETED.value,
+                completed_at=datetime.now(timezone.utc),
+            )
+        )
+        return await self.get_by_id(match_id)
+    
+    async def count_by_status(self, status: MatchStatus) -> int:
+        """Conta partidas por status."""
+        result = await self._session.execute(
+            select(func.count())
+            .select_from(Match)
+            .where(Match.status == status.value)
+        )
+        return result.scalar() or 0
+    
+    async def get_recent(self, limit: int = 10) -> Sequence[Match]:
+        """Lista partidas finalizadas mais recentes."""
+        result = await self._session.execute(
+            select(Match)
+            .where(Match.status == MatchStatus.COMPLETED.value)
+            .order_by(Match.completed_at.desc())
+            .limit(limit)
+        )
+        return result.scalars().all()
