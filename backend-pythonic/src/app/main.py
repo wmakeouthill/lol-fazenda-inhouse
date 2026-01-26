@@ -47,6 +47,7 @@ from app.interfaces.api.v1.routers import (
     queue_router,
     settings_router,
     stats_router,
+    sync_router,
     riot_router,
 )
 from app.interfaces.api.exception_handlers import setup_exception_handlers
@@ -214,6 +215,7 @@ def create_app() -> FastAPI:
     app.include_router(history_router, prefix=api_prefix, tags=["History"])
     app.include_router(settings_router, prefix=api_prefix, tags=["Settings"])
     app.include_router(logs_router, prefix=api_prefix, tags=["Logs"])
+    app.include_router(sync_router, prefix=api_prefix, tags=["Sync"])
     
     # === WEBSOCKET ===
     from starlette.websockets import WebSocket as StarletteWebSocket

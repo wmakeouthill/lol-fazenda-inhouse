@@ -15,6 +15,7 @@ from app.interfaces.api.v1.player_router import router as player_router
 from app.interfaces.api.v1.queue_router import router as queue_router
 from app.interfaces.api.v1.settings_router import router as settings_router
 from app.interfaces.api.v1.stats_router import router as stats_router
+from app.interfaces.api.v1.sync_router import router as sync_router
 from app.interfaces.api.v1.riot_router import router as riot_router
 
 __all__ = [
@@ -33,5 +34,6 @@ __all__ = [
     "queue_router",
     "settings_router",
     "stats_router",
+    "sync_router",
     "riot_router",
 ]

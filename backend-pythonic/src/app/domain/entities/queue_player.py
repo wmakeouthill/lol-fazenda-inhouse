@@ -63,12 +63,19 @@ class QueuePlayer(Base):
         comment="Hora de entrada na fila",
     )
     queue_position: Mapped[int] = mapped_column(Integer, default=0, comment="Posição na fila")
-    active: Mapped[bool] = mapped_column(Boolean, default=True, index=True, comment="Se está ativo na fila")
+    active: Mapped[bool] = mapped_column(
+        "is_active",  # Nome da coluna no banco (compatível com Spring)
+        Boolean, 
+        default=True, 
+        index=True, 
+        comment="Se está ativo na fila"
+    )
     
     # === Aceitação de Partida ===
     acceptance_status: Mapped[int] = mapped_column(
         Integer,
         default=0,
+        nullable=True,
         comment="0=pendente, 1=aceito, 2=recusado",
     )
     

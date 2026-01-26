@@ -189,7 +189,12 @@ async def get_my_active_match(
     x_summoner_name: Optional[str] = Header(None, alias="X-Summoner-Name"),
     match_service: MatchService = Depends(get_match_service),
 ):
-    """Retorna partida ativa do jogador, se existir."""
+    """
+    Retorna partida ativa do jogador, se existir.
+    
+    NOTA: Retorna 404 quando não há partida ativa (compatível com Spring).
+    O frontend deve tratar 404 como "sem partida ativa".
+    """
     player_name = summoner_name or x_summoner_name
     if not player_name:
         raise HTTPException(
@@ -199,6 +204,7 @@ async def get_my_active_match(
 
     match = await match_service.get_current_match(player_name)
     if not match:
+        # Retorna 404 com corpo vazio (compatível com Spring)
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Nenhuma partida ativa",
