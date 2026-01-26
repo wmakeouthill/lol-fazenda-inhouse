@@ -26,6 +26,7 @@ from app.infrastructure.external.champion_service import get_champion_service
 from app.infrastructure.tasks.base import get_task_manager
 from app.infrastructure.tasks.champion_refresh_task import ChampionRefreshTask
 from app.infrastructure.tasks.cleanup_task import CleanupTask
+from app.infrastructure.tasks.discord_broadcast_task import DiscordBroadcastTask
 from app.infrastructure.tasks.draft_timeout_task import DraftTimeoutTask
 from app.infrastructure.tasks.game_monitoring_task import GameMonitoringTask
 from app.infrastructure.tasks.match_acceptance_timeout_task import MatchAcceptanceTimeoutTask
@@ -100,6 +101,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
     task_manager.register(QueueBroadcastTask())
     task_manager.register(CleanupTask())
+    task_manager.register(DiscordBroadcastTask())
     task_manager.register(MatchAcceptanceTimeoutTask(acceptance_service))
     task_manager.register(DraftTimeoutTask(draft_service))
     task_manager.register(GameMonitoringTask(monitoring_service))

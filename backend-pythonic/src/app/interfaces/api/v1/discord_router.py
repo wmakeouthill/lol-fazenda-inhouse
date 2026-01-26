@@ -12,6 +12,7 @@ from app.domain.entities.discord_config import DiscordConfig as DiscordConfigEnt
 from app.domain.entities.discord_lol_link import DiscordLolLink
 from app.domain.exceptions import DiscordError
 from app.infrastructure.config.settings import settings
+from app.infrastructure.database.session import AsyncSessionLocal
 from app.infrastructure.external import (
     BotStatus,
     DiscordConfig as ExternalDiscordConfig,
@@ -47,6 +48,90 @@ def _summoner_name_parts(summoner_name: str) -> tuple[str, str, str]:
     game_name = summoner_name.strip()
     tag_line = "BR1"
     return game_name, tag_line, f"{game_name}#{tag_line}"
+
+
+# ============================================================================
+# CALLBACKS PARA PERSISTÊNCIA DE VÍNCULOS DISCORD-LOL
+# ============================================================================
+
+async def _link_create_callback(
+    discord_id: str,
+    discord_username: str,
+    summoner_name: str,
+    verified: bool
+) -> None:
+    """Callback para criar vínculo no banco de dados."""
+    game_name, tag_line, full_name = _summoner_name_parts(summoner_name)
+    
+    async with AsyncSessionLocal() as session:
+        repo = SQLAlchemyDiscordLolLinkRepository(session)
+        
+        # Verificar se já existe
+        existing = await repo.get_by_discord_id(discord_id)
+        if existing:
+            # Atualizar existente
+            existing.discord_username = discord_username
+            existing.game_name = game_name
+            existing.tag_line = tag_line
+            existing.summoner_name = full_name
+            existing.verified = verified
+            existing.active = True
+            await repo.update(existing)
+        else:
+            # Criar novo
+            link = DiscordLolLink(
+                discord_id=discord_id,
+                discord_username=discord_username,
+                game_name=game_name,
+                tag_line=tag_line,
+                summoner_name=full_name,
+                region="br1",
+                verified=verified,
+                active=True,
+            )
+            await repo.add(link)
+        
+        await session.commit()
+
+
+async def _link_delete_callback(discord_id: str) -> None:
+    """Callback para desativar vínculo no banco de dados."""
+    async with AsyncSessionLocal() as session:
+        repo = SQLAlchemyDiscordLolLinkRepository(session)
+        await repo.deactivate(discord_id)
+        await session.commit()
+
+
+async def _link_get_callback(discord_id: str) -> Optional[ExternalDiscordLolLink]:
+    """Callback para buscar vínculo do banco de dados."""
+    async with AsyncSessionLocal() as session:
+        repo = SQLAlchemyDiscordLolLinkRepository(session)
+        link = await repo.get_by_discord_id(discord_id)
+        
+        if not link or not cast(bool, link.active):
+            return None
+        
+        return ExternalDiscordLolLink(
+            discord_id=cast(str, link.discord_id),
+            summoner_name=cast(str, link.summoner_name),
+            verified=cast(bool, link.verified),
+        )
+
+
+async def _links_load_all_callback() -> list[ExternalDiscordLolLink]:
+    """Callback para carregar todos os vínculos ativos do banco."""
+    async with AsyncSessionLocal() as session:
+        repo = SQLAlchemyDiscordLolLinkRepository(session)
+        links = await repo.get_active_links()
+        
+        return [
+            ExternalDiscordLolLink(
+                discord_id=cast(str, link.discord_id),
+                summoner_name=cast(str, link.summoner_name),
+                verified=cast(bool, link.verified),
+            )
+            for link in links
+        ]
 
 
 def _config_to_payload(config: Optional[DiscordConfigEntity]) -> dict:
@@ -144,7 +229,22 @@ async def _get_discord_runtime(
         )
 
     try:
-        return await get_discord_service(token, guild_configs)
+        service = await get_discord_service(token, guild_configs)
+        
+        # Configurar callbacks de persistência apenas se ainda não foram configurados
+        # (o get_discord_service retorna singleton, então só precisa configurar uma vez)
+        if service._on_link_create_callback is None:
+            service.set_link_callbacks(
+                on_create=_link_create_callback,
+                on_delete=_link_delete_callback,
+                on_get=_link_get_callback,
+                on_load_all=_links_load_all_callback,
+            )
+            
+            # Carregar vínculos existentes do banco para o cache
+            await service.load_links_from_db()
+        
+        return service
     except DiscordError:
         return get_null_discord_service()
 

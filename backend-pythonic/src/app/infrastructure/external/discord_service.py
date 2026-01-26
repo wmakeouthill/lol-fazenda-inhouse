@@ -156,6 +156,12 @@ class DiscordService:
         # Callbacks para eventos customizados
         self._on_queue_join_callback: Callable[[str, str], Any] | None = None
         self._on_queue_leave_callback: Callable[[str], Any] | None = None
+        
+        # Callbacks para persistência no banco de dados
+        self._on_link_create_callback: Callable[[str, str, str, bool], Any] | None = None  # discord_id, discord_username, summoner_name, verified
+        self._on_link_delete_callback: Callable[[str], Any] | None = None  # discord_id
+        self._on_link_get_callback: Callable[[str], Any] | None = None  # discord_id -> link ou None
+        self._on_links_load_callback: Callable[[], Any] | None = None  # Carrega todos os links ativos
 
     def _require_bot(self) -> Any:
         """Retorna bot configurado ou lança erro."""
@@ -328,79 +334,291 @@ class DiscordService:
 
         @bot.tree.command(name="fila", description="Entrar/sair da fila de partidas")
         async def fila_command(interaction: Any):
-            link = self._links.get(str(interaction.user.id))
-            if not link:
-                await interaction.response.send_message(
-                    "❌ Você precisa vincular sua conta LoL primeiro. Use `/vincular`",
-                    ephemeral=True
-                )
-                return
-            
-            if self._on_queue_join_callback:
-                await self._on_queue_join_callback(link.summoner_name, str(interaction.user.id))
-                await interaction.response.send_message(
-                    f"✅ {link.summoner_name} entrou na fila!",
-                    ephemeral=False
-                )
-                return
-
-            await interaction.response.send_message(
-                "✅ Fila registrada no Discord. Integração de fila indisponível.",
-                ephemeral=True,
-            )
+            await self._handle_fila_command(interaction)
         
         @bot.tree.command(name="vincular", description="Vincular conta LoL")
-        @app_commands.describe(summoner="Nome de invocador (ex: Faker)")
+        @app_commands.describe(summoner="Nome de invocador (ex: Faker#BR1)")
         async def vincular_command(interaction: Any, summoner: str):
-            discord_id = str(interaction.user.id)
-
-            verified = False
-            try:
-                riot_service = get_riot_api_service()
-                verified = await riot_service.get_summoner_by_name(summoner) is not None
-            except Exception as exc:
-                logger.warning("Falha ao verificar summoner via Riot API: %s", exc)
-
-            link = DiscordLolLink(
-                discord_id=discord_id,
-                summoner_name=summoner,
-                verified=verified,
-            )
-            self._links[discord_id] = link
-            
-            await interaction.response.send_message(
-                f"✅ Conta vinculada: **{summoner}**\n"
-                f"{'✅ Verificado com sucesso.' if verified else '⚠️ Verificação pendente.'}",
-                ephemeral=True
-            )
+            await self._handle_vincular_command(interaction, summoner)
         
         @bot.tree.command(name="status", description="Ver status da fila")
         async def status_command(interaction: Any):
-            await interaction.response.send_message(
-                "📊 **Status da Fila**\n"
-                "Status indisponível no momento.",
-                ephemeral=True,
-            )
+            await self._handle_status_command(interaction)
+        
+        @bot.tree.command(name="desvincular", description="Remover vínculo com conta LoL")
+        async def desvincular_command(interaction: Any):
+            await self._handle_desvincular_command(interaction)
         
         @bot.tree.command(name="perfil", description="Ver seu perfil")
         async def perfil_command(interaction: Any):
-            link = self._links.get(str(interaction.user.id))
-            if not link:
+            await self._handle_perfil_command(interaction)
+        
+        @bot.tree.command(name="alterar", description="Alterar conta LoL vinculada")
+        @app_commands.describe(summoner="Novo nome de invocador (ex: Faker#BR1)")
+        async def alterar_command(interaction: Any, summoner: str):
+            await self._handle_alterar_command(interaction, summoner)
+
+    # ------------------------------------------------------------------------
+    # SLASH COMMAND HANDLERS
+    # ------------------------------------------------------------------------
+
+    async def _handle_fila_command(self, interaction: Any) -> None:
+        """Handler para /fila - entrar na fila de partidas."""
+        link = self._links.get(str(interaction.user.id))
+        if not link:
+            await interaction.response.send_message(
+                "❌ Você precisa vincular sua conta LoL primeiro. Use `/vincular`",
+                ephemeral=True
+            )
+            return
+        
+        if self._on_queue_join_callback:
+            await self._on_queue_join_callback(link.summoner_name, str(interaction.user.id))
+            await interaction.response.send_message(
+                f"✅ {link.summoner_name} entrou na fila!",
+                ephemeral=False
+            )
+            return
+
+        await interaction.response.send_message(
+            "✅ Fila registrada no Discord. Integração de fila indisponível.",
+            ephemeral=True,
+        )
+
+    async def _handle_vincular_command(self, interaction: Any, summoner: str) -> None:
+        """Handler para /vincular - vincular conta LoL."""
+        discord_id = str(interaction.user.id)
+        discord_username = interaction.user.name
+
+        # Verificar se já tem vínculo
+        if await self._check_existing_link(interaction, discord_id):
+            return
+
+        # Verificar summoner na Riot API
+        verified = await self._verify_summoner(summoner)
+
+        # Persistir no banco de dados
+        if not await self._persist_link(interaction, discord_id, discord_username, summoner, verified):
+            return
+
+        # Atualizar cache em memória
+        self._links[discord_id] = DiscordLolLink(
+            discord_id=discord_id,
+            summoner_name=summoner,
+            verified=verified,
+        )
+        
+        await interaction.response.send_message(
+            f"✅ Conta vinculada: **{summoner}**\n"
+            f"{'✅ Verificado com sucesso.' if verified else '⚠️ Verificação pendente.'}",
+            ephemeral=True
+        )
+
+    async def _handle_status_command(self, interaction: Any) -> None:
+        """Handler para /status - ver status da fila."""
+        await interaction.response.send_message(
+            "📊 **Status da Fila**\n"
+            "Status indisponível no momento.",
+            ephemeral=True,
+        )
+
+    async def _handle_desvincular_command(self, interaction: Any) -> None:
+        """Handler para /desvincular - remover vínculo."""
+        discord_id = str(interaction.user.id)
+        
+        # Buscar vínculo existente
+        link = await self._get_link_from_cache_or_db(discord_id)
+        
+        if not link:
+            await interaction.response.send_message(
+                "❌ Você não possui uma conta vinculada.",
+                ephemeral=True
+            )
+            return
+        
+        summoner_name = link.summoner_name
+        
+        # Remover do banco de dados
+        if not await self._delete_link_from_db(interaction, discord_id):
+            return
+        
+        # Remover do cache em memória
+        self._links.pop(discord_id, None)
+        
+        await interaction.response.send_message(
+            f"✅ Conta desvinculada: **{summoner_name}**\n"
+            f"Você pode vincular outra conta usando `/vincular`.",
+            ephemeral=True
+        )
+
+    async def _handle_perfil_command(self, interaction: Any) -> None:
+        """Handler para /perfil - ver perfil."""
+        discord_id = str(interaction.user.id)
+        
+        # Buscar vínculo
+        link = await self._get_link_from_cache_or_db(discord_id)
+        if link and discord_id not in self._links:
+            self._links[discord_id] = link
+        
+        if not link:
+            await interaction.response.send_message(
+                "❌ Conta não vinculada. Use `/vincular`",
+                ephemeral=True
+            )
+            return
+        
+        embed = discord.Embed(
+            title=f"🎮 {link.summoner_name}",
+            color=discord.Color.blue()
+        )
+        embed.add_field(name="Verificado", value="✅" if link.verified else "❌")
+        embed.add_field(name="Vinculado em", value=link.linked_at.strftime("%d/%m/%Y"))
+        embed.set_thumbnail(url=interaction.user.display_avatar.url)
+        
+        await interaction.response.send_message(embed=embed, ephemeral=True)
+
+    async def _handle_alterar_command(self, interaction: Any, summoner: str) -> None:
+        """Handler para /alterar - alterar conta vinculada."""
+        discord_id = str(interaction.user.id)
+        discord_username = interaction.user.name
+        
+        # Buscar vínculo existente
+        existing_link = await self._get_link_from_cache_or_db(discord_id)
+        
+        if not existing_link:
+            await interaction.response.send_message(
+                "❌ Você não possui uma conta vinculada.\n"
+                "Use `/vincular` para criar um novo vínculo.",
+                ephemeral=True
+            )
+            return
+        
+        old_summoner = existing_link.summoner_name
+        verified = await self._verify_summoner(summoner)
+        
+        # Atualizar no banco (deletar e criar novo)
+        if not await self._update_link_in_db(interaction, discord_id, discord_username, summoner, verified):
+            return
+        
+        # Atualizar cache em memória
+        self._links[discord_id] = DiscordLolLink(
+            discord_id=discord_id,
+            summoner_name=summoner,
+            verified=verified,
+        )
+        
+        await interaction.response.send_message(
+            f"✅ Conta alterada!\n"
+            f"**Anterior:** {old_summoner}\n"
+            f"**Nova:** {summoner}\n"
+            f"{'✅ Verificado com sucesso.' if verified else '⚠️ Verificação pendente.'}",
+            ephemeral=True
+        )
+
+    # ------------------------------------------------------------------------
+    # COMMAND HELPER METHODS
+    # ------------------------------------------------------------------------
+
+    async def _check_existing_link(self, interaction: Any, discord_id: str) -> bool:
+        """Verifica se já existe vínculo. Retorna True se existe (e envia erro)."""
+        if not self._on_link_get_callback:
+            return False
+        try:
+            existing = await self._on_link_get_callback(discord_id)
+            if existing:
                 await interaction.response.send_message(
-                    "❌ Conta não vinculada. Use `/vincular`",
+                    f"❌ Você já possui uma conta vinculada: **{existing.summoner_name}**\n"
+                    f"Use `/desvincular` primeiro para trocar de conta.",
                     ephemeral=True
                 )
-                return
-            
-            embed = discord.Embed(
-                title=f"🎮 {link.summoner_name}",
-                color=discord.Color.blue()
+                return True
+        except Exception as exc:
+            logger.warning("Erro ao verificar vínculo existente: %s", exc)
+        return False
+
+    async def _verify_summoner(self, summoner: str) -> bool:
+        """Verifica summoner na Riot API."""
+        try:
+            riot_service = get_riot_api_service()
+            return await riot_service.get_summoner_by_name(summoner) is not None
+        except Exception as exc:
+            logger.warning("Falha ao verificar summoner via Riot API: %s", exc)
+            return False
+
+    async def _persist_link(
+        self,
+        interaction: Any,
+        discord_id: str,
+        discord_username: str,
+        summoner: str,
+        verified: bool,
+    ) -> bool:
+        """Persiste vínculo no banco. Retorna True se sucesso."""
+        if not self._on_link_create_callback:
+            return True
+        try:
+            await self._on_link_create_callback(discord_id, discord_username, summoner, verified)
+            logger.info("✅ Vínculo salvo no banco: discord_id=%s, summoner=%s", discord_id, summoner)
+            return True
+        except Exception as exc:
+            logger.error("❌ Erro ao salvar vínculo no banco: %s", exc)
+            await interaction.response.send_message(
+                "❌ Erro ao salvar vínculo. Tente novamente.",
+                ephemeral=True
             )
-            embed.add_field(name="Verificado", value="✅" if link.verified else "❌")
-            embed.add_field(name="Vinculado em", value=link.linked_at.strftime("%d/%m/%Y"))
-            embed.set_thumbnail(url=interaction.user.display_avatar.url)
-            
-            await interaction.response.send_message(embed=embed, ephemeral=True)
+            return False
+
+    async def _get_link_from_cache_or_db(self, discord_id: str) -> DiscordLolLink | None:
+        """Busca vínculo do cache ou banco de dados."""
+        link = self._links.get(discord_id)
+        if link:
+            return link
+        if self._on_link_get_callback:
+            try:
+                return await self._on_link_get_callback(discord_id)
+            except Exception as exc:
+                logger.warning("Erro ao buscar vínculo: %s", exc)
+        return None
+
+    async def _delete_link_from_db(self, interaction: Any, discord_id: str) -> bool:
+        """Remove vínculo do banco. Retorna True se sucesso."""
+        if not self._on_link_delete_callback:
+            return True
+        try:
+            await self._on_link_delete_callback(discord_id)
+            logger.info("✅ Vínculo removido do banco: discord_id=%s", discord_id)
+            return True
+        except Exception as exc:
+            logger.error("❌ Erro ao remover vínculo do banco: %s", exc)
+            await interaction.response.send_message(
+                "❌ Erro ao remover vínculo. Tente novamente.",
+                ephemeral=True
+            )
+            return False
+
+    async def _update_link_in_db(
+        self,
+        interaction: Any,
+        discord_id: str,
+        discord_username: str,
+        summoner: str,
+        verified: bool,
+    ) -> bool:
+        """Atualiza vínculo no banco (delete + create). Retorna True se sucesso."""
+        if not (self._on_link_delete_callback and self._on_link_create_callback):
+            return True
+        try:
+            await self._on_link_delete_callback(discord_id)
+            await self._on_link_create_callback(discord_id, discord_username, summoner, verified)
+            logger.info("✅ Vínculo alterado no banco: discord_id=%s", discord_id)
+            return True
+        except Exception as exc:
+            logger.error("❌ Erro ao alterar vínculo no banco: %s", exc)
+            await interaction.response.send_message(
+                "❌ Erro ao alterar vínculo. Tente novamente.",
+                ephemeral=True
+            )
+            return False
     
     # ------------------------------------------------------------------------
     # VOICE CHANNEL OPERATIONS
@@ -738,6 +956,50 @@ class DiscordService:
         """Define callbacks para eventos de fila."""
         self._on_queue_join_callback = on_join
         self._on_queue_leave_callback = on_leave
+    
+    def set_link_callbacks(
+        self,
+        on_create: Callable[[str, str, str, bool], Any] | None = None,
+        on_delete: Callable[[str], Any] | None = None,
+        on_get: Callable[[str], Any] | None = None,
+        on_load_all: Callable[[], Any] | None = None
+    ) -> None:
+        """
+        Define callbacks para persistência de vínculos Discord-LoL.
+        
+        Args:
+            on_create: Callback para criar vínculo (discord_id, discord_username, summoner_name, verified)
+            on_delete: Callback para deletar vínculo (discord_id)
+            on_get: Callback para buscar vínculo (discord_id) -> link ou None
+            on_load_all: Callback para carregar todos os vínculos ativos -> lista de links
+        """
+        self._on_link_create_callback = on_create
+        self._on_link_delete_callback = on_delete
+        self._on_link_get_callback = on_get
+        self._on_links_load_callback = on_load_all
+    
+    async def load_links_from_db(self) -> int:
+        """
+        Carrega vínculos do banco de dados para o cache em memória.
+        
+        Returns:
+            Número de vínculos carregados
+        """
+        if not self._on_links_load_callback:
+            logger.warning("Callback on_links_load não configurado, não é possível carregar vínculos")
+            return 0
+        
+        try:
+            links = await self._on_links_load_callback()
+            count = 0
+            for link in links:
+                self._links[link.discord_id] = link
+                count += 1
+            logger.info("✅ Carregados %d vínculos Discord-LoL do banco de dados", count)
+            return count
+        except Exception as exc:
+            logger.error("❌ Erro ao carregar vínculos do banco: %s", exc)
+            return 0
     
     # ------------------------------------------------------------------------
     # STATUS

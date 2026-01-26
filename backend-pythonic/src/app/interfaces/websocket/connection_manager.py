@@ -59,6 +59,10 @@ class WebSocketMessageType(str, Enum):
     VOTE_REQUIRED = "VOTE_REQUIRED"
     VOTE_CAST = "VOTE_CAST"
     VOTE_RESULT = "VOTE_RESULT"
+    
+    # Discord
+    DISCORD_USERS = "discord_users"
+    DISCORD_STATUS = "discord_status"
 
 
 @dataclass

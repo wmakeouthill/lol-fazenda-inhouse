@@ -13,6 +13,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domain.entities.queue_player import QueuePlayer
 from app.infrastructure.database.session import get_session
+from app.interfaces.api.v1.dependencies.services import get_match_service
+from app.application.services.match_service import MatchService
 
 router = APIRouter(prefix="/sync")
 
@@ -21,6 +23,7 @@ router = APIRouter(prefix="/sync")
 async def get_sync_status(
     summonerName: str = Query(..., description="Nome do invocador"),
     session: AsyncSession = Depends(get_session),
+    match_service: MatchService = Depends(get_match_service),
 ) -> dict:
     """
     Retorna status de sincronização do jogador.
@@ -29,6 +32,21 @@ async def get_sync_status(
     """
     try:
         status = "none"
+        
+        # Verifica se está em partida ativa (draft ou game)
+        current_match = await match_service.get_current_match(summonerName)
+        if current_match:
+            match_status = str(current_match.status).upper()
+            if match_status in ("DRAFT", "DRAFTING"):
+                status = "in_draft"
+            elif match_status in ("IN_PROGRESS", "GAME", "STARTED"):
+                status = "in_game"
+            elif match_status in ("MATCH_FOUND", "ACCEPTING", "ACCEPTED"):
+                status = "match_found"
+            else:
+                # Qualquer partida ativa é relevante
+                status = "in_match"
+            return {"status": status, "matchId": current_match.id}
         
         # Verifica se está na fila
         result = await session.execute(
@@ -41,9 +59,6 @@ async def get_sync_status(
         
         if queue_player:
             status = "in_queue"
-        
-        # TODO: Verificar se está em draft ou em jogo
-        # Isso requer acesso ao DraftService e MatchService
         
         return {"status": status}
     except Exception as e:
