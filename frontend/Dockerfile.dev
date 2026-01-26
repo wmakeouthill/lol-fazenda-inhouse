@@ -1,0 +1,31 @@
+# =============================================================================
+# Dockerfile para DESENVOLVIMENTO - Angular
+# Hot-reload via ng serve com polling para Windows
+# =============================================================================
+
+FROM node:22-alpine
+WORKDIR /app
+
+# Instalar dependências primeiro (cache layer)
+COPY package*.json ./
+RUN npm ci
+
+# Configurar analytics do Angular CLI durante o build (antes de copiar código)
+# Isso evita o prompt interativo no runtime
+RUN npx ng analytics off --global || true
+
+# Copiar código-fonte (será sobrescrito por volume em dev)
+COPY . .
+
+# Porta do dev server Angular
+EXPOSE 4200
+
+# Variáveis de ambiente para hot-reload no Windows
+ENV CHOKIDAR_USEPOLLING=true
+ENV WATCHPACK_POLLING=true
+# Desabilitar prompt de analytics do Angular CLI (necessário para containers não-interativos)
+ENV NG_CLI_ANALYTICS=ci
+
+# Rodar Angular dev server com host 0.0.0.0 para acessar fora do container
+# --poll para garantir que mudanças sejam detectadas no Windows
+CMD ["npm", "run", "start", "--", "--host", "0.0.0.0", "--poll", "2000"]

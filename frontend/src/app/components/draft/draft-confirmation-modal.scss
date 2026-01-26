@@ -1,0 +1,936 @@
+// ✅ IMPORT: Módulo Sass Color (moderno)
+@use 'sass:color';
+
+// ✅ IMPORT: Fonte Press Start 2P (Retro Gaming)
+@import url('https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap');
+
+// ✅ TEMA RETRO GAMER / CYBERPUNK PIXELIZADO COM CORES DO LEAGUE OF LEGENDS
+$pixel-font: 'Press Start 2P', 'Courier New', monospace;
+$base-font-size: 0.36rem; // ✅ Tamanho base para UI geral
+$player-card-font-size: 0.50rem; // ✅ MENOR para dados dos jogadores nos cards
+$cyber-blue: #00f3ff;
+$cyber-pink: #ff00ff;
+$cyber-green: #00ff41;
+$cyber-yellow: #ffff00;
+$cyber-red: #ff0055;
+$neon-blue: #3498db;
+$neon-purple: #9b59b6;
+// ✅ Cores do League of Legends
+$lol-blue: #3c9aff;
+$lol-red: #ff3d3d;
+$lol-gold: #c8aa6e;
+$lol-dark-gold: #a09b8c;
+$dark-bg: #0a0a0f;
+$dark-panel: #1a1a2e;
+
+// ========== OVERLAY DO MODAL ==========
+.final-confirmation-overlay {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  background: $dark-bg;
+  backdrop-filter: blur(8px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 1000;
+  animation: fadeIn 0.3s ease;
+
+  // Scanlines CRT effect
+  &::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    background: repeating-linear-gradient(
+      0deg,
+      rgba(0, 0, 0, 0.15),
+      rgba(0, 0, 0, 0.15) 1px,
+      transparent 1px,
+      transparent 2px
+    );
+    pointer-events: none;
+    z-index: 2;
+    animation: scanlines 8s linear infinite;
+  }
+}
+
+@keyframes scanlines {
+  from {
+    background-position: 0 0;
+  }
+  to {
+    background-position: 0 100%;
+  }
+}
+
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+// ========== MODAL PRINCIPAL ==========
+.final-confirmation-modal {
+  background: linear-gradient(135deg, $dark-panel 0%, #16213e 50%, #0f3460 100%);
+  border-radius: 4px;
+  border: 4px solid $cyber-blue;
+  max-width: 95vw;
+  max-height: 95vh;
+  width: 1200px;
+  display: flex;
+  flex-direction: column;
+  animation: slideIn 0.3s ease, glitchBorder 0.1s infinite;
+  overflow: hidden;
+  font-family: $pixel-font;
+  box-shadow: 0 0 20px $cyber-blue, 0 0 40px rgba(0, 243, 255, 0.5), inset 0 0 60px rgba(0, 243, 255, 0.1);
+  image-rendering: pixelated;
+  position: relative;
+  z-index: 3;
+
+  // Grid cyberpunk background
+  &::after {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    background-image:
+      linear-gradient(rgba($cyber-blue, 0.03) 2px, transparent 2px),
+      linear-gradient(90deg, rgba($cyber-blue, 0.03) 2px, transparent 2px);
+    background-size: 50px 50px;
+    pointer-events: none;
+    z-index: 0;
+  }
+}
+
+@keyframes glitchBorder {
+  0%, 90%, 100% {
+    border-color: $cyber-blue;
+  }
+  95% {
+    border-color: $cyber-pink;
+  }
+}
+
+// ✅ REMOVIDO: Estilos duplicados para confirmação de jogadores
+
+
+.confirmed-player {
+  border: 2px solid #00ff00;
+  background: linear-gradient(135deg, rgba(0, 255, 0, 0.1) 0%, rgba(0, 255, 0, 0.05) 100%);
+}
+
+.declined-player {
+  border: 2px solid #ff4444;
+  background: linear-gradient(135deg, rgba(255, 68, 68, 0.1) 0%, rgba(255, 68, 68, 0.05) 100%);
+}
+
+.timeout-player {
+  border: 2px solid #ffaa00;
+  background: linear-gradient(135deg, rgba(255, 170, 0, 0.1) 0%, rgba(255, 170, 0, 0.05) 100%);
+}
+
+// ✅ NOVO: Status de confirmação visual
+.confirmation-status {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 2px solid rgba(255, 255, 255, 0.3);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+  z-index: 10;
+
+  &.confirmation-status-confirmed {
+    background: linear-gradient(135deg, #00ff00 0%, #00cc00 100%);
+    animation: statusAccepted 0.6s ease;
+  }
+
+  &.confirmation-status-declined {
+    background: linear-gradient(135deg, #ff4444 0%, #cc0000 100%);
+    animation: statusDeclined 0.6s ease;
+  }
+
+  &.confirmation-status-timeout {
+    background: linear-gradient(135deg, #ffaa00 0%, #cc8800 100%);
+    animation: statusTimeout 0.6s ease;
+  }
+
+  &.confirmation-status-pending {
+    background: linear-gradient(135deg, #4a90e2 0%, #357abd 100%);
+    animation: statusPulse 2s infinite;
+  }
+
+  .status-icon {
+    font-family: $pixel-font;
+    font-size: $base-font-size;
+    color: white;
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
+  }
+}
+
+// ✅ NOVO: Animações para status
+@keyframes statusAccepted {
+  0% { transform: scale(0.8); opacity: 0.7; }
+  50% { transform: scale(1.2); opacity: 1; }
+  100% { transform: scale(1); opacity: 1; }
+}
+
+@keyframes statusDeclined {
+  0% { transform: scale(0.8); opacity: 0.7; }
+  50% { transform: scale(1.2); opacity: 1; }
+  100% { transform: scale(1); opacity: 1; }
+}
+
+@keyframes statusTimeout {
+  0% { transform: scale(0.8); opacity: 0.7; }
+  50% { transform: scale(1.2); opacity: 1; }
+  100% { transform: scale(1); opacity: 1; }
+}
+
+@keyframes statusPulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.7; transform: scale(0.95); }
+}
+
+// ✅ NOVO: Estilos para progresso de confirmação
+.confirmation-progress {
+  background: linear-gradient(135deg, #1e2e4b 0%, #2a3f5f 100%);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 6px;
+  padding: 8px 12px;
+  margin-bottom: 12px;
+
+  .progress-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 6px;
+
+    h4 {
+      font-family: $pixel-font;
+      margin: 0;
+      color: $lol-gold;
+      font-size: $base-font-size;
+      font-weight: bold;
+      text-transform: uppercase;
+      text-shadow: 0 0 5px $lol-gold;
+    }
+
+    .progress-text {
+      font-family: $pixel-font;
+      color: $lol-dark-gold;
+      font-size: $base-font-size;
+      font-weight: 500;
+      text-shadow: 0 0 5px $lol-dark-gold;
+    }
+  }
+
+  .progress-bar {
+    width: 100%;
+    height: 8px;
+    background: rgba(0, 0, 0, 0.5);
+    border: 1px solid $cyber-green;
+    border-radius: 2px;
+    overflow: hidden;
+    margin-bottom: 4px;
+
+    .progress-fill {
+      height: 100%;
+      background: linear-gradient(90deg, $cyber-green, $cyber-blue);
+      transition: width 0.5s ease;
+      position: relative;
+      box-shadow: 0 0 10px $cyber-green;
+
+      &.complete {
+        background: $cyber-green;
+        animation: progressComplete 0.8s ease;
+      }
+
+      &::after {
+        content: '';
+        position: absolute;
+        top: 0;
+        left: -100%;
+        width: 100%;
+        height: 100%;
+        background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.3), transparent);
+        animation: progressShimmer 2s infinite;
+      }
+    }
+  }
+
+  .confirmation-message {
+    font-family: $pixel-font;
+    margin: 0;
+    color: $lol-dark-gold;
+    font-size: $base-font-size;
+    text-align: center;
+    text-shadow: 0 0 5px $lol-dark-gold;
+
+    &.error {
+      color: $cyber-red;
+      text-shadow: 0 0 5px $cyber-red;
+    }
+  }
+}
+
+// ✅ NOVO: Estilos para progresso de confirmação compacto
+.confirmation-progress-compact {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 8px;
+  padding: 6px 12px;
+  background: linear-gradient(135deg, #1e2e4b 0%, #2a3f5f 100%);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 6px;
+
+  .progress-text-compact {
+    color: #c9aa71;
+    font-size: 12px;
+    font-weight: 500;
+    white-space: nowrap;
+    min-width: 80px;
+  }
+
+  .progress-bar-compact {
+    flex: 1;
+    height: 4px;
+    background: rgba(255, 255, 255, 0.1);
+    border-radius: 2px;
+    overflow: hidden;
+
+    .progress-fill-compact {
+      height: 100%;
+      background: linear-gradient(90deg, #4a90e2 0%, #357abd 100%);
+      border-radius: 2px;
+      transition: width 0.5s ease;
+      position: relative;
+
+      &.complete {
+        background: linear-gradient(90deg, #00ff00 0%, #00cc00 100%);
+        animation: progressComplete 0.6s ease-out;
+      }
+
+      &::after {
+        content: '';
+        position: absolute;
+        top: 0;
+        left: -100%;
+        width: 100%;
+        height: 100%;
+        background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.4), transparent);
+        animation: progressShimmer 2s infinite;
+      }
+    }
+  }
+}
+
+@keyframes progressComplete {
+  0% { transform: scaleX(0.8); }
+  50% { transform: scaleX(1.05); }
+  100% { transform: scaleX(1); }
+}
+
+@keyframes progressShimmer {
+  0% { left: -100%; }
+  100% { left: 100%; }
+}
+
+@keyframes pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.5; }
+}
+
+@keyframes slideIn {
+  from {
+    transform: translateY(-50px) scale(0.9);
+    opacity: 0;
+  }
+
+  to {
+    transform: translateY(0) scale(1);
+    opacity: 1;
+  }
+}
+
+// ========== HEADER ==========
+.confirmation-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 20px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.05);
+  position: relative; // ✅ CRÍTICO: Garante stacking context
+  z-index: 5; // ✅ CRÍTICO: Acima do background grid
+
+  .header-left {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+
+    .confirmation-icon {
+      font-size: 20px;
+      margin: 0;
+    }
+
+    .header-text {
+      h2 {
+        margin: 0;
+        color: $lol-gold;
+        font-size: 0.6rem;
+        font-weight: bold;
+        text-shadow: 0 0 10px $lol-gold, 2px 2px 0 $cyber-pink;
+        letter-spacing: 2px;
+      }
+
+      p {
+        margin: 0;
+        color: $lol-dark-gold;
+        font-size: $base-font-size;
+        opacity: 0.8;
+        text-shadow: 0 0 5px $lol-dark-gold;
+      }
+    }
+  }
+
+  .header-right {
+    .progress-status-header {
+      color: #c9aa71;
+      font-size: 14px;
+      font-weight: 500;
+      background: rgba(255, 255, 255, 0.1);
+      padding: 4px 8px;
+      border-radius: 4px;
+      border: 1px solid rgba(255, 255, 255, 0.2);
+    }
+  }
+}
+
+// ========== CONTEÚDO ==========
+.confirmation-content {
+  flex: 1;
+  padding: 16px 20px;
+  overflow-y: auto;
+  max-height: 65vh;
+  position: relative; // ✅ CRÍTICO: Garante stacking context
+  z-index: 5; // ✅ CRÍTICO: Acima do background grid
+}
+
+// ========== CONTAINER DOS TIMES ==========
+.teams-container {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+}
+
+// ========== ESTILOS DOS TIMES ==========
+.team {
+  background: rgba(255, 255, 255, 0.1);
+  border-radius: 8px;
+  padding: 12px;
+  border: 1px solid;
+}
+
+.blue-team {
+  border-color: $lol-blue;
+  box-shadow: 0 0 20px rgba(60, 154, 255, 0.3), inset 0 0 30px rgba(60, 154, 255, 0.1);
+  background: linear-gradient(180deg, rgba(60, 154, 255, 0.1), rgba(41, 128, 185, 0.05));
+}
+
+.red-team {
+  border-color: $lol-red;
+  box-shadow: 0 0 20px rgba(255, 61, 61, 0.3), inset 0 0 30px rgba(255, 61, 61, 0.1);
+  background: linear-gradient(180deg, rgba(255, 61, 61, 0.1), rgba(200, 0, 60, 0.05));
+}
+
+.team-header {
+  text-align: center;
+  margin-bottom: 12px;
+
+  .team-name {
+    font-family: $pixel-font;
+    font-size: $base-font-size;
+    font-weight: bold;
+    color: #f0f2f5;
+    text-transform: uppercase;
+    text-shadow: 1px 1px 0 rgba(0, 0, 0, 0.8);
+  }
+}
+
+// ========== ESTILOS DOS BANS ==========
+.team-bans {
+  margin-bottom: 12px;
+  padding: 10px;
+  background: rgba(255, 0, 85, 0.1);
+  border-radius: 4px;
+  border: 2px solid rgba(255, 0, 85, 0.3);
+  display: flex;
+  gap: 6px;
+  justify-content: center;
+  flex-wrap: wrap;
+  transition: all 0.3s ease;
+}
+
+.ban-slot {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  min-width: 45px;
+
+  .ban-img {
+    width: 36px;
+    height: 36px;
+    border-radius: 4px;
+    border: 2px solid $cyber-red;
+    opacity: 0.8;
+    box-shadow: 0 0 8px $cyber-red;
+  }
+
+  .ban-name {
+    font-family: $pixel-font;
+    font-size: $player-card-font-size;
+    color: $cyber-red;
+    text-align: center;
+    max-width: 45px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-weight: 500;
+    text-shadow: 0 0 5px $cyber-red, 1px 1px 0 rgba(0, 0, 0, 0.8);
+  }
+
+  &.empty-ban {
+    .ban-placeholder {
+      width: 36px;
+      height: 36px;
+      border-radius: 50%;
+      background: rgba(255, 255, 255, 0.1);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 14px;
+      font-weight: bold;
+      color: #888;
+      border: 1px solid rgba(255, 255, 255, 0.2);
+    }
+
+    .ban-name {
+      font-family: $pixel-font;
+      font-size: $player-card-font-size;
+      color: $cyber-red;
+      text-align: center;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      text-shadow: 0 0 5px $cyber-red, 1px 1px 0 rgba(0, 0, 0, 0.8);
+    }
+  }
+}
+
+// ========== ESTILOS DOS PICKS ==========
+.team-picks {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.team-slot {
+  background: rgba(0, 0, 0, 0.4);
+  border-radius: 2px;
+  border: 2px solid rgba(255, 255, 255, 0.1);
+  transition: all 0.3s ease;
+  position: relative; // ✅ NOVO: Contexto de posicionamento para .confirmation-status
+
+  &:hover {
+    background: rgba(255, 255, 255, 0.1);
+    border-color: $cyber-blue;
+    box-shadow: 0 0 10px $cyber-blue;
+  }
+}
+
+.slot-content {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px;
+  transition: all 0.3s ease;
+
+  // ✅ NOVO: Estilos para confirmação
+  &.confirmed {
+    background: rgba(0, 255, 0, 0.1);
+    border: 1px solid rgba(0, 255, 0, 0.3);
+
+    .player-name {
+      color: #00ff00;
+    }
+  }
+
+  &.auto-confirmed {
+    background: rgba(0, 150, 255, 0.1);
+    border: 1px solid rgba(0, 150, 255, 0.3);
+
+    .player-name {
+      color: #0096ff;
+    }
+  }
+}
+
+.player-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 100px;
+
+  .player-name {
+    font-family: $pixel-font;
+    font-size: $player-card-font-size;
+    font-weight: bold;
+    color: #f0f2f5;
+    text-shadow: 1px 1px 0 rgba(0, 0, 0, 0.8);
+  }
+
+  .you-indicator {
+    font-family: $pixel-font;
+    font-size: $player-card-font-size;
+    color: $cyber-yellow;
+    font-weight: bold;
+    text-shadow: 0 0 8px $cyber-yellow;
+  }
+
+  .player-lane {
+    font-family: $pixel-font;
+    font-size: $player-card-font-size;
+    color: $lol-gold;
+    text-shadow: 0 0 5px $lol-gold;
+  }
+}
+
+.champion-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+
+  .champion-img {
+    width: 40px;
+    height: 40px;
+    border-radius: 4px;
+    border: 2px solid $lol-gold;
+    object-fit: cover;
+    box-shadow: 0 0 8px $lol-gold;
+  }
+
+  .champion-name {
+    font-family: $pixel-font;
+    font-size: $player-card-font-size;
+    font-weight: bold;
+    color: #f0f2f5;
+    text-shadow: 1px 1px 0 rgba(0, 0, 0, 0.8);
+  }
+}
+
+.champion-placeholder {
+  width: 40px;
+  height: 40px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.1);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 16px;
+  font-weight: bold;
+  color: #888;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+}
+
+.edit-btn {
+  background: linear-gradient(135deg, #c9aa71, #f0c040);
+  border: none;
+  border-radius: 4px;
+  padding: 4px 8px;
+  color: #1a1a1a;
+  font-size: 10px;
+  font-weight: bold;
+  cursor: pointer;
+  transition: all 0.3s ease;
+  min-width: 60px;
+
+  &:hover {
+    background: linear-gradient(135deg, #f0c040, #d4af37);
+    transform: translateY(-1px);
+  }
+}
+
+// ========== AÇÕES ==========
+.confirmation-actions {
+  display: flex;
+  gap: 12px;
+  justify-content: center;
+  align-items: center;
+  padding: 16px 20px;
+  border-top: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.05);
+  flex-wrap: wrap;
+  position: relative; // ✅ CRÍTICO: Garante que botões ficam acima do ::after do modal
+  z-index: 10; // ✅ CRÍTICO: Acima do background grid (z-index: 0)
+}
+
+// ✅ NOVO: Estilos para status de confirmação
+.confirmation-status-info {
+  width: 100%;
+  text-align: center;
+  margin-bottom: 12px;
+
+  .confirmation-count {
+    font-size: 14px;
+    color: #c9aa71;
+    font-weight: bold;
+    margin: 0 0 8px 0;
+  }
+
+  .confirmation-message {
+    font-size: 13px;
+    margin: 0;
+    padding: 8px 12px;
+    border-radius: 6px;
+    background: rgba(40, 167, 69, 0.1);
+    border: 1px solid rgba(40, 167, 69, 0.3);
+    color: #28a745;
+    font-weight: 500;
+
+    &.error {
+      background: rgba(220, 53, 69, 0.1);
+      border-color: rgba(220, 53, 69, 0.3);
+      color: #dc3545;
+    }
+  }
+}
+
+// ========== BOTÕES ==========
+.btn {
+  padding: 8px 16px;
+  border: none;
+  border-radius: 6px;
+  font-size: 13px;
+  font-weight: bold;
+  cursor: pointer;
+  transition: all 0.3s ease;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 120px;
+  justify-content: center;
+  position: relative; // ✅ CRÍTICO: Garante stacking context
+  z-index: 5; // ✅ CRÍTICO: Acima de qualquer outro elemento do modal
+
+  &:hover {
+    transform: translateY(-1px);
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+  }
+
+  &.btn-success {
+    background: linear-gradient(135deg, #28a745, #1e7e34);
+    color: white;
+
+    &:hover {
+      background: linear-gradient(135deg, #1e7e34, #155724);
+    }
+  }
+
+  &.btn-secondary {
+    background: linear-gradient(135deg, #6c757d, #545b62);
+    color: white;
+
+    &:hover {
+      background: linear-gradient(135deg, #545b62, #3d4449);
+    }
+  }
+
+  &.btn-danger {
+    background: linear-gradient(135deg, #dc3545, #c82333);
+    color: white;
+
+    &:hover {
+      background: linear-gradient(135deg, #c82333, #a71e2a);
+    }
+  }
+
+  &.btn-info {
+    background: linear-gradient(135deg, #17a2b8, #138496);
+    color: white;
+
+    &:hover {
+      background: linear-gradient(135deg, #138496, #0f6674);
+    }
+  }
+
+  &.btn-lg {
+    padding: 10px 20px;
+    font-size: 14px;
+    min-width: 140px;
+  }
+
+  // ✅ NOVO: Estados especiais
+  &:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+    transform: none;
+  }
+
+  &.loading {
+    position: relative;
+    pointer-events: none;
+
+    &::after {
+      content: '';
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      width: 16px;
+      height: 16px;
+      margin: -8px 0 0 -8px;
+      border: 2px solid transparent;
+      border-top: 2px solid rgba(255, 255, 255, 0.8);
+      border-radius: 50%;
+      animation: spin 1s linear infinite;
+    }
+  }
+}
+
+@keyframes spin {
+  0% { transform: rotate(0deg); }
+  100% { transform: rotate(360deg); }
+}
+
+// ========== RESPONSIVIDADE ==========
+@media (max-width: 1200px) {
+  .final-confirmation-modal {
+    width: 95vw;
+    max-height: 90vh;
+  }
+
+  .teams-container {
+    gap: 20px;
+  }
+
+  .team {
+    padding: 20px;
+  }
+}
+
+@media (max-width: 768px) {
+  .final-confirmation-modal {
+    width: 98vw;
+    max-height: 95vh;
+  }
+
+  .confirmation-header {
+    padding: 20px;
+
+    h2 {
+      font-size: 24px;
+    }
+
+    p {
+      font-size: 14px;
+    }
+  }
+
+  .confirmation-content {
+    padding: 20px;
+  }
+
+  .teams-container {
+    grid-template-columns: 1fr;
+    gap: 20px;
+  }
+
+  .team-bans {
+    padding: 15px;
+    gap: 8px;
+  }
+
+  .ban-slot {
+    min-width: 50px;
+
+    .ban-img {
+      width: 40px;
+      height: 40px;
+    }
+
+    .ban-name {
+      font-size: 10px;
+      max-width: 50px;
+    }
+  }
+
+  .slot-content {
+    padding: 12px;
+    gap: 10px;
+  }
+
+  .player-info {
+    min-width: 100px;
+
+    .player-name {
+      font-size: 13px;
+    }
+
+    .player-lane {
+      font-size: 11px;
+    }
+  }
+
+  .champion-info {
+    .champion-img {
+      width: 40px;
+      height: 40px;
+    }
+
+    .champion-name {
+      font-size: 13px;
+    }
+  }
+
+  .champion-placeholder {
+    width: 40px;
+    height: 40px;
+    font-size: 16px;
+  }
+
+  .edit-btn {
+    padding: 6px 12px;
+    font-size: 11px;
+    min-width: 70px;
+  }
+
+  .confirmation-actions {
+    padding: 20px;
+    flex-direction: column;
+    align-items: center;
+    gap: 15px;
+  }
+
+  .btn {
+    width: 100%;
+    max-width: 300px;
+  }
+}

@@ -25,11 +25,13 @@ from app.infrastructure.external import (
 from app.interfaces.api.v1.dependencies.services import (
     get_discord_config_repository,
     get_discord_link_repository,
+    get_setting_repository,
     get_match_service,
 )
 from app.infrastructure.repositories import (
     SQLAlchemyDiscordConfigRepository,
     SQLAlchemyDiscordLolLinkRepository,
+    SQLAlchemySettingRepository,
 )
 from app.application.services.match_service import MatchService
 
@@ -176,9 +178,17 @@ def _link_to_payload(link: DiscordLolLink) -> dict:
 
 async def _resolve_guild_id(
     config_repo: SQLAlchemyDiscordConfigRepository,
+    setting_repo: Optional[SQLAlchemySettingRepository] = None,
 ) -> Optional[str]:
     if settings.DISCORD_GUILD_ID:
         return settings.DISCORD_GUILD_ID
+
+    if setting_repo is None:
+        setting_repo = SQLAlchemySettingRepository(config_repo._session)
+
+    stored_guild_id = await setting_repo.get_value("discord_guild_id")
+    if stored_guild_id:
+        return stored_guild_id
 
     configs = await config_repo.get_active_configs()
     return cast(str, configs[0].guild_id) if configs else None
@@ -198,11 +208,23 @@ async def _resolve_config(
     return configs[0] if configs else None
 
 
+async def _get_discord_settings(
+    setting_repo: SQLAlchemySettingRepository,
+) -> dict:
+    return {
+        "token": await setting_repo.get_value("discord_token"),
+        "guild_id": await setting_repo.get_value("discord_guild_id"),
+        "queue_channel_id": await setting_repo.get_value("discord_channel_id"),
+    }
+
+
 async def _get_discord_runtime(
     config_repo: SQLAlchemyDiscordConfigRepository,
 ) -> DiscordService | NullDiscordService:
     configs = await config_repo.get_active_configs()
-    token = settings.DISCORD_BOT_TOKEN
+    setting_repo = SQLAlchemySettingRepository(config_repo._session)
+    stored_settings = await _get_discord_settings(setting_repo)
+    token = settings.DISCORD_BOT_TOKEN or stored_settings.get("token")
 
     for config in configs:
         config_token = cast(Optional[str], config.bot_token)
@@ -228,8 +250,19 @@ async def _get_discord_runtime(
             lobby_voice_channel_id=settings.DISCORD_QUEUE_CHANNEL_ID or None,
         )
 
+    if not guild_configs and stored_settings.get("guild_id"):
+        guild_configs[stored_settings["guild_id"]] = ExternalDiscordConfig(
+            guild_id=stored_settings["guild_id"],
+            lobby_voice_channel_id=stored_settings.get("queue_channel_id") or None,
+        )
+
     try:
         service = await get_discord_service(token, guild_configs)
+        if service.status != BotStatus.CONNECTED:
+            await service.start()
+
+        for cfg in guild_configs.values():
+            service.set_guild_config(cfg)
         
         # Configurar callbacks de persistência apenas se ainda não foram configurados
         # (o get_discord_service retorna singleton, então só precisa configurar uma vez)
@@ -258,6 +291,7 @@ async def get_discord_bot_status(
     info = await service.get_bot_info()
     return {
         "is_connected": service.is_connected,
+        "isConnected": service.is_connected,
         **info,
     }
 
@@ -274,11 +308,91 @@ async def get_discord_config(
 @router.get("/users")
 async def get_discord_users(
     link_repo: SQLAlchemyDiscordLolLinkRepository = Depends(get_discord_link_repository),
+    config_repo: SQLAlchemyDiscordConfigRepository = Depends(get_discord_config_repository),
+    setting_repo: SQLAlchemySettingRepository = Depends(get_setting_repository),
 ):
-    """Retorna usuários vinculados ao Discord (ativos)."""
+    """
+    Retorna usuários do canal de lobby monitorado.
+
+    Mantém também os vínculos ativos para compatibilidade.
+    """
+    config = await _resolve_config(config_repo, None)
+    if not config:
+        stored = await _get_discord_settings(setting_repo)
+        guild_id = stored.get("guild_id")
+        queue_channel_id = stored.get("queue_channel_id")
+        if not guild_id or not queue_channel_id:
+            links = await link_repo.get_active_links()
+            return {
+                "users": [],
+                "linkedUsers": [_link_to_payload(link) for link in links],
+                "isConnected": False,
+                "reason": "config_not_found",
+            }
+
+        service = await _get_discord_runtime(config_repo)
+        users_payload: list[dict] = []
+        if service.is_connected:
+            try:
+                users = await service.get_lobby_members(guild_id)
+                users_payload = [
+                    {
+                        "id": str(user.id),
+                        "username": user.username,
+                        "displayName": user.display_name,
+                        "avatarUrl": user.avatar_url,
+                        "discriminator": user.discriminator,
+                    }
+                    for user in users
+                ]
+            except Exception:
+                users_payload = []
+
+        links = await link_repo.get_active_links()
+        return {
+            "users": users_payload,
+            "linkedUsers": [_link_to_payload(link) for link in links],
+            "isConnected": service.is_connected,
+            "guildId": guild_id,
+            "queueChannelId": queue_channel_id,
+        }
+        links = await link_repo.get_active_links()
+        return {
+            "users": [],
+            "linkedUsers": [_link_to_payload(link) for link in links],
+            "isConnected": False,
+            "reason": "config_not_found",
+        }
+
+    guild_id = cast(str, config.guild_id)
+    queue_channel_id = cast(Optional[str], config.queue_channel_id)
+
+    service = await _get_discord_runtime(config_repo)
+    users_payload: list[dict] = []
+
+    if service.is_connected and queue_channel_id:
+        try:
+            users = await service.get_lobby_members(guild_id)
+            users_payload = [
+                {
+                    "id": str(user.id),
+                    "username": user.username,
+                    "displayName": user.display_name,
+                    "avatarUrl": user.avatar_url,
+                    "discriminator": user.discriminator,
+                }
+                for user in users
+            ]
+        except Exception:
+            users_payload = []
+
     links = await link_repo.get_active_links()
     return {
-        "users": [_link_to_payload(link) for link in links],
+        "users": users_payload,
+        "linkedUsers": [_link_to_payload(link) for link in links],
+        "isConnected": service.is_connected,
+        "guildId": guild_id,
+        "queueChannelId": queue_channel_id,
     }
 
 

@@ -1,0 +1,960 @@
+// ✅ IMPORT: Módulo Sass Color (moderno)
+@use 'sass:color';
+
+// ✅ IMPORT: Fonte Press Start 2P (Retro Gaming)
+@import url('https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap');
+
+// ✅ TEMA RETRO GAMER / CYBERPUNK PIXELIZADO
+$pixel-font: 'Press Start 2P', 'Courier New', monospace;
+$base-font-size: 0.36rem; // ✅ Tamanho base para UI geral
+$player-card-font-size: 0.50rem; // ✅ MENOR para dados dos jogadores nos cards
+$cyber-blue: #00f3ff;
+$cyber-pink: #ff00ff;
+$cyber-green: #00ff41;
+$cyber-yellow: #ffff00;
+$cyber-red: #ff0055;
+$neon-blue: #3498db;
+$neon-purple: #9b59b6;
+$dark-bg: #0a0a0f;
+$dark-panel: #1a1a2e;
+
+// ✅ CORREÇÃO GLOBAL: Garantir que não há blur aplicado em nenhum lugar do componente
+.match-found-overlay,
+.match-found-modal,
+.teams-container,
+.team-section,
+.players-list,
+.player-card,
+.player-avatar,
+.player-info,
+.acceptance-status,
+.player-lanes,
+.badge-mmr-row,
+.lane-badge,
+.player-mmr,
+.lane,
+.lane-separator {
+  filter: none !important;
+  backdrop-filter: none !important;
+}
+
+// ✅ FORÇAR QUE PLAYER-CARD NUNCA TENHA BLUR
+.match-found-overlay .match-found-modal .teams-container .team-section .players-list .player-card {
+  filter: none !important;
+  backdrop-filter: none !important;
+  transform: none !important;
+  opacity: 1 !important;
+}
+
+// ✅ APLICAR BLUR APENAS NOS ELEMENTOS ESPECÍFICOS
+.match-found-overlay .player-card .player-avatar .avatar-image.blurred {
+  filter: blur(12px) !important;
+  transition: filter 0.3s ease;
+
+  &:hover {
+    filter: blur(9px) !important;
+  }
+}
+
+.match-found-overlay .player-card .player-info .player-main-info .player-name.blurred {
+  filter: blur(12px) !important;
+  transition: filter 0.3s ease;
+
+  &:hover {
+    filter: blur(9px) !important;
+  }
+}
+
+// ✅ OVERLAY: Efeito CRT Scanlines
+.match-found-overlay {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  background: $dark-bg;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 10000;
+  animation: fadeIn 0.3s ease;
+
+  // Scanlines CRT effect
+  &::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    background: repeating-linear-gradient(
+      0deg,
+      rgba(0, 0, 0, 0.15),
+      rgba(0, 0, 0, 0.15) 1px,
+      transparent 1px,
+      transparent 2px
+    );
+    pointer-events: none;
+    z-index: 2;
+    animation: scanlines 8s linear infinite;
+  }
+}
+
+// ✅ MODAL: Visual Cyberpunk Pixelizado
+.match-found-modal {
+  background: linear-gradient(135deg, $dark-panel 0%, #16213e 50%, #0f3460 100%);
+  border: 4px solid $cyber-blue;
+  border-radius: 4px; // Bordas pixelizadas (sem round)
+  padding: 1rem;
+  padding-bottom: 1.5rem; // ✅ CRÍTICO: Espaço extra embaixo para botões
+  max-width: 1200px;
+  width: 98%;
+  max-height: 90vh;
+  overflow-y: auto;
+  overflow-x: hidden; // ✅ Esconder overflow horizontal
+  box-shadow:
+    0 0 20px $cyber-blue,
+    0 0 40px rgba(0, 243, 255, 0.5),
+    inset 0 0 60px rgba(0, 243, 255, 0.1);
+  animation: slideIn 0.4s ease, glitchBorder 0.1s infinite;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  font-family: $pixel-font;
+  image-rendering: pixelated; // Pixelização de imagens
+
+  // Grid cyberpunk background
+  &::after {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    background-image:
+      linear-gradient(rgba($cyber-blue, 0.03) 2px, transparent 2px),
+      linear-gradient(90deg, rgba($cyber-blue, 0.03) 2px, transparent 2px);
+    background-size: 50px 50px;
+    pointer-events: none;
+    z-index: 0;
+  }
+}
+
+// ✅ HEADER: Neon Glow Title
+.match-header {
+  text-align: center;
+  margin-bottom: 0.8rem;
+  position: relative;
+  z-index: 1;
+  flex-shrink: 0;
+
+  h2 {
+    font-family: $pixel-font;
+    font-size: 0.6rem; // ✅ Um pouco maior que o base (título)
+    color: $cyber-blue;
+    text-transform: uppercase;
+    margin: 0;
+    text-shadow:
+      0 0 10px $cyber-blue,
+      0 0 20px $cyber-blue,
+      0 0 30px $cyber-blue,
+      2px 2px 0 $cyber-pink;
+    animation: neonPulse 1.5s ease-in-out infinite;
+    letter-spacing: 2px;
+  }
+}
+
+// ✅ CONTAINER: Flex com scroll (não ocupa todo espaço)
+.teams-container {
+  display: flex;
+  gap: 0.8rem;
+  position: relative;
+  z-index: 1;
+  flex-grow: 0; // ✅ NÃO crescer demais
+  flex-shrink: 0;
+  overflow-y: visible; // ✅ Permitir overflow visível
+  overflow-x: hidden;
+  max-height: 50vh; // ✅ Altura máxima para não cortar botões
+
+  // Custom scrollbar retro
+  &::-webkit-scrollbar {
+    width: 8px;
+  }
+
+  &::-webkit-scrollbar-track {
+    background: rgba(0, 0, 0, 0.3);
+    border: 1px solid $cyber-blue;
+  }
+
+  &::-webkit-scrollbar-thumb {
+    background: $cyber-blue;
+    box-shadow: 0 0 10px $cyber-blue;
+  }
+}
+
+// ✅ TEAM SECTION: Pixel Borders
+.team-section {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  border: 3px solid;
+  border-radius: 4px;
+  padding: 0.6rem;
+  position: relative;
+  min-width: 0;
+
+  &.blue-team {
+    border-color: $neon-blue;
+    background: linear-gradient(180deg, rgba(52, 152, 219, 0.1), rgba(41, 128, 185, 0.05));
+    box-shadow:
+      0 0 20px rgba(52, 152, 219, 0.3),
+      inset 0 0 30px rgba(52, 152, 219, 0.1);
+  }
+
+  &.red-team {
+    border-color: $cyber-red;
+    background: linear-gradient(180deg, rgba(255, 0, 85, 0.1), rgba(200, 0, 60, 0.05));
+    box-shadow:
+      0 0 20px rgba(255, 0, 85, 0.3),
+      inset 0 0 30px rgba(255, 0, 85, 0.1);
+  }
+}
+
+// ✅ TEAM HEADER: Pixel Font
+.team-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 0.4rem 0.6rem;
+  border-bottom: 2px solid;
+  margin-bottom: 0.6rem;
+  background: rgba(0, 0, 0, 0.3);
+
+  h3 {
+    font-family: $pixel-font;
+    font-size: $base-font-size; // ✅ Tamanho padrão
+    margin: 0;
+    text-transform: uppercase;
+    letter-spacing: 1px;
+    text-shadow:
+      0 0 5px currentColor,
+      2px 2px 0 rgba(0, 0, 0, 0.8);
+  }
+
+  .team-mmr {
+    font-family: $pixel-font;
+    font-size: $base-font-size; // ✅ Tamanho padrão
+    color: $cyber-green;
+    text-shadow: 0 0 5px $cyber-green;
+  }
+}
+
+// ✅ PLAYERS LIST: Auto height
+.players-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  overflow-y: auto;
+  flex-grow: 1;
+
+  &::-webkit-scrollbar {
+    width: 6px;
+  }
+
+  &::-webkit-scrollbar-track {
+    background: rgba(0, 0, 0, 0.2);
+  }
+
+  &::-webkit-scrollbar-thumb {
+    background: rgba(255, 255, 255, 0.2);
+  }
+}
+
+// ✅ PLAYER CARD: Cyberpunk Style com tamanho fixo
+.player-card {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.4rem;
+  min-height: 60px; // ✅ TAMANHO FIXO para todos os cards
+  background: rgba(0, 0, 0, 0.4);
+  border: 2px solid rgba(255, 255, 255, 0.1);
+  border-radius: 2px;
+  position: relative;
+  transition: all 0.2s ease;
+
+  &:hover {
+    border-color: $cyber-blue;
+    box-shadow: 0 0 10px $cyber-blue;
+    transform: translateX(4px);
+  }
+
+  &.current-player {
+    border-color: $cyber-yellow;
+    background: rgba(255, 255, 0, 0.15);
+    box-shadow: 0 0 15px $cyber-yellow;
+    animation: currentPlayerGlow 2s ease-in-out infinite;
+  }
+
+  &.accepted-player {
+    border-color: $cyber-green;
+    background: rgba(0, 255, 65, 0.1);
+  }
+
+  &.declined-player {
+    border-color: $cyber-red;
+    background: rgba(255, 0, 85, 0.1);
+    opacity: 0.6;
+  }
+}
+
+// ✅ ACCEPTANCE STATUS: Pixel Icons
+.acceptance-status {
+  width: 20px;
+  height: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 2px solid;
+  border-radius: 2px;
+  flex-shrink: 0;
+
+  &.pending {
+    border-color: #95a5a6;
+    background: rgba(149, 165, 166, 0.2);
+    animation: pendingBlink 1.5s ease-in-out infinite;
+  }
+
+  &.accepted {
+    border-color: $cyber-green;
+    background: rgba(0, 255, 65, 0.3);
+    box-shadow: 0 0 10px $cyber-green;
+  }
+
+  &.declined,
+  &.timeout {
+    border-color: $cyber-red;
+    background: rgba(255, 0, 85, 0.3);
+  }
+
+  .status-icon {
+    font-size: 0.5rem; // ✅ Reduzido para caber melhor
+    font-weight: bold;
+  }
+}
+
+// ✅ PLAYER AVATAR: Pixelated
+.player-avatar {
+  width: 40px;
+  height: 40px;
+  border: 2px solid rgba(255, 255, 255, 0.3);
+  border-radius: 2px;
+  overflow: hidden;
+  flex-shrink: 0;
+  position: relative;
+  background: rgba(0, 0, 0, 0.5);
+
+  .avatar-image {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    image-rendering: pixelated;
+  }
+
+  .bot-icon {
+    width: 100%;
+    height: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 1.2rem;
+    background: linear-gradient(135deg, #7f8c8d, #95a5a6);
+    z-index: 1; // ✅ Garantir que apareça
+  }
+}
+
+// ✅ PLAYER INFO: Retro Font
+.player-info {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  min-width: 0;
+
+  .player-main-info {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.4rem;
+
+    .player-name {
+      font-family: $pixel-font;
+      font-size: $player-card-font-size; // ✅ MENOR para caber no card
+      font-weight: bold;
+      color: #ecf0f1;
+      text-overflow: ellipsis;
+      overflow: hidden;
+      white-space: nowrap;
+      text-shadow: 1px 1px 0 rgba(0, 0, 0, 0.8);
+      display: block;
+      opacity: 1;
+      visibility: visible;
+    }
+  }
+
+  .badge-mmr-row {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    flex-wrap: wrap;
+  }
+}
+
+// ✅ LANE BADGE: Pixel Style
+.lane-badge {
+  font-family: $pixel-font;
+  font-size: $player-card-font-size; // ✅ MENOR para caber no card
+  padding: 0.1rem 0.2rem;
+  border-radius: 2px;
+  border: 1px solid;
+  text-transform: uppercase;
+  font-weight: bold;
+  white-space: nowrap;
+  text-shadow: 1px 1px 0 rgba(0, 0, 0, 0.8);
+  line-height: 1.1;
+
+  &.primary {
+    background: rgba(46, 204, 113, 0.3);
+    border-color: $cyber-green;
+    color: $cyber-green;
+    box-shadow: 0 0 5px $cyber-green;
+  }
+
+  &.secondary {
+    background: rgba(52, 152, 219, 0.3);
+    border-color: $cyber-blue;
+    color: $cyber-blue;
+  }
+
+  &.autofill {
+    background: rgba(231, 76, 60, 0.3);
+    border-color: $cyber-red;
+    color: $cyber-red;
+  }
+}
+
+// ✅ PLAYER MMR: Neon Numbers
+.player-mmr {
+  font-family: $pixel-font;
+  font-size: $player-card-font-size; // ✅ MENOR para caber no card
+  color: $cyber-yellow;
+  font-weight: bold;
+  text-shadow: 0 0 5px $cyber-yellow;
+}
+
+// ✅ PLAYER LANES: Display de lanes atribuídas
+.player-lanes {
+  display: flex;
+  gap: 0.2rem;
+  align-items: center;
+  font-size: $player-card-font-size; // ✅ MENOR para caber no card
+
+  .lane {
+    font-family: $pixel-font;
+    font-size: $player-card-font-size; // ✅ MENOR para caber no card
+    white-space: nowrap;
+  }
+
+  .assigned-lane {
+    color: $cyber-green;
+    text-shadow: 0 0 3px $cyber-green;
+
+    &.autofill {
+      color: $cyber-red;
+      text-shadow: 0 0 3px $cyber-red;
+    }
+  }
+
+  .preferences-lane {
+    color: rgba(255, 255, 255, 0.6);
+    font-size: $player-card-font-size; // ✅ MENOR para caber no card
+  }
+
+  .lane-separator {
+    color: rgba(255, 255, 255, 0.3);
+    font-size: $player-card-font-size; // ✅ MENOR para caber no card
+  }
+}
+
+// ✅ INFO ROW: Layout lado a lado (Balanceamento + Aceitação)
+.info-row {
+  display: flex;
+  gap: 0.6rem;
+  justify-content: space-between;
+  margin-bottom: 0.6rem;
+  align-items: stretch;
+}
+
+// ✅ ACCEPTANCE PROGRESS: Agora dentro do info-row (direita)
+.acceptance-progress {
+  flex: 1;
+  padding: 0.4rem;
+  background: rgba(0, 0, 0, 0.5);
+  border: 2px solid $cyber-green;
+  border-radius: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+
+  .progress-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.3rem;
+  }
+
+  .progress-text {
+    font-family: $pixel-font;
+    font-size: $base-font-size;
+    color: $cyber-green;
+    text-shadow: 0 0 5px $cyber-green;
+  }
+
+  .progress-percentage {
+    font-family: $pixel-font;
+    font-size: $base-font-size;
+    color: $cyber-yellow;
+    font-weight: bold;
+  }
+
+  .progress-bar {
+    width: 100%;
+    height: 8px;
+    background: rgba(0, 0, 0, 0.5);
+    border: 1px solid $cyber-green;
+    border-radius: 2px;
+    overflow: hidden;
+
+    .progress-fill {
+      height: 100%;
+      background: linear-gradient(90deg, $cyber-green, $cyber-blue);
+      transition: width 0.3s ease;
+      box-shadow: 0 0 10px $cyber-green;
+
+      &.complete {
+        background: $cyber-green;
+        animation: completePulse 0.5s ease-in-out infinite;
+      }
+    }
+  }
+}
+
+// ✅ COUNTDOWN TIMER: Neon Clock
+.countdown-timer {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.4rem;
+  margin-bottom: 0.6rem;
+
+  .timer-circle {
+    width: 80px;
+    height: 80px;
+    border: 4px solid $cyber-blue;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: radial-gradient(circle, rgba(0, 243, 255, 0.2), transparent);
+    box-shadow:
+      0 0 20px $cyber-blue,
+      inset 0 0 20px rgba(0, 243, 255, 0.3);
+    animation: timerPulse 1s ease-in-out infinite;
+
+    &.urgent {
+      border-color: $cyber-red;
+      box-shadow:
+        0 0 20px $cyber-red,
+        inset 0 0 20px rgba(255, 0, 85, 0.3);
+      animation: urgentPulse 0.5s ease-in-out infinite;
+    }
+
+    .time-left {
+      font-family: $pixel-font;
+      font-size: 0.7rem; // ✅ Um pouco maior que o base (destaque timer)
+      font-weight: bold;
+      color: $cyber-blue;
+      text-shadow:
+        0 0 10px $cyber-blue,
+        0 0 20px $cyber-blue;
+
+      .urgent & {
+        color: $cyber-red;
+        text-shadow:
+          0 0 10px $cyber-red,
+          0 0 20px $cyber-red;
+      }
+    }
+  }
+
+  .timer-message {
+    p {
+      font-family: $pixel-font;
+      font-size: $base-font-size; // ✅ Tamanho padrão
+      margin: 0;
+      color: #bdc3c7;
+      text-shadow: 1px 1px 0 rgba(0, 0, 0, 0.8);
+    }
+  }
+}
+
+// ✅ ACTION BUTTONS: SEMPRE VISÍVEL (forçado)
+.action-buttons {
+  display: flex !important; // ✅ Forçar display
+  gap: 0.6rem;
+  justify-content: center;
+  position: relative;
+  z-index: 100;
+  margin-top: 0.6rem; // ✅ Espaço acima
+  margin-bottom: 0.6rem; // ✅ Espaço abaixo
+  opacity: 1 !important;
+  visibility: visible !important;
+
+  button {
+    font-family: $pixel-font;
+    padding: 0.5rem 1.2rem;
+    border: 3px solid;
+    border-radius: 4px;
+    font-size: $base-font-size; // ✅ Tamanho padrão
+    font-weight: 700;
+    text-transform: uppercase;
+    cursor: pointer;
+    transition: all 0.2s ease;
+    position: relative;
+    letter-spacing: 1px;
+    text-shadow: 2px 2px 0 rgba(0, 0, 0, 0.8);
+    image-rendering: pixelated;
+
+    .btn-icon {
+      font-size: 0.8rem;
+      margin-right: 0.3rem;
+      display: inline-block;
+    }
+
+    &:hover {
+      transform: translateY(-2px) scale(1.05);
+    }
+
+    &:active {
+      transform: translateY(0) scale(0.98);
+    }
+
+    &.accept-btn {
+      background: $cyber-green;
+      color: $dark-bg;
+      border-color: $cyber-green;
+      box-shadow:
+        0 0 20px $cyber-green,
+        0 4px 0 color.adjust($cyber-green, $lightness: -20%);
+      animation: acceptGlow 2s ease-in-out infinite;
+
+      &:hover {
+        box-shadow:
+          0 0 30px $cyber-green,
+          0 6px 0 color.adjust($cyber-green, $lightness: -20%);
+      }
+
+      &:active {
+        box-shadow:
+          0 0 15px $cyber-green,
+          0 2px 0 color.adjust($cyber-green, $lightness: -20%);
+      }
+    }
+
+    &.decline-btn {
+      background: $cyber-red;
+      color: white;
+      border-color: $cyber-red;
+      box-shadow:
+        0 0 20px $cyber-red,
+        0 4px 0 color.adjust($cyber-red, $lightness: -20%);
+
+      &:hover {
+        box-shadow:
+          0 0 30px $cyber-red,
+          0 6px 0 color.adjust($cyber-red, $lightness: -20%);
+      }
+
+      &:active {
+        box-shadow:
+          0 0 15px $cyber-red,
+          0 2px 0 color.adjust($cyber-red, $lightness: -20%);
+      }
+    }
+  }
+}
+
+// ✅ MATCH BALANCE: Dentro do info-row (esquerda)
+.match-balance {
+  flex: 1;
+  padding: 0.4rem;
+  background: rgba(0, 0, 0, 0.5);
+  border: 2px solid $cyber-blue;
+  border-radius: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+
+  .balance-header {
+    text-align: center;
+
+    h4 {
+      font-family: $pixel-font;
+      font-size: $base-font-size;
+      color: $cyber-blue;
+      margin: 0;
+      text-transform: uppercase;
+      text-shadow: 0 0 5px $cyber-blue;
+    }
+  }
+
+  .mmr-comparison {
+    display: flex;
+    justify-content: space-around;
+    align-items: center;
+    gap: 0.3rem;
+    margin-bottom: 0.2rem;
+
+    .team-mmr-display {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 0.1rem;
+
+      .team-label {
+        font-family: $pixel-font;
+        font-size: $base-font-size; // ✅ Tamanho padrão
+        text-transform: uppercase;
+
+        &.blue {
+          color: $neon-blue;
+          text-shadow: 0 0 5px $neon-blue;
+        }
+
+        &.red {
+          color: $cyber-red;
+          text-shadow: 0 0 5px $cyber-red;
+        }
+      }
+
+      .mmr-value {
+        font-family: $pixel-font;
+        font-size: $base-font-size; // ✅ Tamanho padrão
+        font-weight: bold;
+        color: $cyber-yellow;
+        text-shadow: 0 0 5px $cyber-yellow;
+      }
+    }
+
+    .vs-separator {
+      font-family: $pixel-font;
+      font-size: $base-font-size; // ✅ Tamanho padrão
+      color: #7f8c8d;
+    }
+  }
+
+  .balance-info {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: 0.4rem;
+    padding-top: 0.4rem;
+    border-top: 1px solid rgba(255, 255, 255, 0.1);
+
+    .balance-label {
+      font-family: $pixel-font;
+      font-size: $base-font-size; // ✅ Tamanho padrão
+      color: #95a5a6;
+      text-transform: uppercase;
+    }
+
+    .balance-value {
+      font-family: $pixel-font;
+      font-size: $base-font-size; // ✅ Tamanho padrão
+      font-weight: bold;
+
+      &.excellent {
+        color: $cyber-green;
+        text-shadow: 0 0 5px $cyber-green;
+      }
+
+      &.good {
+        color: $cyber-blue;
+        text-shadow: 0 0 5px $cyber-blue;
+      }
+
+      &.fair {
+        color: $cyber-yellow;
+        text-shadow: 0 0 5px $cyber-yellow;
+      }
+
+      &.poor {
+        color: $cyber-red;
+        text-shadow: 0 0 5px $cyber-red;
+      }
+    }
+  }
+}
+
+// ✅ ANIMATIONS: Cyberpunk Effects
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes slideIn {
+  from {
+    transform: translateY(-50px);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+@keyframes neonPulse {
+  0%,
+  100% {
+    text-shadow:
+      0 0 10px $cyber-blue,
+      0 0 20px $cyber-blue,
+      0 0 30px $cyber-blue,
+      2px 2px 0 $cyber-pink;
+  }
+  50% {
+    text-shadow:
+      0 0 20px $cyber-blue,
+      0 0 30px $cyber-blue,
+      0 0 40px $cyber-blue,
+      2px 2px 0 $cyber-pink;
+  }
+}
+
+@keyframes glitchBorder {
+  0%,
+  90%,
+  100% {
+    border-color: $cyber-blue;
+  }
+  95% {
+    border-color: $cyber-pink;
+  }
+}
+
+@keyframes scanlines {
+  from {
+    background-position: 0 0;
+  }
+  to {
+    background-position: 0 100%;
+  }
+}
+
+@keyframes currentPlayerGlow {
+  0%,
+  100% {
+    box-shadow: 0 0 15px $cyber-yellow;
+  }
+  50% {
+    box-shadow: 0 0 25px $cyber-yellow;
+  }
+}
+
+@keyframes pendingBlink {
+  0%,
+  50%,
+  100% {
+    opacity: 1;
+  }
+  25%,
+  75% {
+    opacity: 0.5;
+  }
+}
+
+@keyframes timerPulse {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.05);
+  }
+}
+
+@keyframes urgentPulse {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  50% {
+    transform: scale(1.1);
+    opacity: 0.8;
+  }
+}
+
+@keyframes acceptGlow {
+  0%,
+  100% {
+    box-shadow:
+      0 0 20px $cyber-green,
+      0 4px 0 color.adjust($cyber-green, $lightness: -20%);
+  }
+  50% {
+    box-shadow:
+      0 0 30px $cyber-green,
+      0 4px 0 color.adjust($cyber-green, $lightness: -20%);
+  }
+}
+
+// ✅ RESPONSIVE: Mobile
+@media (max-width: 768px) {
+  .match-found-modal {
+    padding: 0.6rem;
+    width: 100%;
+    max-height: 95vh;
+  }
+
+  .match-header h2 {
+    font-size: 0.8rem;
+  }
+
+  .teams-container {
+    flex-direction: column;
+  }
+
+  .action-buttons {
+    flex-direction: column;
+    gap: 0.5rem;
+
+    button {
+      width: 100%;
+      justify-content: center;
+    }
+  }
+
+  .player-card .player-info .player-main-info .player-name {
+    font-size: 0.45rem;
+  }
+
+  .lane-badge,
+  .player-mmr {
+    font-size: 0.4rem;
+  }
+}

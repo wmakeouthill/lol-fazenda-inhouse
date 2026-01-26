@@ -9,8 +9,6 @@ import logging
 from typing import Optional
 
 from app.infrastructure.tasks.base import BackgroundTask
-from app.infrastructure.config.settings import settings
-
 logger = logging.getLogger(__name__)
 
 
@@ -45,22 +43,33 @@ class DiscordBroadcastTask(BackgroundTask):
             )
             
             # Obtém serviço Discord
-            from app.interfaces.api.v1.discord_router import _get_discord_runtime
+            from app.interfaces.api.v1.discord_router import _get_discord_runtime, _resolve_config, _get_discord_settings
             from app.infrastructure.repositories.discord_config_repository_impl import (
                 SQLAlchemyDiscordConfigRepository,
+            )
+            from app.infrastructure.repositories.setting_repository_impl import (
+                SQLAlchemySettingRepository,
             )
             from app.infrastructure.database.session import AsyncSessionLocal
             from app.infrastructure.external.discord_service import BotStatus
             
-            # Obtém guild_id do settings (ambiente)
-            guild_id = settings.DISCORD_GUILD_ID
-            
-            if not guild_id:
-                logger.debug("[DiscordBroadcast] Nenhum guild_id configurado")
-                return
-            
             async with AsyncSessionLocal() as session:
                 config_repo = SQLAlchemyDiscordConfigRepository(session)
+                config = await _resolve_config(config_repo, None)
+
+                setting_repo = SQLAlchemySettingRepository(session)
+                stored = await _get_discord_settings(setting_repo)
+
+                if config and config.queue_channel_id:
+                    guild_id = str(config.guild_id)
+                    queue_channel_id = str(config.queue_channel_id)
+                else:
+                    guild_id = stored.get("guild_id")
+                    queue_channel_id = stored.get("queue_channel_id")
+
+                if not guild_id or not queue_channel_id:
+                    logger.debug("[DiscordBroadcast] Configuração de lobby não encontrada")
+                    return
                 
                 # Obtém serviço Discord
                 service = await _get_discord_runtime(config_repo)
@@ -71,7 +80,7 @@ class DiscordBroadcastTask(BackgroundTask):
                 
                 # Obtém usuários online
                 try:
-                    users = await service.get_online_users(guild_id)
+                    users = await service.get_lobby_members(guild_id)
                 except Exception as e:
                     logger.debug(f"[DiscordBroadcast] Erro ao obter usuários: {e}")
                     return
@@ -107,6 +116,7 @@ class DiscordBroadcastTask(BackgroundTask):
                         "users": users_data,
                         "count": len(users_data),
                         "guildId": guild_id,
+                        "queueChannelId": str(queue_channel_id),
                     },
                 )
                 

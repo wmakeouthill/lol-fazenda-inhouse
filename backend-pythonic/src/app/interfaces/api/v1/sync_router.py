@@ -70,6 +70,7 @@ async def check_sync(
     identifier: Optional[str] = Query(None, description="Identificador do jogador"),
     summonerName: Optional[str] = Query(None, description="Nome do invocador"),
     session: AsyncSession = Depends(get_session),
+    match_service: MatchService = Depends(get_match_service),
 ) -> dict:
     """
     Endpoint de compatibilidade para verificar sincronização.
@@ -82,7 +83,11 @@ async def check_sync(
     if not name:
         return {"status": "none", "error": "missing summoner identifier"}
     
-    return await get_sync_status(summonerName=name, session=session)
+    return await get_sync_status(
+        summonerName=name,
+        session=session,
+        match_service=match_service,
+    )
 
 
 @router.post("/event")
