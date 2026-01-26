@@ -26,6 +26,7 @@ router = APIRouter(prefix="/queue")
 @router.get(
     "/status",
     response_model=QueueStatusResponse,
+    response_model_by_alias=True,
     summary="Status da fila de matchmaking",
     description="Retorna informações sobre a fila: jogadores, tempo médio, etc.",
 )
@@ -192,8 +193,8 @@ async def get_my_active_match(
     """
     Retorna partida ativa do jogador, se existir.
     
-    NOTA: Retorna 404 quando não há partida ativa (compatível com Spring).
-    O frontend deve tratar 404 como "sem partida ativa".
+    Retorna 200 com null quando não há partida ativa.
+    Isso evita poluição do console com erros 404.
     """
     player_name = summoner_name or x_summoner_name
     if not player_name:
@@ -204,11 +205,8 @@ async def get_my_active_match(
 
     match = await match_service.get_current_match(player_name)
     if not match:
-        # Retorna 404 com corpo vazio (compatível com Spring)
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Nenhuma partida ativa",
-        )
+        # Retorna 200 com null (sem poluir console com 404)
+        return None
 
     response = match.model_dump(by_alias=True)
     pick_ban_data = match.pick_ban_data or {}

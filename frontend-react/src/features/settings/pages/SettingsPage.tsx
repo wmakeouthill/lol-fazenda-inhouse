@@ -19,7 +19,8 @@ export function SettingsPage() {
         clearPlayerData,
         updateRiotApiKey,
         updateDiscordBotToken,
-        updateDiscordChannel
+        updateDiscordChannel,
+        testDraftTimerMessages
     } = useSettings();
 
     // Modal states
@@ -50,11 +51,14 @@ export function SettingsPage() {
                         🔄 Detectar do LoL Cliente
                     </S.ActionButton>
 
-                    {/* Test Button only visible if in Draft Phase? Or generic test? 
-                        In original code, this was [disabled]="!inDraftPhase" and button text "Testar Timer do Draft".
-                        We'll keep it as is, maybe disabled if not in draft, handled by hook or parent passed prop? 
-                        Ideally Settings shouldn't care about Draft state directly unless from Store.
-                    */}
+                    {/* Test Draft Timer Button - Note: inDraftPhase would come from match store if needed */}
+                    <S.ActionButton
+                        $variant="secondary"
+                        onClick={testDraftTimerMessages}
+                        style={{ marginTop: '1rem' }}
+                    >
+                        🧪 Testar Timer do Draft
+                    </S.ActionButton>
 
                     {lcuStatus?.isConnected && (
                         <S.StatusBox>
@@ -130,7 +134,7 @@ export function SettingsPage() {
                                 <p>Nível {currentPlayer.summonerLevel || 'N/A'} • Região: {currentPlayer.region}</p>
                                 <p className="mmr">MMR: {currentPlayer.currentMMR}</p>
                                 {currentPlayer.rank && (
-                                    <p>Ranqueada: {currentPlayer.rank.display}</p>
+                                    <p>Ranqueada: {currentPlayer.rank.tier} {currentPlayer.rank.rank} ({currentPlayer.rank.lp} LP)</p>
                                 )}
                             </S.PlayerInfo>
                         </S.PlayerProfileCard>
@@ -192,6 +196,12 @@ export function SettingsPage() {
                                     onChange={(e) => handleChange('riotApiKey', e.target.value)}
                                     placeholder="RGAPI-xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
                                 />
+                                <S.SmallText>
+                                    Obtenha sua API key em:{' '}
+                                    <a href="https://developer.riotgames.com" target="_blank" rel="noopener noreferrer">
+                                        developer.riotgames.com
+                                    </a>
+                                </S.SmallText>
                             </S.FormGroup>
 
                             <S.ActionButton onClick={updateRiotApiKey}>
@@ -215,8 +225,14 @@ export function SettingsPage() {
                                     id="discordBotToken"
                                     value={form.discordBotToken}
                                     onChange={(e) => handleChange('discordBotToken', e.target.value)}
-                                    placeholder="Token do Bot"
+                                    placeholder="MTxxxxxxxxxxxxxxxxxxxxxxxxxx.xxxxxx.xxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
                                 />
+                                <S.SmallText>
+                                    Crie um bot Discord em:{' '}
+                                    <a href="https://discord.com/developers/applications" target="_blank" rel="noopener noreferrer">
+                                        discord.com/developers/applications
+                                    </a>
+                                </S.SmallText>
                             </S.FormGroup>
 
                             <S.FormGroup>
@@ -225,8 +241,11 @@ export function SettingsPage() {
                                     id="discordChannel"
                                     value={form.discordChannel}
                                     onChange={(e) => handleChange('discordChannel', e.target.value)}
-                                    placeholder="Nome do canal de voz"
+                                    placeholder="lol-matchmaking"
                                 />
+                                <S.SmallText>
+                                    Nome do canal de voz que será monitorado para matchmaking
+                                </S.SmallText>
                             </S.FormGroup>
 
                             <S.ActionButton $variant="discord" onClick={updateDiscordBotToken} style={{ marginBottom: '0.5rem' }}>

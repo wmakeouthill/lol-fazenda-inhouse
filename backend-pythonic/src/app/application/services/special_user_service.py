@@ -15,9 +15,8 @@ from app.infrastructure.cache.concurrency import lock_manager
 
 # Cache key para special users
 SPECIAL_USERS_KEY = "special_users"
-# Setting keys
-SPECIAL_USERS_SETTING_KEY = "system.special_users"
-LEGACY_SPECIAL_USERS_SETTING_KEY = "special_users"
+# Setting key (mesmo nome usado pelo Spring)
+SPECIAL_USERS_SETTING_KEY = "special_users"
 SPECIAL_USERS_TTL = 300  # 5 minutos de cache
 
 
@@ -133,6 +132,8 @@ class SpecialUserService:
     
     async def _get_special_users(self) -> Set[str]:
         """Busca usuários especiais do cache ou banco."""
+        import json
+        
         # Tenta cache primeiro
         cached = await memory_store.get(SPECIAL_USERS_KEY)
         if cached:
@@ -146,11 +147,20 @@ class SpecialUserService:
             
             repo = SQLAlchemySettingRepository(self._session)
             value = await repo.get_value(SPECIAL_USERS_SETTING_KEY, "")
-            if not value:
-                value = await repo.get_value(LEGACY_SPECIAL_USERS_SETTING_KEY, "")
 
             if value:
-                users = {u.strip() for u in value.split(",") if u.strip()}
+                try:
+                    # Tenta parsear como JSON array (formato Spring)
+                    parsed = json.loads(value)
+                    if isinstance(parsed, list):
+                        users = {str(u).strip() for u in parsed if u}
+                    else:
+                        # Fallback: trata como CSV
+                        users = {u.strip() for u in value.split(",") if u.strip()}
+                except json.JSONDecodeError:
+                    # Fallback: trata como CSV
+                    users = {u.strip() for u in value.split(",") if u.strip()}
+                
                 # Atualiza cache
                 await memory_store.set(
                     SPECIAL_USERS_KEY,
@@ -162,14 +172,17 @@ class SpecialUserService:
         return set()
     
     async def _save_special_users(self, users: Set[str]) -> None:
-        """Salva usuários especiais no banco."""
+        """Salva usuários especiais no banco em formato JSON array."""
+        import json
+        
         if self._session:
             from app.infrastructure.repositories.setting_repository_impl import (
                 SQLAlchemySettingRepository,
             )
             
             repo = SQLAlchemySettingRepository(self._session)
-            value = ",".join(sorted(u.strip() for u in users if u.strip()))
+            # Salva como JSON array para compatibilidade com Spring
+            value = json.dumps(sorted(u.strip() for u in users if u.strip()))
             await repo.set_value(SPECIAL_USERS_SETTING_KEY, value)
 
 

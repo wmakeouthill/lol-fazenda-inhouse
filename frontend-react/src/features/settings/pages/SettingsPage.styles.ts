@@ -218,3 +218,19 @@ export const StatusBox = styled.div`
     font-weight: bold;
   }
 `;
+
+export const SmallText = styled.small`
+  display: block;
+  color: #a09b8c;
+  font-size: 0.8rem;
+  margin-top: 0.5rem;
+
+  a {
+    color: var(--primary-gold);
+    text-decoration: none;
+
+    &:hover {
+      text-decoration: underline;
+    }
+  }
+`;

@@ -6,7 +6,6 @@ import { useQueueStore } from '@/stores/queue.store';
 import { useAuthStore } from '@/stores/auth.store';
 import { useDiscord } from '@/shared/hooks/useDiscord';
 import type { QueuePreferences } from '@/shared/types';
-// import type { QueuePlayerDisplay } from '../types/queue.types';
 
 export function useQueue() {
     const queueStatus = useQueueStore(s => s.queueStatus) || {
@@ -24,13 +23,14 @@ export function useQueue() {
         isConnected: isDiscordConnected,
         users: discordUsers,
         checkPlayerOnDiscord,
-        // joinDiscordQueue // Hook-based join (if needed, but store handles it mostly)
+        isDataStale,
     } = useDiscord();
 
     // Local state
     const [activeTab, setActiveTab] = useState<'queue' | 'lobby' | 'all'>('all');
     const [showLaneSelector, setShowLaneSelector] = useState(false);
     const [queueTimer, setQueueTimer] = useState(0);
+    const [isRefreshing, setIsRefreshing] = useState(false);
 
     // Timer logic
     useEffect(() => {
@@ -63,7 +63,9 @@ export function useQueue() {
             setQueueTimer(0);
         }
 
-        return () => clearInterval(interval);
+        return () => {
+            if (interval) clearInterval(interval);
+        };
     }, [isInQueue, currentPlayer, queueStatus.playersInQueueList]);
 
     // Computed
@@ -102,19 +104,131 @@ export function useQueue() {
         return `${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`;
     }, [queueTimer]);
 
-    // Combined players list for table
-    // const displayPlayers = useMemo(() => {
-    //     if (activeTab === 'queue') {
-    //         // Only queue players
-    //         return queueStatus.playersInQueueList;
-    //     } else if (activeTab === 'lobby') {
-    //         // Only lobby users (mocking queue-like structure for table)
-    //         // This is tricky because table expects QueuePlayerDisplay.
-    //         // The original angular component had two separate tables for 'queue' and 'lobby/all'.
-    //         // We might want to expose both lists separately and let the component decide.
-    //     }
-    //     return queueStatus.playersInQueueList;
-    // }, [activeTab, queueStatus.playersInQueueList, discordUsers]);
+    // Helper functions (matching Angular component)
+    const calculateTimeInQueue = useCallback((joinTime: string | Date): string => {
+        try {
+            const joinTimeDate = typeof joinTime === 'string' ? new Date(joinTime) : joinTime;
+            const now = new Date();
+            const diffMs = now.getTime() - joinTimeDate.getTime();
+
+            if (diffMs < 0) return '0s';
+
+            const diffSeconds = Math.floor(diffMs / 1000);
+            const minutes = Math.floor(diffSeconds / 60);
+            const seconds = diffSeconds % 60;
+
+            return minutes > 0 ? `${minutes}m ${seconds}s` : `${seconds}s`;
+        } catch (error) {
+            console.warn('⚠️ [Queue] Erro ao calcular tempo na fila:', error);
+            return '0s';
+        }
+    }, []);
+
+    const getTimeInQueue = useCallback((player: any): string => {
+        if (!player?.joinTime) return '0s';
+        return calculateTimeInQueue(player.joinTime);
+    }, [calculateTimeInQueue]);
+
+    const hasLinkedNickname = useCallback((user: any): boolean => {
+        if (user?.linkedNickname) {
+            if (typeof user.linkedNickname === 'string') return true;
+            if (typeof user.linkedNickname === 'object' &&
+                user.linkedNickname.gameName &&
+                user.linkedNickname.tagLine) return true;
+        }
+        if (user?.linkedDisplayName && typeof user.linkedDisplayName === 'string') return true;
+        return false;
+    }, []);
+
+    const getLinkedNickname = useCallback((user: any): string => {
+        if (!user?.linkedNickname) return '';
+
+        if (typeof user.linkedNickname === 'string') {
+            return user.linkedNickname;
+        }
+
+        if (typeof user.linkedNickname === 'object' &&
+            user.linkedNickname.gameName &&
+            user.linkedNickname.tagLine) {
+            const tagLine = user.linkedNickname.tagLine.startsWith('#')
+                ? user.linkedNickname.tagLine
+                : `#${user.linkedNickname.tagLine}`;
+            return `${user.linkedNickname.gameName}${tagLine}`;
+        }
+
+        if (user.linkedDisplayName && typeof user.linkedDisplayName === 'string') {
+            return user.linkedDisplayName;
+        }
+
+        return '[Vinculado]';
+    }, []);
+
+    const isUserInQueue = useCallback((user: any): boolean => {
+        if (!queueStatus?.playersInQueueList || !hasLinkedNickname(user)) {
+            return false;
+        }
+
+        const linkedNickname = getLinkedNickname(user);
+        if (!linkedNickname) return false;
+
+        // Check if current player
+        if (currentPlayer?.displayName) {
+            const normalizedLinked = linkedNickname.toLowerCase().trim();
+            const normalizedCurrent = currentPlayer.displayName.toLowerCase().trim();
+            if (normalizedLinked === normalizedCurrent) {
+                const currentPlayerInQueue = queueStatus.playersInQueueList.find((p: any) =>
+                    p.isCurrentPlayer === true
+                );
+                if (currentPlayerInQueue) return true;
+            }
+        }
+
+        // Check in queue list
+        const playerInQueue = queueStatus.playersInQueueList.find((player: any) => {
+            const playerFullName = player.tagLine ? `${player.summonerName}#${player.tagLine}` : player.summonerName;
+            return playerFullName === linkedNickname ||
+                player.summonerName === linkedNickname ||
+                playerFullName.toLowerCase() === linkedNickname.toLowerCase() ||
+                player.summonerName.toLowerCase() === linkedNickname.toLowerCase();
+        });
+
+        return !!playerInQueue;
+    }, [queueStatus, currentPlayer, hasLinkedNickname, getLinkedNickname]);
+
+    const isCurrentPlayer = useCallback((player: any): boolean => {
+        if (player?.isCurrentPlayer === true) return true;
+
+        if (!currentPlayer?.displayName) return false;
+
+        const currentDisplayName = currentPlayer.displayName;
+        const playerFullName = player.tagLine ? `${player.summonerName}#${player.tagLine}` : player.summonerName;
+
+        return playerFullName === currentDisplayName ||
+            player.summonerName === currentDisplayName ||
+            playerFullName.toLowerCase() === currentDisplayName.toLowerCase() ||
+            player.summonerName.toLowerCase() === currentDisplayName.toLowerCase();
+    }, [currentPlayer]);
+
+    const refreshPlayersData = useCallback(async () => {
+        if (isRefreshing) return;
+
+        setIsRefreshing(true);
+        try {
+            // Trigger refresh in store
+            await useQueueStore.getState().refresh?.();
+            // Also reload page data if needed
+            window.location.reload();
+        } catch (error) {
+            console.error('Failed to refresh queue data', error);
+        } finally {
+            setTimeout(() => setIsRefreshing(false), 3000);
+        }
+    }, [isRefreshing]);
+
+    const inviteToLink = useCallback((user: any) => {
+        console.log('🔗 [Queue] Use !vincular no Discord:', user.username);
+        // Backend handles this
+    }, []);
 
     // Handlers
     const handleJoinClick = useCallback(() => {
@@ -143,6 +257,8 @@ export function useQueue() {
         activeTab,
         showLaneSelector,
         queueTimer,
+        isRefreshing,
+        isDataStale,
 
         // Computed
         canJoinQueue,
@@ -156,8 +272,15 @@ export function useQueue() {
         handleJoinClick,
         handleConfirmJoin,
         handleLeaveClick,
+        refreshPlayersData,
 
         // Helpers
-        checkPlayerOnDiscord
+        checkPlayerOnDiscord,
+        getTimeInQueue,
+        hasLinkedNickname,
+        getLinkedNickname,
+        isUserInQueue,
+        isCurrentPlayer,
+        inviteToLink,
     };
 }

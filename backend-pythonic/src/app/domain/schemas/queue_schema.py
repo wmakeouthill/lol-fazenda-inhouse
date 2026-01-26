@@ -8,9 +8,15 @@ from datetime import datetime
 from enum import Enum
 from typing import Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.domain.enums import Lane
+
+
+def to_camel(string: str) -> str:
+    """Converte snake_case para camelCase."""
+    components = string.split("_")
+    return components[0] + "".join(x.title() for x in components[1:])
 
 
 class QueueStatus(str, Enum):
@@ -23,36 +29,46 @@ class QueueStatus(str, Enum):
 class QueuePlayerInfo(BaseModel):
     """Informações de um jogador na fila."""
     
-    summoner_name: str = Field(..., description="Nome do invocador")
+    summoner_name: str = Field(..., alias="summonerName", description="Nome do invocador")
     position: int = Field(..., ge=1, description="Posição na fila")
-    wait_time: str = Field(..., description="Tempo de espera formatado (MM:SS)")
-    custom_lp: int = Field(default=0, description="LP no sistema customizado")
-    custom_mmr: int = Field(default=1000, description="MMR customizado")
-    primary_lane: str = Field(default="fill", description="Lane preferencial")
-    secondary_lane: str = Field(default="fill", description="Lane secundária")
-    is_current_player: bool = Field(default=False, description="Se é o jogador atual")
+    wait_time: str = Field(..., alias="waitTime", description="Tempo de espera formatado (MM:SS)")
+    custom_lp: int = Field(default=0, alias="customLp", description="LP no sistema customizado")
+    custom_mmr: int = Field(default=1000, alias="customMmr", description="MMR customizado")
+    primary_lane: str = Field(default="fill", alias="primaryLane", description="Lane preferencial")
+    secondary_lane: str = Field(default="fill", alias="secondaryLane", description="Lane secundária")
+    is_current_player: bool = Field(default=False, alias="isCurrentPlayer", description="Se é o jogador atual")
     
-    model_config = {"from_attributes": True}
+    model_config = ConfigDict(
+        from_attributes=True,
+        populate_by_name=True,
+    )
 
 
 class QueueStatusResponse(BaseModel):
     """Resposta de status da fila."""
     
-    players_in_queue: int = Field(..., ge=0, description="Número de jogadores na fila")
+    players_in_queue: int = Field(..., ge=0, alias="playersInQueue", description="Número de jogadores na fila")
     players_in_queue_list: list[QueuePlayerInfo] = Field(
         default_factory=list,
+        alias="playersInQueueList",
         description="Lista de jogadores na fila"
     )
-    average_wait_time: int = Field(default=0, ge=0, description="Tempo médio de espera (segundos)")
+    average_wait_time: int = Field(default=0, ge=0, alias="averageWaitTime", description="Tempo médio de espera (segundos)")
     estimated_match_time: int = Field(
         default=0,
         ge=0,
+        alias="estimatedMatchTime",
         description="Estimativa para próxima partida (segundos)"
     )
-    is_active: bool = Field(default=True, description="Se o sistema de fila está ativo")
+    is_active: bool = Field(default=True, alias="isActive", description="Se o sistema de fila está ativo")
     is_current_player_in_queue: bool = Field(
         default=False,
+        alias="isCurrentPlayerInQueue",
         description="Se o jogador atual está na fila"
+    )
+    
+    model_config = ConfigDict(
+        populate_by_name=True,
     )
 
 
