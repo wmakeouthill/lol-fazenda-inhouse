@@ -170,6 +170,37 @@ class LcuService:
         self._connected = False
         self._credentials = None
     
+    def configure(
+        self,
+        host: str = "127.0.0.1",
+        port: int = 0,
+        protocol: str = "https",
+        password: str = "",
+    ) -> None:
+        """
+        Configura credenciais de conexão manualmente.
+        
+        Usado pelo Electron para passar credenciais do lockfile.
+        
+        Args:
+            host: Host do LCU (geralmente 127.0.0.1)
+            port: Porta do LCU
+            protocol: Protocolo (http ou https)
+            password: Senha do lockfile
+        """
+        if port > 0 and password:
+            self._credentials = LcuCredentials(
+                port=port,
+                password=password,
+                pid=0,  # PID não é necessário quando configurado manualmente
+                protocol=protocol,
+            )
+            # Reseta cliente para forçar reconexão com novas credenciais
+            self._connected = False
+            if self._client:
+                # Não fecha sincronamente, deixa para próxima conexão
+                self._client = None
+    
     @property
     def is_connected(self) -> bool:
         """Verifica se está conectado."""

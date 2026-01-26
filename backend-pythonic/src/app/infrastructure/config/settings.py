@@ -88,10 +88,12 @@ class Settings(BaseSettings):
         default=(
             '["http://localhost:4200","http://localhost:3000","http://localhost:5173",'
             '"http://127.0.0.1:4200","http://127.0.0.1:3000","http://127.0.0.1:5173",'
+            '"http://localhost:8080","http://127.0.0.1:8080",'
             '"http://host.docker.internal:4200","http://host.docker.internal:3000",'
-            '"http://172.21.0.1:4200","http://172.21.0.1:3000"]'
+            '"http://172.21.0.1:4200","http://172.21.0.1:3000",'
+            '"file://","null","*"]'
         ),
-        description="Lista de origens permitidas (JSON) - Angular/React/Vite locais e Docker"
+        description="Lista de origens permitidas (JSON) - Angular/React/Vite/Electron"
     )
     
     # === Computed Properties ===

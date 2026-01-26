@@ -4,16 +4,73 @@ LCU Router
 Endpoints para integração com o League Client Update (LCU).
 """
 
+from typing import Optional
+
 from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import BaseModel
 
 from app.infrastructure.external.lcu_service import LcuService, get_lcu_service
 
-router = APIRouter()
+router = APIRouter(prefix="/lcu")
+
+
+class LcuConfigureRequest(BaseModel):
+    """Payload para configurar conexão LCU."""
+    host: str = "127.0.0.1"
+    port: int = 0
+    protocol: str = "https"
+    password: str = ""
 
 
 async def _ensure_connected(service: LcuService) -> None:
     if not service.is_connected:
         await service.connect()
+
+
+@router.post("/configure")
+async def configure_lcu(
+    request: LcuConfigureRequest,
+    service: LcuService = Depends(get_lcu_service),
+):
+    """
+    Configura conexão com o LCU.
+    
+    Recebe host, porta, protocolo e senha do lockfile.
+    Usado pelo Electron para passar as credenciais do cliente LoL.
+    """
+    try:
+        # Configura o serviço com os novos parâmetros
+        service.configure(
+            host=request.host,
+            port=request.port,
+            protocol=request.protocol,
+            password=request.password,
+        )
+        
+        # Se tem porta válida, tenta conectar
+        connected = False
+        if request.port > 0:
+            try:
+                connected = await service.connect()
+            except Exception:
+                # Em dev, aceita mesmo se falhar conexão
+                pass
+        
+        return {
+            "success": True,
+            "host": request.host,
+            "port": request.port,
+            "protocol": request.protocol,
+            "connected": connected,
+        }
+    except Exception as e:
+        return {
+            "success": False,
+            "error": str(e),
+            "host": request.host,
+            "port": request.port,
+            "protocol": request.protocol,
+        }
 
 
 @router.get("/status")

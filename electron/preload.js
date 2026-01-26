@@ -629,12 +629,12 @@ try {
     if (!info) return;
 
     // CONFIGURAÇÃO DE REDE: Use a mesma URL configurada acima
-    const HARDCODED_BACKEND_URL = "http://localhost:8080/";
+    const HARDCODED_BACKEND_URL = "http://localhost:8080";
 
     const backend =
       process.env && process.env["BACKEND_URL"]
         ? String(process.env["BACKEND_URL"]).replace(/\/+$/, "")
-        : HARDCODED_BACKEND_URL;
+        : HARDCODED_BACKEND_URL.replace(/\/+$/, "");
     const url = backend.endsWith("/api")
       ? `${backend}/lcu/configure`
       : `${backend}/api/lcu/configure`;

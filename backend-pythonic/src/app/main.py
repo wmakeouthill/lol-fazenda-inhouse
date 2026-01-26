@@ -146,14 +146,50 @@ def create_app() -> FastAPI:
         lifespan=lifespan,
     )
     
-    # === CORS ===
-    app.add_middleware(
-        CORSMiddleware,
-        allow_origins=settings.cors_origins_list,
-        allow_credentials=True,
-        allow_methods=["*"],
-        allow_headers=["*"],
-    )
+    # === CORS CUSTOMIZADO (DESENVOLVIMENTO) ===
+    # Em desenvolvimento, usamos middleware customizado que:
+    # 1. Trata requisições OPTIONS (preflight CORS)
+    # 2. Adiciona headers CORS em todas as respostas
+    # 3. NÃO bloqueia WebSocket (diferente do CORSMiddleware padrão)
+    from starlette.requests import Request
+    from starlette.responses import Response
+    
+    print(f"🔧 Ambiente: {settings.ENVIRONMENT}, is_development: {settings.is_development}")
+    
+    if settings.is_development:
+        print("✅ Usando CORS permissivo para desenvolvimento")
+        
+        @app.middleware("http")
+        async def cors_middleware(request: Request, call_next):
+            """Middleware CORS customizado que permite tudo em desenvolvimento."""
+            # Trata preflight OPTIONS
+            if request.method == "OPTIONS":
+                return Response(
+                    status_code=200,
+                    headers={
+                        "Access-Control-Allow-Origin": "*",
+                        "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS, PATCH",
+                        "Access-Control-Allow-Headers": "*",
+                        "Access-Control-Max-Age": "86400",
+                    },
+                )
+            
+            # Processa requisição normal
+            response = await call_next(request)
+            response.headers["Access-Control-Allow-Origin"] = "*"
+            response.headers["Access-Control-Allow-Methods"] = "GET, POST, PUT, DELETE, OPTIONS, PATCH"
+            response.headers["Access-Control-Allow-Headers"] = "*"
+            return response
+    else:
+        print("⚠️ Usando CORSMiddleware padrão (produção)")
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=settings.cors_origins_list,
+            allow_credentials=True,
+            allow_methods=["*"],
+            allow_headers=["*"],
+            expose_headers=["*"],
+        )
     
     # === EXCEPTION HANDLERS ===
     setup_exception_handlers(app)
@@ -180,15 +216,31 @@ def create_app() -> FastAPI:
     app.include_router(logs_router, prefix=api_prefix, tags=["Logs"])
     
     # === WEBSOCKET ===
+    from starlette.websockets import WebSocket as StarletteWebSocket
+    
     @app.websocket("/ws")
-    async def websocket_endpoint(websocket):
+    async def websocket_endpoint(websocket: StarletteWebSocket):
         """Endpoint principal de WebSocket."""
-        await ws_manager.handle_connection(websocket)
+        print(f"🔌 WebSocket handler /ws chamado! Headers: {dict(websocket.headers)}")
+        # Aceita conexão IMEDIATAMENTE antes de qualquer validação
+        await websocket.accept()
+        print("✅ WebSocket /ws aceito!")
+        try:
+            await ws_manager.handle_connection_after_accept(websocket)
+        except Exception as e:
+            print(f"❌ WebSocket error: {e}")
     
     @app.websocket("/api/ws")
-    async def websocket_endpoint_api(websocket):
+    async def websocket_endpoint_api(websocket: StarletteWebSocket):
         """Endpoint alternativo de WebSocket (compatibilidade)."""
-        await ws_manager.handle_connection(websocket)
+        print(f"🔌 WebSocket handler /api/ws chamado! Headers: {dict(websocket.headers)}")
+        # Aceita conexão IMEDIATAMENTE antes de qualquer validação
+        await websocket.accept()
+        print("✅ WebSocket /api/ws aceito!")
+        try:
+            await ws_manager.handle_connection_after_accept(websocket)
+        except Exception as e:
+            print(f"❌ WebSocket error: {e}")
     
     return app
 

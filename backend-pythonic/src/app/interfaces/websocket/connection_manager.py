@@ -187,6 +187,87 @@ class ConnectionManager:
         
         return connection
 
+    async def handle_connection_after_accept(self, websocket: WebSocket) -> None:
+        """
+        Loop principal de uma conexão WebSocket JÁ ACEITA.
+        Usado quando websocket.accept() já foi chamado externamente.
+        """
+        summoner_name = websocket.query_params.get("summonerName")
+        connection = await self._register_connection(websocket, summoner_name=summoner_name)
+
+        try:
+            while True:
+                raw = await websocket.receive_text()
+                
+                try:
+                    payload = json.loads(raw)
+                except json.JSONDecodeError:
+                    continue
+
+                # Handle ping/pong heartbeat
+                msg_type = payload.get("type", "")
+                if msg_type == "ping":
+                    await connection.send(WebSocketMessage(
+                        type=WebSocketMessageType.HEARTBEAT,
+                        data={"pong": True, "ts": payload.get("ts")},
+                    ))
+                    continue
+
+                action = payload.get("action")
+                data = payload.get("data", {})
+
+                if not action:
+                    continue
+
+                msg = IncomingMessage(
+                    connection_id=connection.connection_id,
+                    summoner_name=connection.summoner_name,
+                    action=action,
+                    data=data,
+                )
+
+                await self._router.route(msg)
+
+        except Exception:
+            pass
+        finally:
+            await self.disconnect(connection.connection_id)
+
+    async def _register_connection(
+        self,
+        websocket: WebSocket,
+        summoner_name: Optional[str] = None,
+    ) -> Connection:
+        """
+        Registra uma conexão WebSocket já aceita.
+        """
+        connection = Connection(
+            websocket=websocket,
+            summoner_name=summoner_name,
+        )
+        
+        async with self._lock:
+            self._connections[connection.connection_id] = connection
+            
+            if summoner_name:
+                # Remove conexão anterior do mesmo usuário
+                if summoner_name in self._summoner_connections:
+                    old_conn_id = self._summoner_connections[summoner_name]
+                    await self._remove_connection(old_conn_id)
+                
+                self._summoner_connections[summoner_name] = connection.connection_id
+        
+        # Envia confirmação
+        await connection.send(WebSocketMessage(
+            type=WebSocketMessageType.CONNECTED,
+            data={
+                "connectionId": connection.connection_id,
+                "summonerName": summoner_name,
+            }
+        ))
+        
+        return connection
+
     async def handle_connection(self, websocket: WebSocket) -> None:
         """
         Loop principal de uma conexão WebSocket.
@@ -198,16 +279,26 @@ class ConnectionManager:
         try:
             while True:
                 raw = await websocket.receive_text()
-                payload = json.loads(raw)
+                
+                try:
+                    payload = json.loads(raw)
+                except json.JSONDecodeError:
+                    continue
+
+                # Handle ping/pong heartbeat
+                msg_type = payload.get("type", "")
+                if msg_type == "ping":
+                    await connection.send(WebSocketMessage(
+                        type=WebSocketMessageType.HEARTBEAT,
+                        data={"pong": True, "ts": payload.get("ts")},
+                    ))
+                    continue
 
                 action = payload.get("action")
                 data = payload.get("data", {})
 
                 if not action:
-                    await connection.send(WebSocketMessage(
-                        type=WebSocketMessageType.ERROR,
-                        data={"error": "Ação não informada"},
-                    ))
+                    # Pode ser uma mensagem sem action (heartbeat, etc)
                     continue
 
                 message = IncomingMessage(
@@ -219,6 +310,8 @@ class ConnectionManager:
 
                 await self._router.route(message)
         except Exception:
+            pass
+        finally:
             await self.disconnect(connection.connection_id)
 
     async def disconnect_all(self) -> None:
