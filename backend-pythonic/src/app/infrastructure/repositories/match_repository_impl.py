@@ -7,7 +7,7 @@ Implementação concreta do MatchRepository usando SQLAlchemy async.
 from datetime import datetime, timedelta, timezone
 from typing import Optional, Sequence
 
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import cast, func, or_, select, String, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domain.entities.match import Match
@@ -103,8 +103,8 @@ class SQLAlchemyMatchRepository(MatchRepository):
             select(Match)
             .where(
                 or_(
-                    Match.team1_players_json.contains(summoner_name),
-                    Match.team2_players_json.contains(summoner_name),
+                    cast(Match.team1_players_json, String).ilike(f"%{summoner_name}%"),
+                    cast(Match.team2_players_json, String).ilike(f"%{summoner_name}%"),
                 )
             )
             .order_by(Match.created_at.desc())
@@ -122,8 +122,8 @@ class SQLAlchemyMatchRepository(MatchRepository):
             .where(
                 Match.status.in_(self.ACTIVE_STATUSES),
                 or_(
-                    Match.team1_players_json.contains(summoner_name),
-                    Match.team2_players_json.contains(summoner_name),
+                    cast(Match.team1_players_json, String).ilike(f"%{summoner_name}%"),
+                    cast(Match.team2_players_json, String).ilike(f"%{summoner_name}%"),
                 ),
             )
             .order_by(Match.created_at.desc())

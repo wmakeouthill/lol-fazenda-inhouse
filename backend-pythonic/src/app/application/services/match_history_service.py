@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Optional, Sequence
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import cast, func, or_, select, String
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domain.entities.match import Match
@@ -191,11 +191,11 @@ class MatchHistoryService:
         )
         
         if summoner_name:
-            # Filtra partidas com o jogador
+            # Filtra partidas com o jogador (cast JSON para texto)
             base_query = base_query.where(
                 or_(
-                    Match.team1_players_json.contains(summoner_name),
-                    Match.team2_players_json.contains(summoner_name),
+                    cast(Match.team1_players_json, String).ilike(f"%{summoner_name}%"),
+                    cast(Match.team2_players_json, String).ilike(f"%{summoner_name}%"),
                 )
             )
         
@@ -233,11 +233,11 @@ class MatchHistoryService:
     def _apply_filters(self, query, filters: MatchHistoryFilter):
         """Aplica filtros à query."""
         if filters.player_name:
-            # Busca em ambos os times (JSON contains)
+            # Busca em ambos os times (cast JSON para texto)
             query = query.where(
                 or_(
-                    Match.team1_players_json.contains(filters.player_name),
-                    Match.team2_players_json.contains(filters.player_name),
+                    cast(Match.team1_players_json, String).ilike(f"%{filters.player_name}%"),
+                    cast(Match.team2_players_json, String).ilike(f"%{filters.player_name}%"),
                 )
             )
         

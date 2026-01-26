@@ -258,12 +258,13 @@ def upgrade() -> None:
     if not table_exists("settings"):
         op.create_table(
             "settings",
-            sa.Column("key", sa.String(100), nullable=False, comment="Chave da configuração"),
+            # Usa settings_key como nome da coluna para compatibilidade com schema do Spring
+            sa.Column("settings_key", sa.String(191), nullable=False, comment="Chave da configuração"),
             sa.Column("value", sa.String(2000), nullable=True, comment="Valor (pode ser JSON)"),
             sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now()),
             sa.Column("updated_at", sa.DateTime(timezone=True), onupdate=sa.func.now()),
             
-            sa.PrimaryKeyConstraint("key"),
+            sa.PrimaryKeyConstraint("settings_key"),
         )
     
     # === Event Inbox ===

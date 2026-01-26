@@ -42,7 +42,7 @@ interface DiscordState {
     fetchUsers: () => Promise<void>;
 }
 
-export const useDiscordStore = create<DiscordState>((set, get) => ({
+export const useDiscordStore = create<DiscordState>((set) => ({
     isConnected: false,
     isInChannel: false,
     users: [],

@@ -1,4 +1,4 @@
-import { useState, useCallback } from 'react';
+import { useState } from 'react';
 import { api } from '@/shared/services/api';
 import type { Player } from '@/shared/types';
 
@@ -14,14 +14,15 @@ export function usePlayerSearch() {
         const tagLine = riotData.tagLine || null;
 
         // Helper to calc MMR
-        const calculateMMR = (d: any) => {
+        const calculateMMR = (d: any): number => {
             const sq = d.soloQueue || d.rankedData?.soloQueue;
             if (!sq?.tier) return 1200;
-            const base = {
+            const tierMap: Record<string, number> = {
                 'IRON': 800, 'BRONZE': 1000, 'SILVER': 1200, 'GOLD': 1400,
                 'PLATINUM': 1700, 'EMERALD': 2000, 'DIAMOND': 2300,
                 'MASTER': 2600, 'GRANDMASTER': 2900, 'CHALLENGER': 3200
-            }[sq.tier] || 1200;
+            };
+            const base = tierMap[sq.tier] || 1200;
             return Math.round(base + (sq.leaguePoints || 0) * 0.8);
         };
 

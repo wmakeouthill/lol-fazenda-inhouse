@@ -24,7 +24,10 @@ class Setting(Base):
     
     __tablename__ = "settings"
     
-    key: Mapped[str] = mapped_column(String(100), primary_key=True, comment="Chave da configuração")
+    # Usa settings_key como nome da coluna para compatibilidade com schema do Spring
+    key: Mapped[str] = mapped_column(
+        "settings_key", String(191), primary_key=True, comment="Chave da configuração"
+    )
     value: Mapped[Optional[str]] = mapped_column(String(2000), nullable=True, comment="Valor (pode ser JSON)")
     created_at: Mapped[Optional[datetime]] = mapped_column(
         DateTime(timezone=True),

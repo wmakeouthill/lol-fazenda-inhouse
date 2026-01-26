@@ -2,21 +2,11 @@
 // Migrated from Angular DiscordIntegrationService logic
 
 import { useEffect, useCallback, useRef } from 'react';
-// import { useQueryClient } from '@tanstack/react-query';
 import { useDiscordStore } from '@/stores/discord.store';
-import { useAuthStore } from '@/stores/auth.store';
-import { api, type QueueUpdateEvent } from '@/shared/services/api';
 
 export function useDiscord() {
     const store = useDiscordStore();
-    // const queryClient = useQueryClient();
-    const { currentPlayer } = useAuthStore();
     const ListenersSetup = useRef(false);
-
-    // Computed properties
-    const isConnected = store.isConnected;
-    const users = store.users;
-    const currentUser = store.currentUser;
 
     // Setup listeners
     useEffect(() => {

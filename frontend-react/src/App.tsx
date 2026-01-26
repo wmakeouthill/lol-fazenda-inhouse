@@ -3,7 +3,6 @@
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useAuthStore } from '@/stores/auth.store';
-import { useElectron } from '@/shared/hooks/useElectron';
 import { useApp } from './App.hooks';
 import * as S from './App.styles';
 import { getProfileIconUrl } from '@/shared/utils/formatters';

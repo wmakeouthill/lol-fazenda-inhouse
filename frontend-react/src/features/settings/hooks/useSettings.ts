@@ -2,7 +2,6 @@ import { useState, useEffect, useCallback } from 'react';
 import { useAuthStore } from '@/stores/auth.store';
 import { useDiscordStore } from '@/stores/discord.store';
 import { api } from '@/shared/services/api';
-import { useElectron } from '@/shared/hooks/useElectron';
 
 interface SettingsForm {
     summonerName: string;
@@ -15,7 +14,6 @@ interface SettingsForm {
 export function useSettings() {
     const { currentPlayer, isConnected, lcuStatus, setCurrentPlayer } = useAuthStore();
     const { isConnected: isDiscordConnected, fetchStatus: fetchDiscordStatus } = useDiscordStore();
-    const { isElectron } = useElectron();
 
     const [isLoading, setIsLoading] = useState(false);
     const [specialUsers, setSpecialUsers] = useState<string[]>([]);

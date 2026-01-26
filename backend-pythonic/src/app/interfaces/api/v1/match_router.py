@@ -7,7 +7,7 @@ Endpoints para gerenciamento de partidas.
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import func, or_, select
+from sqlalchemy import cast, func, or_, select, String
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.application.services.match_service import MatchService
@@ -149,11 +149,12 @@ async def get_custom_matches(
     matches = await service.get_player_matches(summoner_name, limit=offset + limit)
     sliced = matches[offset:offset + limit]
 
+    # Usar cast para text + LIKE porque JSON.contains não funciona com texto no PostgreSQL
     count_result = await session.execute(
         select(func.count()).select_from(Match).where(
             or_(
-                Match.team1_players_json.contains(summoner_name),
-                Match.team2_players_json.contains(summoner_name),
+                cast(Match.team1_players_json, String).ilike(f"%{summoner_name}%"),
+                cast(Match.team2_players_json, String).ilike(f"%{summoner_name}%"),
             )
         )
     )
@@ -172,11 +173,12 @@ async def get_custom_matches_count(
     session: AsyncSession = Depends(get_session),
 ):
     """Retorna contagem de partidas customizadas do jogador."""
+    # Usar cast para text + LIKE porque JSON.contains não funciona com texto no PostgreSQL
     count_result = await session.execute(
         select(func.count()).select_from(Match).where(
             or_(
-                Match.team1_players_json.contains(summoner_name),
-                Match.team2_players_json.contains(summoner_name),
+                cast(Match.team1_players_json, String).ilike(f"%{summoner_name}%"),
+                cast(Match.team2_players_json, String).ilike(f"%{summoner_name}%"),
             )
         )
     )

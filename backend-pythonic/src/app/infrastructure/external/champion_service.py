@@ -87,9 +87,14 @@ class ChampionService:
         self._refresh_task: Optional[asyncio.Task] = None
         self._background_refresh_task: Optional[asyncio.Task] = None
     
-    async def initialize(self) -> None:
-        """Inicializa o serviço carregando dados."""
-        await self.refresh()
+    async def initialize(self) -> int:
+        """
+        Inicializa o serviço carregando dados.
+        
+        Returns:
+            Número de campeões carregados
+        """
+        return await self.refresh()
     
     async def refresh(self) -> int:
         """

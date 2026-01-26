@@ -68,7 +68,7 @@ export function useElectron(): UseElectronReturn {
         const api = window.electronAPI;
 
         // LCU Status Events
-        api.onLCUStatus((data) => {
+        api.onLCUStatus((event: any, data: any) => {
             console.log('[useElectron] LCU Status:', data);
             setConnected(data.isConnected);
             setLCUStatus({
@@ -78,7 +78,7 @@ export function useElectron(): UseElectronReturn {
             });
         });
 
-        api.onLCUConnected((summoner) => {
+        api.onLCUConnected((event: any, summoner: any) => {
             console.log('[useElectron] LCU Connected:', summoner);
             setConnected(true);
             setSummonerName(summoner.displayName || summoner.gameName);
@@ -102,7 +102,7 @@ export function useElectron(): UseElectronReturn {
             success('LCU Conectado', `Bem-vindo, ${summoner.gameName}!`);
         });
 
-        api.onLCUDisconnected(() => {
+        api.onLCUDisconnected((event: any) => {
             console.log('[useElectron] LCU Disconnected');
             setConnected(false);
             setCurrentPlayer(null);
@@ -110,97 +110,98 @@ export function useElectron(): UseElectronReturn {
         });
 
         // Queue Events
-        api.onQueueUpdate((data) => {
+        api.onQueueUpdate((event: any, data: any) => {
             console.log('[useElectron] Queue Update:', data);
             setQueueStatus(data as QueueStatus);
         });
 
-        api.onQueueJoined(() => {
+        api.onQueueJoined((event: any) => {
             console.log('[useElectron] Queue Joined');
             setInQueue(true);
             info('Fila', 'Você entrou na fila!');
         });
 
-        api.onQueueLeft(() => {
+        api.onQueueLeft((event: any) => {
             console.log('[useElectron] Queue Left');
             setInQueue(false);
             info('Fila', 'Você saiu da fila');
         });
 
         // Match Events
-        api.onMatchFound((data) => {
+        api.onMatchFound((event: any, data: any) => {
             console.log('[useElectron] Match Found:', data);
             setMatchFound(data as MatchFound);
             success('Partida Encontrada!', 'Aceite para confirmar');
         });
 
-        api.onMatchAccepted((data) => {
+        api.onMatchAccepted((event: any, data: any) => {
             console.log('[useElectron] Match Accepted:', data);
             playerAccepted(data.playerId);
         });
 
-        api.onMatchDeclined((data) => {
+        api.onMatchDeclined((event: any, data: any) => {
             console.log('[useElectron] Match Declined:', data);
             playerDeclined(data.playerId);
         });
 
-        api.onMatchCancelled(() => {
+        api.onMatchCancelled((event: any) => {
             console.log('[useElectron] Match Cancelled');
             resetMatch();
             warning('Partida Cancelada', 'Alguém recusou ou não aceitou a tempo');
         });
 
         // Acceptance Timer
-        api.onAcceptanceTimer((data) => {
+        api.onAcceptanceTimer((event: any, data: any) => {
             updateAcceptanceTimer(data.timeRemaining);
         });
 
-        api.onAcceptanceProgress((data) => {
+        api.onAcceptanceProgress((event: any, data: any) => {
             console.log('[useElectron] Acceptance Progress:', data);
             // O progresso é atualizado pelos eventos de accept/decline individuais
         });
 
         // Draft Events
-        api.onDraftStarted((data) => {
+        api.onDraftStarted((event: any, data: any) => {
             console.log('[useElectron] Draft Started:', data);
             info('Draft', 'O draft começou!');
         });
 
-        api.onDraftUpdate((data) => {
+        api.onDraftUpdate((event: any, data: any) => {
             console.log('[useElectron] Draft Update:', data);
             setDraftState(data as unknown as DraftState);
         });
 
-        api.onDraftTimer((data) => {
+        api.onDraftTimer((event: any, data: any) => {
             updateDraftTimer(data.timeRemaining);
         });
 
-        api.onDraftConfirmed((data) => {
+        api.onDraftConfirmed((event: any, data: any) => {
             console.log('[useElectron] Draft Confirmed:', data);
             openGameInProgress();
             success('Draft Finalizado', 'A partida vai começar!');
         });
 
         // Game Events
-        api.onGameStarted((data) => {
+        api.onGameStarted((event: any, data: any) => {
             console.log('[useElectron] Game Started:', data);
             openGameInProgress();
         });
 
-        api.onGameEnded((data) => {
-            console.log('[useElectron] Game Ended:', data);
+        // Game ended event - usar onWinnerModal (mesmo evento que Angular usa)
+        api.onWinnerModal((event: any, data: any) => {
+            console.log('[useElectron] Game Ended / Winner Modal:', data);
             openWinnerVote();
             info('Partida Finalizada', 'Vote no time vencedor');
         });
 
         // Winner Vote Events
-        api.onWinnerVoteStarted((data) => {
-            console.log('[useElectron] Winner Vote Started:', data);
-            openWinnerVote();
+        api.onVoteWinner((event: any, data: any) => {
+            console.log('[useElectron] Vote Winner:', data);
+            // Progresso da votação é atualizado automaticamente
         });
 
-        api.onWinnerVoteProgress((data) => {
-            console.log('[useElectron] Winner Vote Progress:', data);
+        api.onMatchVoteProgress((event: any, data: any) => {
+            console.log('[useElectron] Match Vote Progress:', data);
             // TODO: Atualizar UI com progresso da votação
         });
 

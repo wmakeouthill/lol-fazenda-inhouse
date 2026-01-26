@@ -1,5 +1,4 @@
 import { useQuery } from '@tanstack/react-query';
-import { api } from '@/shared/services/api';
 
 export interface Champion {
     id: string; // "Aatrox"

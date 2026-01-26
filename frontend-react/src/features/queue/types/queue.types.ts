@@ -1,7 +1,7 @@
 // Queue Feature Types
 // Shared types for Queue and LaneSelector
 
-import type { Player, QueueStatus, QueuePreferences } from '@/shared/types';
+import type { QueuePreferences } from '@/shared/types';
 
 export interface Lane {
     id: string;

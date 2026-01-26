@@ -34,6 +34,7 @@ from app.application.services.database_seeder_service import DatabaseSeederServi
 from app.interfaces.api.v1.routers import (
     admin_router,
     champion_router,
+    config_router,
     discord_router,
     draft_router,
     health_router,
@@ -171,6 +172,7 @@ def create_app() -> FastAPI:
     app.include_router(champion_router, tags=["Champions"])
     app.include_router(riot_router, tags=["Riot API"])
     app.include_router(admin_router, prefix=api_prefix, tags=["Admin"])
+    app.include_router(config_router, prefix=f"{api_prefix}/config", tags=["Config"])
     app.include_router(stats_router, prefix=api_prefix, tags=["Stats"])
     app.include_router(leaderboard_router, prefix=api_prefix, tags=["Leaderboard"])
     app.include_router(history_router, prefix=api_prefix, tags=["History"])

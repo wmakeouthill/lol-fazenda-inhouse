@@ -2,6 +2,7 @@
 
 from app.interfaces.api.v1.admin_router import router as admin_router
 from app.interfaces.api.v1.champion_router import router as champion_router
+from app.interfaces.api.v1.config_router import router as config_router
 from app.interfaces.api.v1.discord_router import router as discord_router
 from app.interfaces.api.v1.draft_router import router as draft_router
 from app.interfaces.api.v1.health_router import router as health_router
@@ -19,6 +20,7 @@ from app.interfaces.api.v1.riot_router import router as riot_router
 __all__ = [
     "admin_router",
     "champion_router",
+    "config_router",
     "discord_router",
     "draft_router",
     "health_router",

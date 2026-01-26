@@ -1,9 +1,4 @@
-import styled, { keyframes, css } from 'styled-components';
-
-const glowPulse = keyframes`
-  0%, 100% { box-shadow: 0 0 5px var(--primary-gold); }
-  50% { box-shadow: 0 0 15px var(--primary-gold); }
-`;
+import styled, { css } from 'styled-components';
 
 export const Container = styled.div`
   max-width: 800px;
