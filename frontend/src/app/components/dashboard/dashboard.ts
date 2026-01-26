@@ -4,6 +4,7 @@ import { HttpClient } from '@angular/common/http';
 import { Player, QueueStatus, Match } from '../../interfaces';
 import { ApiService } from '../../services/api';
 import { ChampionService } from '../../services/champion.service';
+import { DataDragonService } from '../../services/data-dragon.service';
 import { Subscription } from 'rxjs';
 
 @Component({
@@ -53,7 +54,12 @@ export class DashboardComponent implements OnInit, OnDestroy, OnChanges {
   customMatchesCount: number = 0;
   isLoadingCustomCount: boolean = false;
 
-  constructor(private apiService: ApiService, private cdr: ChangeDetectorRef, private championService: ChampionService) { }
+  constructor(
+    private apiService: ApiService,
+    private cdr: ChangeDetectorRef,
+    private championService: ChampionService,
+    private dataDragon: DataDragonService
+  ) { }
 
   private ensureChampionsLoaded(next: () => void): void {
     if (this.championService.isLoaded()) {
@@ -852,8 +858,8 @@ export class DashboardComponent implements OnInit, OnDestroy, OnChanges {
     const iconId = this.player?.profileIconId || 29;
 
     const fallbackUrls = [
-      `https://ddragon.leagueoflegends.com/cdn/15.19.1/img/profileicon/${iconId}.png`,
-      'https://ddragon.leagueoflegends.com/cdn/15.19.1/img/profileicon/29.png', // Default icon
+      `${this.dataDragon.baseUrl}/img/profileicon/${iconId}.png`,
+      `${this.dataDragon.baseUrl}/img/profileicon/29.png`, // Default icon
       'https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/profile-icons/29.jpg'
     ];
 

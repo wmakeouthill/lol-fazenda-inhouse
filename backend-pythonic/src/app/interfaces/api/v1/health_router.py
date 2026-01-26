@@ -21,7 +21,7 @@ async def health_check() -> dict:
     Usado por load balancers e sistemas de monitoramento.
     """
     return {
-        "status": "healthy",
+        "status": "ok",
         "service": "lol-matchmaking-backend",
     }
 

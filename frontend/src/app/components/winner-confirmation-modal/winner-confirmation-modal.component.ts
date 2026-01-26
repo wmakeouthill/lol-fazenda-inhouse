@@ -5,6 +5,7 @@ import { HttpClient } from '@angular/common/http';
 import { Subscription, firstValueFrom } from 'rxjs';
 import { ApiService } from '../../services/api';
 import { ChampionService } from '../../services/champion.service';
+import { DataDragonService } from '../../services/data-dragon.service';
 
 interface CustomMatch {
   gameId: number;
@@ -87,7 +88,8 @@ export class WinnerConfirmationModalComponent implements OnInit, OnDestroy {
   constructor(
     private apiService: ApiService,
     private readonly http: HttpClient,
-    private championService: ChampionService
+    private championService: ChampionService,
+    private dataDragon: DataDragonService
   ) {
     this.baseUrl = this.apiService.getBaseUrl();
   }
@@ -638,7 +640,7 @@ export class WinnerConfirmationModalComponent implements OnInit, OnDestroy {
   }
 
   getItemIconUrl(itemId: number): string {
-    return `https://ddragon.leagueoflegends.com/cdn/14.1.1/img/item/${itemId}.png`;
+    return this.dataDragon.getItemImageUrl(itemId);
   }
 
   getPlayerItems(player: any): number[] {
@@ -825,7 +827,7 @@ Items: ${items || 'Nenhum'}`;
   }
 
   getItemImageUrl(itemId: number): string {
-    return `https://ddragon.leagueoflegends.com/cdn/14.1.1/img/item/${itemId}.png`;
+    return this.dataDragon.getItemImageUrl(itemId);
   }
 
   // ✅ CORRIGIDO: Verificar se o participante é o jogador logado via LCU

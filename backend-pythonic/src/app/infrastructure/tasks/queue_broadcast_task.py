@@ -5,7 +5,10 @@ Tarefa que envia status da fila via WebSocket periodicamente.
 """
 
 from app.infrastructure.cache.concurrency import event_bus
-from app.infrastructure.cache.state_manager import state_manager
+from app.infrastructure.database.session import AsyncSessionLocal
+from app.infrastructure.repositories.queue_player_repository_impl import (
+    SQLAlchemyQueuePlayerRepository,
+)
 from app.infrastructure.tasks.base import BackgroundTask
 
 
@@ -26,31 +29,60 @@ class QueueBroadcastTask(BackgroundTask):
         )
     
     async def execute(self) -> None:
-        """Envia status da fila via event bus."""
-        queue_state = await state_manager.get_queue_state()
-        
-        # Prepara dados para broadcast
-        players_data = []
-        for name, player in queue_state.players.items():
+        """Envia status da fila via event bus e WebSocket."""
+        async with AsyncSessionLocal() as session:
+            queue_repo = SQLAlchemyQueuePlayerRepository(session)
+            players = list(await queue_repo.get_all_in_queue())
+
+        def lane_display_name(lane: str | None) -> str:
+            mapping = {
+                "top": "Topo",
+                "jungle": "Selva",
+                "mid": "Meio",
+                "bot": "Atirador",
+                "adc": "Atirador",
+                "support": "Suporte",
+                "fill": "Qualquer",
+            }
+            return mapping.get((lane or "").lower(), "Qualquer")
+
+        players_data: list[dict] = []
+        for index, player in enumerate(players, start=1):
+            join_time = player.join_time.isoformat() if player.join_time else None
+            primary_lane = player.primary_lane or "fill"
+            secondary_lane = player.secondary_lane or "fill"
             players_data.append({
-                "summoner_name": name,
-                "primary_lane": player.primary_lane.value if player.primary_lane else None,
-                "secondary_lane": player.secondary_lane.value if player.secondary_lane else None,
-                "fill": player.fill,
-                "joined_at": player.joined_at.isoformat(),
+                "summonerName": player.summoner_name,
+                "tagLine": None,
+                "primaryLane": primary_lane,
+                "secondaryLane": secondary_lane,
+                "primaryLaneDisplay": lane_display_name(primary_lane),
+                "secondaryLaneDisplay": lane_display_name(secondary_lane),
+                "mmr": getattr(player, "custom_mmr", None) or 0,
+                "queuePosition": index,
+                "joinTime": join_time,
+                "isCurrentPlayer": False,
             })
-        
-        # Ordena por tempo de entrada
-        players_data.sort(key=lambda p: p["joined_at"])
-        
-        # Publica evento
+
         await event_bus.publish("queue.status", {
-            "count": queue_state.count,
+            "count": len(players_data),
             "players": players_data,
-            "is_popping": queue_state.is_popping,
-            "last_pop_time": (
-                queue_state.last_pop_time.isoformat() 
-                if queue_state.last_pop_time else None
-            ),
-            "ready_for_match": queue_state.count >= 10,
+            "ready_for_match": len(players_data) >= 10,
         })
+
+        try:
+            from app.interfaces.websocket.connection_manager import (
+                WebSocketMessage,
+                WebSocketMessageType,
+                ws_manager,
+            )
+
+            await ws_manager.broadcast(
+                WebSocketMessage(
+                    type=WebSocketMessageType.QUEUE_UPDATE,
+                    data=players_data,
+                )
+            )
+        except Exception:
+            # Broadcast é melhor esforço; o event bus permanece como fallback interno.
+            pass

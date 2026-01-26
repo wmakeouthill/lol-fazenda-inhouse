@@ -7,12 +7,9 @@
       </div>
 
       <!-- ✅ NOVO: Botão de mute/ unmute som -->
-      <button
-        class="sound-toggle-btn"
-        (click)="toggleDraftSound()"
+      <button class="sound-toggle-btn" (click)="toggleDraftSound()"
         [title]="isSoundMuted() ? 'Ativar som' : 'Mutear som'"
-        [attr.aria-label]="isSoundMuted() ? 'Ativar som' : 'Mutear som'"
-      >
+        [attr.aria-label]="isSoundMuted() ? 'Ativar som' : 'Mutear som'">
         <span [class]="isSoundMuted() ? 'sound-icon muted' : 'sound-icon'">
           {{ isSoundMuted() ? '🔇' : '🔊' }}
         </span>
@@ -20,27 +17,18 @@
 
       <div class="progress-section">
         <div class="progress-bar">
-          <div
-            class="progress-fill"
-            [style.width]="getPhaseProgress() + '%'"
-          ></div>
+          <div class="progress-fill" [style.width]="getPhaseProgress() + '%'"></div>
         </div>
         <span class="progress-text">{{ getPhaseProgress() }}%</span>
       </div>
 
       <div class="timer-section">
-        <span class="timer" [class.warning]="getDraftTimer() <= 10"
-          >{{ getDraftTimer() }}s</span
-        >
+        <span class="timer" [class.warning]="getDraftTimer() <= 10">{{ getDraftTimer() }}s</span>
         <div class="status-section">
           <div class="current-player-info">
             <span class="current-player-label">Jogador da vez:</span>
-            <span class="current-player-name"
-              >{{ getCurrentPlayerName() }}</span
-            >
-            <span class="current-action-text"
-              >{{ getCurrentActionText() }}</span
-            >
+            <span class="current-player-name">{{ getCurrentPlayerName() }}</span>
+            <span class="current-action-text">{{ getCurrentActionText() }}</span>
           </div>
         </div>
       </div>
@@ -56,21 +44,14 @@
       <div class="team-bans">
         <h4>Bans</h4>
         <div class="banned-champions-row">
-          <ng-container
-            *ngFor="let ban of getTeamBans('blue'); let i = index; trackBy: trackByChampion"
-          >
+          <ng-container *ngFor="let ban of getTeamBans('blue'); let i = index; trackBy: trackByChampion">
             <div class="banned-champion">
-              <img
-                class="banned-img"
-                [src]="ban.image || ('https://ddragon.leagueoflegends.com/cdn/15.19.1/img/champion/' + ban.id + '.png')"
-                [alt]="ban.name"
-              />
+              <img class="banned-img" [src]="ban.image || (dataDragon.baseUrl + '/img/champion/' + ban.id + '.png')"
+                [alt]="ban.name" />
               <span class="banned-name">{{ ban.name }}</span>
             </div>
           </ng-container>
-          <ng-container
-            *ngFor="let empty of [].constructor(5 - getTeamBans('blue').length)"
-          >
+          <ng-container *ngFor="let empty of [].constructor(5 - getTeamBans('blue').length)">
             <div class="banned-placeholder">
               <div class="ban-placeholder">?</div>
               <span class="banned-name">Ban</span>
@@ -79,46 +60,29 @@
         </div>
       </div>
       <div class="team-picks">
-        <ng-container
-          *ngFor="let player of getSortedTeamByLane('blue'); let i = index; trackBy: trackByPlayer"
-        >
+        <ng-container *ngFor="let player of getSortedTeamByLane('blue'); let i = index; trackBy: trackByPlayer">
           <div class="pick-slot" [class.current-turn]="isCurrentPlayer(player)">
-            <ng-container
-              *ngIf="getPlayerPick('blue', player) as champ; else pickPlaceholder"
-            >
-              <img
-                class="champion-img"
-                [src]="champ.image || ('https://ddragon.leagueoflegends.com/cdn/15.19.1/img/champion/' + champ.id + '.png')"
-                [alt]="champ.name"
-              />
+            <ng-container *ngIf="getPlayerPick('blue', player) as champ; else pickPlaceholder">
+              <img class="champion-img"
+                [src]="champ.image || (dataDragon.baseUrl + '/img/champion/' + champ.id + '.png')" [alt]="champ.name" />
               <div class="pick-info">
                 <div class="player-header">
                   <div class="player-info-text">
                     <span class="champion-name">{{ champ.name }}</span>
                     <span class="player-name">{{ player.summonerName }}</span>
                   </div>
-                  <button
-                    class="help-btn"
-                    (click)="openPlayerHelpModal(player)"
-                    title="Ver estatísticas do jogador"
-                    aria-label="Ver estatísticas do jogador"
-                  >
+                  <button class="help-btn" (click)="openPlayerHelpModal(player)" title="Ver estatísticas do jogador"
+                    aria-label="Ver estatísticas do jogador">
                     🐄
                   </button>
                 </div>
                 <div class="lane-info">
-                  <span class="player-lane"
-                    >{{ getLaneDisplayWithAutofill(player) }}</span
-                  >
-                  <span
-                    class="lane-badge"
-                    [ngClass]="{
+                  <span class="player-lane">{{ getLaneDisplayWithAutofill(player) }}</span>
+                  <span class="lane-badge" [ngClass]="{
                       'badge-primary': player.laneBadge === 'primary',
                       'badge-secondary': player.laneBadge === 'secondary',
                       'badge-autofill': player.laneBadge === 'autofill'
-                    }"
-                    *ngIf="player.laneBadge"
-                  >
+                    }" *ngIf="player.laneBadge">
                     {{ getLaneBadgeText(player.laneBadge) }}
                   </span>
                 </div>
@@ -132,28 +96,18 @@
                     <span class="champion-name">Aguardando Pick</span>
                     <span class="player-name">{{ player.summonerName }}</span>
                   </div>
-                  <button
-                    class="help-btn"
-                    (click)="openPlayerHelpModal(player)"
-                    title="Ver estatísticas do jogador"
-                    aria-label="Ver estatísticas do jogador"
-                  >
+                  <button class="help-btn" (click)="openPlayerHelpModal(player)" title="Ver estatísticas do jogador"
+                    aria-label="Ver estatísticas do jogador">
                     🐄
                   </button>
                 </div>
                 <div class="lane-info">
-                  <span class="player-lane"
-                    >{{ getLaneDisplayWithAutofill(player) }}</span
-                  >
-                  <span
-                    class="lane-badge"
-                    [ngClass]="{
+                  <span class="player-lane">{{ getLaneDisplayWithAutofill(player) }}</span>
+                  <span class="lane-badge" [ngClass]="{
                       'badge-primary': player.laneBadge === 'primary',
                       'badge-secondary': player.laneBadge === 'secondary',
                       'badge-autofill': player.laneBadge === 'autofill'
-                    }"
-                    *ngIf="player.laneBadge"
-                  >
+                    }" *ngIf="player.laneBadge">
                     {{ getLaneBadgeText(player.laneBadge) }}
                   </span>
                 </div>
@@ -175,21 +129,14 @@
       <div class="team-bans">
         <h4>Bans</h4>
         <div class="banned-champions-row">
-          <ng-container
-            *ngFor="let ban of getTeamBans('red'); let i=index; trackBy: trackByChampion"
-          >
+          <ng-container *ngFor="let ban of getTeamBans('red'); let i=index; trackBy: trackByChampion">
             <div class="banned-champion">
-              <img
-                class="banned-img"
-                [src]="ban.image || ('https://ddragon.leagueoflegends.com/cdn/15.19.1/img/champion/' + ban.id + '.png')"
-                [alt]="ban.name"
-              />
+              <img class="banned-img" [src]="ban.image || (dataDragon.baseUrl + '/img/champion/' + ban.id + '.png')"
+                [alt]="ban.name" />
               <span class="banned-name">{{ ban.name }}</span>
             </div>
           </ng-container>
-          <ng-container
-            *ngFor="let empty of [].constructor(5 - getTeamBans('red').length)"
-          >
+          <ng-container *ngFor="let empty of [].constructor(5 - getTeamBans('red').length)">
             <div class="banned-placeholder">
               <div class="ban-placeholder">?</div>
               <span class="banned-name">Ban</span>
@@ -198,46 +145,29 @@
         </div>
       </div>
       <div class="team-picks">
-        <ng-container
-          *ngFor="let player of getSortedTeamByLane('red'); let i = index; trackBy: trackByPlayer"
-        >
+        <ng-container *ngFor="let player of getSortedTeamByLane('red'); let i = index; trackBy: trackByPlayer">
           <div class="pick-slot" [class.current-turn]="isCurrentPlayer(player)">
-            <ng-container
-              *ngIf="getPlayerPick('red', player) as champ; else pickPlaceholderRed"
-            >
-              <img
-                class="champion-img"
-                [src]="champ.image || ('https://ddragon.leagueoflegends.com/cdn/15.19.1/img/champion/' + champ.id + '.png')"
-                [alt]="champ.name"
-              />
+            <ng-container *ngIf="getPlayerPick('red', player) as champ; else pickPlaceholderRed">
+              <img class="champion-img"
+                [src]="champ.image || (dataDragon.baseUrl + '/img/champion/' + champ.id + '.png')" [alt]="champ.name" />
               <div class="pick-info">
                 <div class="player-header">
                   <div class="player-info-text">
                     <span class="champion-name">{{ champ.name }}</span>
                     <span class="player-name">{{ player.summonerName }}</span>
                   </div>
-                  <button
-                    class="help-btn"
-                    (click)="openPlayerHelpModal(player)"
-                    title="Ver estatísticas do jogador"
-                    aria-label="Ver estatísticas do jogador"
-                  >
+                  <button class="help-btn" (click)="openPlayerHelpModal(player)" title="Ver estatísticas do jogador"
+                    aria-label="Ver estatísticas do jogador">
                     🐄
                   </button>
                 </div>
                 <div class="lane-info">
-                  <span class="player-lane"
-                    >{{ getLaneDisplayWithAutofill(player) }}</span
-                  >
-                  <span
-                    class="lane-badge"
-                    [ngClass]="{
+                  <span class="player-lane">{{ getLaneDisplayWithAutofill(player) }}</span>
+                  <span class="lane-badge" [ngClass]="{
                       'badge-primary': player.laneBadge === 'primary',
                       'badge-secondary': player.laneBadge === 'secondary',
                       'badge-autofill': player.laneBadge === 'autofill'
-                    }"
-                    *ngIf="player.laneBadge"
-                  >
+                    }" *ngIf="player.laneBadge">
                     {{ getLaneBadgeText(player.laneBadge) }}
                   </span>
                 </div>
@@ -251,28 +181,18 @@
                     <span class="champion-name">Aguardando Pick</span>
                     <span class="player-name">{{ player.summonerName }}</span>
                   </div>
-                  <button
-                    class="help-btn"
-                    (click)="openPlayerHelpModal(player)"
-                    title="Ver estatísticas do jogador"
-                    aria-label="Ver estatísticas do jogador"
-                  >
+                  <button class="help-btn" (click)="openPlayerHelpModal(player)" title="Ver estatísticas do jogador"
+                    aria-label="Ver estatísticas do jogador">
                     🐄
                   </button>
                 </div>
                 <div class="lane-info">
-                  <span class="player-lane"
-                    >{{ getLaneDisplayWithAutofill(player) }}</span
-                  >
-                  <span
-                    class="lane-badge"
-                    [ngClass]="{
+                  <span class="player-lane">{{ getLaneDisplayWithAutofill(player) }}</span>
+                  <span class="lane-badge" [ngClass]="{
                       'badge-primary': player.laneBadge === 'primary',
                       'badge-secondary': player.laneBadge === 'secondary',
                       'badge-autofill': player.laneBadge === 'autofill'
-                    }"
-                    *ngIf="player.laneBadge"
-                  >
+                    }" *ngIf="player.laneBadge">
                     {{ getLaneBadgeText(player.laneBadge) }}
                   </span>
                 </div>
@@ -305,58 +225,32 @@
     </button>
 
     <!-- Botão só aparece na última ação (vigésima) caso o modal não abra -->
-    <button
-      *ngIf="isLastAction()"
-      class="btn btn-secondary btn-compact"
-      (click)="openConfirmationModal()"
-    >
+    <button *ngIf="isLastAction()" class="btn btn-secondary btn-compact" (click)="openConfirmationModal()">
       <span class="btn-icon">🏁</span>
       <span class="btn-text">Ir para Confirmação</span>
     </button>
   </div>
 
   <!-- Modals -->
-  <app-draft-champion-modal
-    [session]="session()"
-    [currentPlayer]="currentPlayer()"
-    [isVisible]="showChampionModal()"
-    [isEditingMode]="isEditingMode()"
-    [timeRemaining]="timeRemaining()"
-    (onClose)="showChampionModal.set(false)"
-    (onanySelected)="onanySelected($event)"
-  >
+  <app-draft-champion-modal [session]="session()" [currentPlayer]="currentPlayer()" [isVisible]="showChampionModal()"
+    [isEditingMode]="isEditingMode()" [timeRemaining]="timeRemaining()" (onClose)="showChampionModal.set(false)"
+    (onanySelected)="onanySelected($event)">
   </app-draft-champion-modal>
 
-  <app-draft-confirmation-modal
-    #confirmationModal
-    [session]="session()"
-    [currentPlayer]="currentPlayer()"
-    [confirmationData]="confirmationData()"
-    [isVisible]="showConfirmationModal()"
-    (closed)="onConfirmationModalClose()"
-    (confirmed)="onConfirmationModalConfirm()"
-    (cancelled)="onConfirmationModalCancel()"
-    (editPick)="onConfirmationModalEditPick($event)"
-    (refreshDraft)="onConfirmationModalRefresh()"
-  >
+  <app-draft-confirmation-modal #confirmationModal [session]="session()" [currentPlayer]="currentPlayer()"
+    [confirmationData]="confirmationData()" [isVisible]="showConfirmationModal()" (closed)="onConfirmationModalClose()"
+    (confirmed)="onConfirmationModalConfirm()" (cancelled)="onConfirmationModalCancel()"
+    (editPick)="onConfirmationModalEditPick($event)" (refreshDraft)="onConfirmationModalRefresh()">
   </app-draft-confirmation-modal>
 
   <!-- ✅ NOVO: Modal de Ajuda do Jogador -->
-  <app-draft-player-help-modal
-    [isVisible]="showPlayerHelpModal()"
-    [playerName]="selectedPlayerNameForHelp()"
-    [playerSummonerName]="selectedPlayerForHelp()"
-    (closed)="closePlayerHelpModal()"
-  >
+  <app-draft-player-help-modal [isVisible]="showPlayerHelpModal()" [playerName]="selectedPlayerNameForHelp()"
+    [playerSummonerName]="selectedPlayerForHelp()" (closed)="closePlayerHelpModal()">
   </app-draft-player-help-modal>
 
   <!-- ✅ NOVO: Modal de Espectadores -->
-  <app-spectators-modal
-    *ngIf="showSpectatorsModal()"
-    [matchId]="draftMatchId()"
-    [summonerName]="summonerName()"
-    (closed)="closeSpectatorsModal()"
-  >
+  <app-spectators-modal *ngIf="showSpectatorsModal()" [matchId]="draftMatchId()" [summonerName]="summonerName()"
+    (closed)="closeSpectatorsModal()">
   </app-spectators-modal>
 </div>
 

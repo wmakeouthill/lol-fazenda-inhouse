@@ -22,6 +22,7 @@ import { BotService } from './services/bot.service';
 import { CurrentSummonerService } from './services/current-summoner.service';
 import { ElectronEventsService } from './services/electron-events.service';
 import { GlobalNotificationService } from './services/global-notification.service';
+import { DataDragonService } from './services/data-dragon.service';
 import { Player, QueueStatus, LCUStatus, QueuePreferences } from './interfaces';
 import type { Notification } from './interfaces';
 import { logApp } from './utils/app-logger';
@@ -126,7 +127,8 @@ export class App implements OnInit, OnDestroy {
     region: 'br1',
     riotApiKey: '',
     discordBotToken: '',
-    discordChannel: ''
+    discordChannel: '',
+    ddragonVersion: '' // ✅ NOVO: Versão do Data Dragon
   };
   // Lista de usuários especiais carregada do backend (settings.special_users)
   private specialUsers: string[] = [];
@@ -189,6 +191,7 @@ export class App implements OnInit, OnDestroy {
   private readonly notificationService = inject(GlobalNotificationService);
   private readonly cdr = inject(ChangeDetectorRef);
   private readonly audioService = inject(AudioService);
+  public readonly dataDragon = inject(DataDragonService);
 
   constructor() {
     console.log(`[App] Constructor`);
@@ -494,6 +497,41 @@ export class App implements OnInit, OnDestroy {
     });
 
     console.log('✅ [App] Listeners de eventos do Electron configurados!');
+  }
+
+  /**
+   * ✅ NOVO: Atualizar versão do Data Dragon
+   */
+  updateDataDragonVersion(): void {
+    if (!this.settingsForm.ddragonVersion || !this.settingsForm.ddragonVersion.trim()) {
+      alert('Por favor, informe uma versão válida.');
+      return;
+    }
+
+    const newVersion = this.settingsForm.ddragonVersion.trim();
+    console.log(`🐉 [App] Atualizando versão do Data Dragon para: ${newVersion}`);
+
+    this.apiService.updateSetting('data_dragon_version', newVersion)
+      .pipe(take(1))
+      .subscribe({
+        next: (response) => {
+          console.log('✅ [App] Versão do Data Dragon atualizada com sucesso:', response);
+          this.dataDragon.setVersion(newVersion);
+          alert(`Versão do Data Dragon atualizada para ${newVersion}!`);
+        },
+        error: (error) => {
+          console.error('❌ [App] Erro ao atualizar versão do Data Dragon:', error);
+          alert('Erro ao atualizar versão. Verifique o console.');
+        }
+      });
+  }
+
+  /**
+   * ✅ NOVO: Helper para obter URL de fallback do ícone de perfil
+   */
+  getFallbackProfileIconUrl(iconId: number | undefined): string {
+    const id = iconId || 29;
+    return `${this.dataDragon.baseUrl}/img/profileicon/${id}.png`;
   }
 
   /**
@@ -864,6 +902,11 @@ export class App implements OnInit, OnDestroy {
   ngOnInit(): void {
     // ✅ EXPOR appComponent no window para componentes filhos acessarem
     (window as any).appComponent = this;
+
+    // ✅ NOVO: Sincronizar versão do Data Dragon com o formulário
+    this.dataDragon.version$.pipe(takeUntil(this.destroy$)).subscribe(version => {
+      this.settingsForm.ddragonVersion = version;
+    });
 
     // ✅ CRÍTICO: Verificar se houve reload durante draft (debug)
     const draftLogs = localStorage.getItem('draft-debug-logs');
@@ -4886,23 +4929,46 @@ export class App implements OnInit, OnDestroy {
   }
 
   // Stub seguro: carregar configurações do backend (opcional)
+  // Carregar configurações do banco via API
   private loadConfigFromDatabase(): void {
-    try {
-      this.apiService.getConfigSettings().subscribe({
-        next: (cfg: any) => {
-          // Atualizar partes relevantes das configurações locais
-          if (cfg) {
-            this.settingsForm.riotApiKey = cfg.riotApiKey || this.settingsForm.riotApiKey;
-            this.settingsForm.discordChannel = cfg.discordChannel || this.settingsForm.discordChannel;
+    console.log('📝 [App] Carregando configurações do banco...');
+    this.apiService.getConfigSettings().subscribe({
+      next: (response) => {
+        if (response && response.settings) {
+          console.log('📝 [App] Configurações carregadas:', response.settings);
+
+          // 1. Atualizar formulário de settings
+          this.settingsForm.riotApiKey = response.settings.riot_api_key || '';
+          this.settingsForm.discordBotToken = response.settings.discord_bot_token || '';
+          this.settingsForm.discordChannel = response.settings.discord_channel || '';
+          this.settingsForm.ddragonVersion = response.settings.data_dragon_version || '';
+
+          // 2. Atualizar serviços
+          if (response.settings.data_dragon_version) {
+            this.dataDragon.setVersion(response.settings.data_dragon_version);
           }
-        },
-        error: () => {
-          // Ignorar em ambientes onde endpoint não existe
+
+          if (response.settings.special_users) {
+            try {
+              // O backend já garante que special_users é uma string JSON válida ou um array
+              const users = typeof response.settings.special_users === 'string'
+                ? JSON.parse(response.settings.special_users)
+                : response.settings.special_users;
+
+              this.specialUsers = Array.isArray(users) ? users : [];
+              this._isSpecialUserCached = null; // Invalidar cache
+              console.log('👑 [App] Special users carregados:', this.specialUsers.length);
+            } catch (e) {
+              console.error('❌ [App] Erro ao parsear special_users:', e);
+              this.specialUsers = [];
+            }
+          }
         }
-      });
-    } catch {
-      // ignore
-    }
+      },
+      error: (error) => {
+        console.error('❌ [App] Erro ao carregar configurações:', error);
+      }
+    });
   }
 
   // =============================================================================

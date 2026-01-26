@@ -286,13 +286,51 @@ async def _get_discord_runtime(
 async def get_discord_bot_status(
     config_repo: SQLAlchemyDiscordConfigRepository = Depends(get_discord_config_repository),
 ):
-    """Verifica status do bot do Discord."""
-    service = await _get_discord_runtime(config_repo)
-    info = await service.get_bot_info()
+    """
+    Verifica status do bot do Discord.
+    
+    NOTA: Este endpoint NÃO inicia o bot - apenas retorna o status atual.
+    Para operações que exigem conexão, o bot será iniciado sob demanda em outros endpoints.
+    """
+    setting_repo = SQLAlchemySettingRepository(config_repo._session)
+    stored_settings = await _get_discord_settings(setting_repo)
+    token = settings.DISCORD_BOT_TOKEN or stored_settings.get("token")
+    
+    # Sem token configurado - retornar status rapidamente
+    if not token:
+        return {
+            "is_connected": False,
+            "isConnected": False,
+            "status": "not_configured",
+            "reason": "no_token",
+        }
+    
+    # Tentar obter serviço existente (sem iniciar novo)
+    try:
+        from app.infrastructure.external.discord_service import _discord_service
+        if _discord_service is not None and _discord_service.is_connected:
+            info = await _discord_service.get_bot_info()
+            return {
+                "is_connected": True,
+                "isConnected": True,
+                **info,
+            }
+        elif _discord_service is not None:
+            # Serviço existe mas não conectado (connecting ou error)
+            return {
+                "is_connected": False,
+                "isConnected": False,
+                "status": _discord_service.status.value,
+            }
+    except Exception:
+        pass
+    
+    # Serviço não existe ainda - retornar que não está conectado
     return {
-        "is_connected": service.is_connected,
-        "isConnected": service.is_connected,
-        **info,
+        "is_connected": False,
+        "isConnected": False,
+        "status": "not_started",
+        "reason": "service_not_initialized",
     }
 
 

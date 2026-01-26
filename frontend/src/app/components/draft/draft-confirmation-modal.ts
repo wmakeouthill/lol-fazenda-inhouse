@@ -3,6 +3,7 @@ import { CommonModule } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
 import { firstValueFrom, Subscription } from 'rxjs';
 import { ChampionService } from '../../services/champion.service';
+import { DataDragonService } from '../../services/data-dragon.service';
 import { ApiService } from '../../services/api';
 import { ElectronEventsService } from '../../services/electron-events.service';
 
@@ -125,6 +126,7 @@ export class DraftConfirmationModalComponent implements OnInit, OnDestroy {
 
   // ✅ Angular 16+ Standalone: Usando inject() ao invés de constructor DI
   private readonly championService = inject(ChampionService);
+  private readonly dataDragon = inject(DataDragonService);
   private readonly http = inject(HttpClient);
   private readonly apiService = inject(ApiService);
   private readonly cdr = inject(ChangeDetectorRef);
@@ -606,7 +608,7 @@ export class DraftConfirmationModalComponent implements OnInit, OnDestroy {
                   const pickData = {
                     id: champion.key,
                     name: champion.name,
-                    image: `https://ddragon.leagueoflegends.com/cdn/15.19.1/img/champion/${champion.id}.png`,
+                    image: `${this.dataDragon.baseUrl}/img/champion/${champion.id}.png`,
                     championId: action.championId
                   };
                   console.log(`✅ [CONFIRMATION-MODAL] Adicionando pick: ${pickData.name} (ID: ${pickData.championId})`);
@@ -694,7 +696,7 @@ export class DraftConfirmationModalComponent implements OnInit, OnDestroy {
           return {
             id: champion.key,
             name: champion.name,
-            image: `https://ddragon.leagueoflegends.com/cdn/15.19.1/img/champion/${champion.id}.png`
+            image: `${this.dataDragon.baseUrl}/img/champion/${champion.id}.png`
           };
         }
         // Fallback: retornar objeto básico se não encontrar no cache
@@ -702,7 +704,7 @@ export class DraftConfirmationModalComponent implements OnInit, OnDestroy {
         return {
           id: championId,
           name: `Champion ${championId}`,
-          image: `https://ddragon.leagueoflegends.com/cdn/15.19.1/img/champion/Unknown.png`
+          image: `${this.dataDragon.baseUrl}/img/champion/Unknown.png`
         };
       });
 
@@ -929,7 +931,7 @@ export class DraftConfirmationModalComponent implements OnInit, OnDestroy {
             playerChampion = {
               id: champion.key,
               name: champion.name,
-              image: `https://ddragon.leagueoflegends.com/cdn/15.19.1/img/champion/${champion.id}.png`
+              image: `${this.dataDragon.baseUrl}/img/champion/${champion.id}.png`
             };
             logConfirmationModal('🎯 [organizeTeamByLanes] Pick encontrado nas actions do player:', {
               playerName: player.summonerName || player.name,

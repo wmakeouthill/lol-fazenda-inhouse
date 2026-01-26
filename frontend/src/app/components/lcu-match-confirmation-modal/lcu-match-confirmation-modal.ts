@@ -1,5 +1,6 @@
-import { Component, Input, Output, EventEmitter, OnInit } from '@angular/core';
+import { Component, Input, Output, EventEmitter, OnInit, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
+import { DataDragonService } from '../../services/data-dragon.service';
 
 interface Champion {
   id: string;
@@ -59,6 +60,8 @@ interface ComparisonData {
   styleUrl: './lcu-match-confirmation-modal.scss'
 })
 export class LcuMatchConfirmationModalComponent implements OnInit {
+  private dataDragon = inject(DataDragonService);
+
   @Input() isVisible: boolean = false;
   @Input() comparisonData: ComparisonData | null = null;
   @Input() isLeader: boolean = false;
@@ -103,12 +106,12 @@ export class LcuMatchConfirmationModalComponent implements OnInit {
 
   // Helper methods
   getChampionImageUrl(championId: string): string {
-    return `https://ddragon.leagueoflegends.com/cdn/15.19.1/img/champion/${championId}.png`;
+    return `${this.dataDragon.baseUrl}/img/champion/${championId}.png`;
   }
 
   getChampionImageById(championId: number): string {
     // Você pode implementar um mapeamento ID -> nome do campeão aqui
-    return `https://ddragon.leagueoflegends.com/cdn/15.19.1/img/champion/champion_${championId}.png`;
+    return `${this.dataDragon.baseUrl}/img/champion/champion_${championId}.png`;
   }
 
   getChampionNameById(championId: number): string {

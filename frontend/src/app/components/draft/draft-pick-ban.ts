@@ -3,6 +3,7 @@ import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { HttpClient } from '@angular/common/http';
 import { ChampionService } from '../../services/champion.service';
+import { DataDragonService } from '../../services/data-dragon.service';
 import { BotService } from '../../services/bot.service';
 import { DraftanyModalComponent } from './draft-champion-modal';
 import { DraftConfirmationModalComponent } from './draft-confirmation-modal';
@@ -134,6 +135,7 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
 
   // ✅ SIGNALS: Injeção de dependências com inject()
   private readonly championService = inject(ChampionService);
+  public readonly dataDragon = inject(DataDragonService);
   private readonly botService = inject(BotService);
   private readonly cdr = inject(ChangeDetectorRef);
   private readonly http = inject(HttpClient);
@@ -1963,7 +1965,7 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
             return {
               id: champion.key,
               name: champion.name,
-              image: `https://ddragon.leagueoflegends.com/cdn/15.19.1/img/champion/${champion.id}.png`
+              image: `${this.dataDragon.baseUrl}/img/champion/${champion.id}.png`
             };
           }
         }
@@ -1996,7 +1998,7 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
         return {
           id: champion.key,
           name: champion.name,
-          image: `https://ddragon.leagueoflegends.com/cdn/15.19.1/img/champion/${champion.id}.png`
+          image: `${this.dataDragon.baseUrl}/img/champion/${champion.id}.png`
         };
       }
 
@@ -2004,7 +2006,7 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
       return {
         id: pickAction.championId,
         name: `Champion ${pickAction.championId}`,
-        image: `https://ddragon.leagueoflegends.com/cdn/15.19.1/img/champion/Unknown.png`
+        image: `${this.dataDragon.baseUrl}/img/champion/Unknown.png`
       };
     }
 
@@ -3429,14 +3431,14 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
           return {
             id: champion.key,
             name: champion.name,
-            image: `https://ddragon.leagueoflegends.com/cdn/15.19.1/img/champion/${champion.id}.png`
+            image: `${this.dataDragon.baseUrl}/img/champion/${champion.id}.png`
           };
         }
         // Fallback: retornar objeto básico se não encontrar no cache
         return {
           id: championId,
           name: `Champion ${championId}`,
-          image: `https://ddragon.leagueoflegends.com/cdn/15.19.1/img/champion/Unknown.png`
+          image: `${this.dataDragon.baseUrl}/img/champion/Unknown.png`
         };
       }).filter((c: any) => c !== null);
     }
@@ -3454,13 +3456,13 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
         return {
           id: champion.key,
           name: champion.name,
-          image: `https://ddragon.leagueoflegends.com/cdn/15.19.1/img/champion/${champion.id}.png`
+          image: `${this.dataDragon.baseUrl}/img/champion/${champion.id}.png`
         };
       }
       return {
         id: championId,
         name: `Champion ${championId}`,
-        image: `https://ddragon.leagueoflegends.com/cdn/15.19.1/img/champion/Unknown.png`
+        image: `${this.dataDragon.baseUrl}/img/champion/Unknown.png`
       };
     });
   }
@@ -3486,14 +3488,14 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
           return {
             id: champion.key,
             name: champion.name,
-            image: `https://ddragon.leagueoflegends.com/cdn/15.19.1/img/champion/${champion.id}.png`
+            image: `${this.dataDragon.baseUrl}/img/champion/${champion.id}.png`
           };
         }
         // Fallback: retornar objeto básico se não encontrar no cache
         return {
           id: championId,
           name: `Champion ${championId}`,
-          image: `https://ddragon.leagueoflegends.com/cdn/15.19.1/img/champion/Unknown.png`
+          image: `${this.dataDragon.baseUrl}/img/champion/Unknown.png`
         };
       }).filter((c: any) => c !== null);
     }
@@ -3511,13 +3513,13 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
         return {
           id: champion.key,
           name: champion.name,
-          image: `https://ddragon.leagueoflegends.com/cdn/15.19.1/img/champion/${champion.id}.png`
+          image: `${this.dataDragon.baseUrl}/img/champion/${champion.id}.png`
         };
       }
       return {
         id: championId,
         name: `Champion ${championId}`,
-        image: `https://ddragon.leagueoflegends.com/cdn/15.19.1/img/champion/Unknown.png`
+        image: `${this.dataDragon.baseUrl}/img/champion/Unknown.png`
       };
     });
   }

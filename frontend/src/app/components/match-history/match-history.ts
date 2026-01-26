@@ -3,6 +3,7 @@ import { CommonModule } from '@angular/common';
 import { ApiService } from '../../services/api';
 import { Player, Match } from '../../interfaces';
 import { ChampionService } from '../../services/champion.service';
+import { DataDragonService } from '../../services/data-dragon.service';
 import { interval, Subject, Subscription, takeUntil } from 'rxjs';
 
 @Component({
@@ -68,7 +69,8 @@ export class MatchHistoryComponent implements OnInit, OnDestroy {
   constructor(
     private readonly apiService: ApiService,
     @Inject(ChangeDetectorRef) private readonly cdr: ChangeDetectorRef,
-    private readonly championService: ChampionService
+    private readonly championService: ChampionService,
+    private readonly dataDragon: DataDragonService
   ) { }  // ========== UNIFIED LOADING METHODS ==========
 
   /**
@@ -1058,9 +1060,7 @@ export class MatchHistoryComponent implements OnInit, OnDestroy {
   }
 
   getItemImageUrl(itemId: number): string {
-    if (!itemId || itemId === 0) return '';
-    // Data Dragon item image URL
-    return `https://ddragon.leagueoflegends.com/cdn/15.19.1/img/item/${itemId}.png`;
+    return this.dataDragon.getItemImageUrl(itemId);
   }
 
   getPlayerItems(match: Match): number[] {

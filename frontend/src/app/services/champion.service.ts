@@ -2,6 +2,7 @@ import { Injectable } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { Observable, of, BehaviorSubject } from 'rxjs';
 import { map, catchError, tap } from 'rxjs/operators';
+import { DataDragonService } from './data-dragon.service';
 
 export interface ChampionData {
   id: string;
@@ -31,14 +32,15 @@ export interface ChampionResponse {
   providedIn: 'root'
 })
 export class ChampionService {
-  private readonly DD_VERSION = '15.19.1';
-  private readonly DD_BASE_URL = `https://ddragon.leagueoflegends.com/cdn/${this.DD_VERSION}`;
-
   private championsCache = new Map<string, ChampionData>();
   private championsLoaded = false;
   private loadingSubject = new BehaviorSubject<boolean>(false);
 
-  constructor(private http: HttpClient) { }
+  constructor(
+    private http: HttpClient,
+    private dataDragon: DataDragonService
+  ) { }
+
 
   /**
    * Get champion data by ID (number from LCU)
@@ -65,9 +67,9 @@ export class ChampionService {
     const champion = this.championsCache.get(championId.toString());
     if (champion) {
       // ✅ Usa image.full diretamente do Data Dragon (ex: "MasterYi.png", "Chogath.png")
-      return `${this.DD_BASE_URL}/img/champion/${champion.image.full}`;
+      return `${this.dataDragon.baseUrl}/img/champion/${champion.image.full}`;
     }
-    return `${this.DD_BASE_URL}/img/champion/champion_placeholder.png`;
+    return `${this.dataDragon.baseUrl}/img/champion/champion_placeholder.png`;
   }
 
   /**
@@ -108,7 +110,7 @@ export class ChampionService {
    */
   getChampionImageUrlByName(championName: string): string {
     if (!championName) {
-      return `${this.DD_BASE_URL}/img/champion/champion_placeholder.png`;
+      return `${this.dataDragon.baseUrl}/img/champion/champion_placeholder.png`;
     }
 
     // Normalizar o nome para busca: remover espaços e caracteres especiais
@@ -121,7 +123,7 @@ export class ChampionService {
 
       if (normalizedChampionId === normalizedSearchName || normalizedChampionName === normalizedSearchName) {
         // ✅ CORREÇÃO: Usar image.full diretamente do Data Dragon (ex: "MasterYi.png")
-        return `${this.DD_BASE_URL}/img/champion/${champion.image.full}`;
+        return `${this.dataDragon.baseUrl}/img/champion/${champion.image.full}`;
       }
     }
 
@@ -131,12 +133,12 @@ export class ChampionService {
       // Buscar o campeão pelo ID para pegar o image.full correto
       for (const champion of this.championsCache.values()) {
         if (champion.id === championId) {
-          return `${this.DD_BASE_URL}/img/champion/${champion.image.full}`;
+          return `${this.dataDragon.baseUrl}/img/champion/${champion.image.full}`;
         }
       }
     }
 
-    return `${this.DD_BASE_URL}/img/champion/champion_placeholder.png`;
+    return `${this.dataDragon.baseUrl}/img/champion/champion_placeholder.png`;
   }
 
   /**
@@ -156,7 +158,7 @@ export class ChampionService {
 
     this.loadingSubject.next(true);
 
-    return this.http.get<ChampionResponse>(`${this.DD_BASE_URL}/data/pt_BR/champion.json`).pipe(
+    return this.http.get<ChampionResponse>(`${this.dataDragon.baseUrl}/data/pt_BR/champion.json`).pipe(
       tap(response => {
         console.log('🔍 [ChampionService] Loaded champions from Data Dragon:', Object.keys(response.data).length);
 

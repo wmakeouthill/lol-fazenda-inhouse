@@ -3,6 +3,7 @@ import { HttpClient } from '@angular/common/http';
 import { Observable, of, BehaviorSubject } from 'rxjs';
 import { map, catchError, tap, shareReplay } from 'rxjs/operators';
 import { ApiService } from './api';
+import { DataDragonService } from './data-dragon.service';
 
 @Injectable({
     providedIn: 'root'
@@ -16,7 +17,11 @@ export class ProfileIconService {
     private ongoingFetches = new Map<string, Observable<number | null>>();
     private baseUrl: string;
 
-    constructor(private http: HttpClient, private apiService: ApiService) {
+    constructor(
+        private http: HttpClient,
+        private apiService: ApiService,
+        private dataDragon: DataDragonService
+    ) {
         this.baseUrl = this.apiService.getBaseUrl();
         this.loadProfileIconsCache();
     }
@@ -109,7 +114,7 @@ export class ProfileIconService {
 
         const iconId = profileIconId || 29;
         const fallbackUrls = [
-            `https://ddragon.leagueoflegends.com/cdn/15.19.1/img/profileicon/${iconId}.png`,
+            this.dataDragon.getProfileIconUrl(iconId),
             `https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/profile-icons/29.jpg`,
             '/assets/images/champion-placeholder.svg' // Fallback final para minion
         ];

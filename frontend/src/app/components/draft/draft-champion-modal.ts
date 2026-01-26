@@ -1,6 +1,7 @@
 import { Component, Input, Output, EventEmitter, OnInit, OnDestroy, OnChanges, SimpleChanges } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { ChampionService, ChampionData } from '../../services/champion.service';
+import { DataDragonService } from '../../services/data-dragon.service';
 import { AudioService } from '../../services/audio.service';
 import { Subject } from 'rxjs';
 import { debounceTime, distinctUntilChanged } from 'rxjs/operators';
@@ -72,7 +73,11 @@ export class DraftanyModalComponent implements OnInit, OnDestroy, OnChanges {
   private _lastSessionHash: string = '';
   private _lastCacheKey: string = ''; // ✅ NOVO: Chave para cache mais eficiente
 
-  constructor(private readonly championService: ChampionService, private readonly audioService: AudioService) { }
+  constructor(
+    private readonly championService: ChampionService,
+    private readonly dataDragon: DataDragonService,
+    private readonly audioService: AudioService
+  ) { }
 
   ngOnInit() {
     this.loadanys();
@@ -282,17 +287,14 @@ export class DraftanyModalComponent implements OnInit, OnDestroy, OnChanges {
       return 'assets/img/champion_placeholder.png';
     }
 
-    const DD_VERSION = '15.19.1';
-    const DD_BASE_URL = `https://ddragon.leagueoflegends.com/cdn/${DD_VERSION}`;
-
     // Tentar usar champion.image.full (formato padrão do Data Dragon)
     if (champion.image?.full) {
-      return `${DD_BASE_URL}/img/champion/${champion.image.full}`;
+      return `${this.dataDragon.baseUrl}/img/champion/${champion.image.full}`;
     }
 
     // Fallback: tentar usar champion.id (nome interno do campeão)
     if (champion.id) {
-      return `${DD_BASE_URL}/img/champion/${champion.id}.png`;
+      return `${this.dataDragon.baseUrl}/img/champion/${champion.id}.png`;
     }
 
     // Último fallback: usar placeholder

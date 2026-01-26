@@ -1289,6 +1289,15 @@ export class ApiService {
       .pipe(
         catchError(this.handleError)
       );
+  }
+
+  updateSetting(key: string, value: string): Observable<any> {
+    return this.http.put(`${this.baseUrl}/settings/${key}`, { value }, {
+      headers: this.getAuthenticatedHeaders()
+    })
+      .pipe(
+        catchError(this.handleError)
+      );
   }  // Novo método para configurar a Riot API Key
   setRiotApiKey(apiKey: string): Observable<any> {
     return this.http.post(`${this.baseUrl}/config/riot-api-key`, { apiKey }, {

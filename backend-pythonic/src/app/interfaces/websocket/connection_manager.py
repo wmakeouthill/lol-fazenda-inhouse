@@ -28,7 +28,7 @@ class WebSocketMessageType(str, Enum):
     ERROR = "ERROR"
     
     # Queue
-    QUEUE_UPDATE = "QUEUE_UPDATE"
+    QUEUE_UPDATE = "queue_update"
     QUEUE_PLAYER_JOINED = "QUEUE_PLAYER_JOINED"
     QUEUE_PLAYER_LEFT = "QUEUE_PLAYER_LEFT"
     QUEUE_POP = "QUEUE_POP"
@@ -70,7 +70,7 @@ class WebSocketMessage:
     """Mensagem WebSocket estruturada."""
     
     type: WebSocketMessageType
-    data: dict[str, Any] = field(default_factory=dict)
+    data: Any = field(default_factory=dict)
     timestamp: datetime = field(default_factory=datetime.utcnow)
     message_id: str = field(default_factory=lambda: str(uuid4()))
     
