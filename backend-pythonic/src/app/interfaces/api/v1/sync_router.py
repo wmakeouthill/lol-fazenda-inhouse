@@ -36,7 +36,13 @@ async def get_sync_status(
         # Verifica se está em partida ativa (draft ou game)
         current_match = await match_service.get_current_match(summonerName)
         if current_match:
-            match_status = str(current_match.status).upper()
+            raw_status = current_match.status
+            if hasattr(raw_status, "value"):
+                match_status = str(raw_status.value).upper()
+            else:
+                match_status = str(raw_status).upper()
+            if "." in match_status:
+                match_status = match_status.split(".")[-1]
             if match_status in ("DRAFT", "DRAFTING"):
                 status = "in_draft"
             elif match_status in ("IN_PROGRESS", "GAME", "STARTED"):

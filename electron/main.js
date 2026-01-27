@@ -902,6 +902,7 @@ async function startWebSocketGateway(backendBase) {
     // ✅ NOVO: PRÉ-GERAR customSessionId ANTES de conectar
     // Isso dá ao Electron controle total sobre sua identidade
     let preGeneratedCustomSessionId = null;
+    let preGeneratedSummonerName = null;
     try {
       const summonerData = await performLcuRequest("GET", "/lol-summoner/v1/current-summoner");
       if (summonerData && summonerData.gameName && summonerData.tagLine) {
@@ -910,6 +911,7 @@ async function startWebSocketGateway(backendBase) {
           .replace("#", "_")
           .replace(/[^a-zA-Z0-9_]/g, "_")
           .toLowerCase()}`;
+        preGeneratedSummonerName = fullName;
         
         safeLog("🎯 [ELECTRON] CustomSessionId PRÉ-GERADO:", preGeneratedCustomSessionId);
         safeLog("   Summoner:", fullName);
@@ -927,9 +929,16 @@ async function startWebSocketGateway(backendBase) {
       (parsed.port ? ":" + parsed.port : "") +
       "/api/ws";
     
+    const wsParams = [];
     if (preGeneratedCustomSessionId) {
-      wsUrl += `?customSessionId=${encodeURIComponent(preGeneratedCustomSessionId)}`;
-      safeLog("🔗 [ELECTRON] WebSocket URL com customSessionId:", wsUrl);
+      wsParams.push(`customSessionId=${encodeURIComponent(preGeneratedCustomSessionId)}`);
+    }
+    if (preGeneratedSummonerName) {
+      wsParams.push(`summonerName=${encodeURIComponent(preGeneratedSummonerName)}`);
+    }
+    if (wsParams.length > 0) {
+      wsUrl += `?${wsParams.join("&")}`;
+      safeLog("🔗 [ELECTRON] WebSocket URL com params:", wsUrl);
     }
 
     console.log("[electron] 🔌 WebSocket URL construída:", wsUrl);

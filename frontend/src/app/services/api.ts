@@ -72,6 +72,8 @@ export class ApiService {
 
   // ✅ NOVO: Armazenar summonerName do jogador autenticado para requisições HTTP
   private _currentSummonerName: string | null = null;
+  // ✅ NOVO: Armazenar summonerName usado no WebSocket
+  private _wsSummonerName: string | null = null;
 
   // ✅ NOVO: Subject para mensagens WebSocket
   private readonly webSocketMessageSubject = new Subject<any>();
@@ -226,6 +228,18 @@ export class ApiService {
   setCurrentSummonerName(summonerName: string): void {
     this._currentSummonerName = summonerName;
     console.log('🆔 [ApiService] SummonerName definido para requisições HTTP:', summonerName);
+
+    const desiredWsSummoner = this.getSummonerNameForWebSocket();
+    if (desiredWsSummoner && desiredWsSummoner !== this._wsSummonerName) {
+      try {
+        if (this.webSocket && (this.webSocket.readyState === WebSocket.OPEN || this.webSocket.readyState === WebSocket.CONNECTING)) {
+          console.log('🔄 [WebSocket] Summoner atualizado, reconectando...');
+          this.webSocket.close();
+        } else {
+          this.connectWebSocket();
+        }
+      } catch { }
+    }
   }
 
   /**
@@ -367,12 +381,23 @@ export class ApiService {
 
     // Construir URL WebSocket corretamente
     // baseUrl já inclui /api, então usar /api/ws diretamente
-    const wsUrl = baseUrl
+    const wsBaseUrl = baseUrl
       .replace(/^http/, 'ws')
       .replace(/^https/, 'wss') + '/ws';
 
+    const summonerName = this.getSummonerNameForWebSocket();
+    const wsUrl = summonerName
+      ? `${wsBaseUrl}?summonerName=${encodeURIComponent(summonerName)}`
+      : wsBaseUrl;
+
     console.log('🔄 WebSocket URL:', wsUrl);
     return wsUrl;
+  }
+
+  private getSummonerNameForWebSocket(): string | null {
+    const summonerName = this.currentSummonerService.getSummonerNameForHeader();
+    if (summonerName) return summonerName;
+    return this._currentSummonerName;
   }
 
   public isElectron(): boolean {
@@ -1697,6 +1722,7 @@ export class ApiService {
     }
 
     const wsUrl = this.getWebSocketUrl();
+    this._wsSummonerName = this.getSummonerNameForWebSocket();
     console.log('🔄 [WebSocket] Tentando conectar em:', wsUrl);
 
     try {

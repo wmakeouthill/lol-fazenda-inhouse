@@ -192,6 +192,23 @@ async def refresh_queue(
     }
 
 
+@router.post(
+    "/add-bot",
+    summary="Adicionar bot à fila",
+    description="Adiciona um bot na fila para testes de matchmaking.",
+)
+async def add_bot_to_queue(
+    service: QueueService = Depends(get_queue_service),
+) -> dict:
+    """Adiciona bot à fila para testes."""
+    result = await service.add_bot_to_queue()
+    return {
+        "success": True,
+        "botName": result.get("botName"),
+        "message": "Bot adicionado à fila",
+    }
+
+
 @router.get(
     "/my-active-match",
     summary="Busca partida ativa do jogador",

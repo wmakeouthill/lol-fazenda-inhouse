@@ -29,6 +29,7 @@ from app.domain.schemas.queue_schema import (
     QueueStateResponse,
     QueueStatus,
 )
+from app.infrastructure.cache.memory_store import memory_store
 from sqlalchemy.exc import IntegrityError
 
 
@@ -46,6 +47,8 @@ class QueueService:
     # Configurações
     PLAYERS_FOR_MATCH = 10
     MAX_QUEUE_TIME_MINUTES = 120
+    BOT_COUNTER_KEY = "queue_bot_counter"
+    BOT_NAME_PREFIX = "Bot"
     
     def __init__(
         self,
@@ -248,6 +251,51 @@ class QueueService:
             )
             
             return removed
+
+    async def add_bot_to_queue(self, region: str = "br1") -> dict:
+        """
+        Adiciona um bot à fila para testes.
+
+        Gera um nome sequencial (Bot1, Bot2, ...), cria o jogador
+        caso não exista e insere na fila sem validação Discord.
+        """
+        import random
+
+        from app.domain.enums.lane import Lane
+
+        max_attempts = 50
+        last_error: Optional[Exception] = None
+
+        for _ in range(max_attempts):
+            counter = await memory_store.incr(self.BOT_COUNTER_KEY, 1)
+            bot_name = f"{self.BOT_NAME_PREFIX}{counter}"
+
+            lanes = Lane.get_main_lanes()
+            primary_lane = random.choice(lanes)
+            secondary_options = [lane for lane in lanes if lane != primary_lane]
+            secondary_lane = random.choice(secondary_options)
+
+            request = JoinQueueRequest(
+                summonerName=bot_name,
+                primaryLane=primary_lane,
+                secondaryLane=secondary_lane,
+                region=region,
+            )
+
+            try:
+                await self.join_queue(request, require_discord=False)
+                return {"success": True, "botName": bot_name}
+            except (PlayerAlreadyInQueueError, PlayerBusyError) as exc:
+                last_error = exc
+                continue
+            except PlayerNotFoundError as exc:
+                last_error = exc
+                continue
+
+        if last_error:
+            raise last_error
+
+        raise RuntimeError("Falha ao adicionar bot à fila")
     
     async def get_player_in_queue(
         self,

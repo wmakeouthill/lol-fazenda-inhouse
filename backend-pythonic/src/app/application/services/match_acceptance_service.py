@@ -535,15 +535,23 @@ class MatchAcceptanceService:
         """
         Auto-aceita jogadores identificados como bots.
         """
-        for name in player_names:
-            if not self._is_bot_player(name):
-                continue
+        delay_seconds = max(0, int(getattr(settings, "MATCH_ACCEPTANCE_BOT_DELAY_SECONDS", 3)))
 
+        async def _delayed_accept(bot_name: str) -> None:
             try:
-                await asyncio.sleep(0.5)
-                await self.accept(match_id, name)
+                await asyncio.sleep(delay_seconds)
+                await self.accept(match_id, bot_name)
             except Exception as e:
-                logger.warning(f"Erro ao auto-aceitar bot {name}: {e}")
+                logger.warning(f"Erro ao auto-aceitar bot {bot_name}: {e}")
+
+        tasks = [
+            asyncio.create_task(_delayed_accept(name))
+            for name in player_names
+            if self._is_bot_player(name)
+        ]
+
+        if tasks:
+            await asyncio.gather(*tasks)
 
     def _is_bot_player(self, summoner_name: str) -> bool:
         """Detecta bot pelo nome do invocador."""
@@ -613,8 +621,13 @@ class MatchAcceptanceService:
                     data=pick_ban_data,
                 )
 
-                for summoner_name in player_names:
-                    await ws_manager.send_to_summoner(summoner_name, message)
+                await asyncio.gather(
+                    *[
+                        ws_manager.send_to_summoner(summoner_name, message)
+                        for summoner_name in player_names
+                    ],
+                    return_exceptions=True,
+                )
         except Exception as e:
             logger.warning(f"[MatchFound] Falha ao notificar jogadores: {e}")
     

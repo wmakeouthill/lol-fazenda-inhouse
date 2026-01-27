@@ -110,6 +110,18 @@ async def update_setting(
     updated = await setting_repo.set_value(key, final_value)
     return {"key": updated.key, "value": updated.value}
 
+@router.post("/add-bot")
+async def add_bot_to_queue(
+    queue_service: QueueService = Depends(get_queue_service),
+):
+    """Compatibilidade: adiciona bot à fila para testes."""
+    result = await queue_service.add_bot_to_queue()
+    return {
+        "success": True,
+        "botName": result.get("botName"),
+        "message": "Bot adicionado à fila",
+    }
+
 
 # === Cache ===
 
