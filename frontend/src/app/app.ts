@@ -4484,10 +4484,31 @@ export class App implements OnInit, OnDestroy {
     }
 
     // ✅ PROCESSAR: Dados do match_found
-    const matchData = response.match;
+    let matchData = response.match;
     if (!matchData) {
-      console.error('❌ [App] Dados do match não encontrados na resposta');
-      return;
+      console.warn('⚠️ [App] Dados do match não encontrados na resposta - buscando my-active-match...');
+
+      let playerName: string | null = null;
+      if (this.currentPlayer?.gameName && this.currentPlayer?.tagLine) {
+        playerName = `${this.currentPlayer.gameName}#${this.currentPlayer.tagLine}`;
+      } else if (this.currentPlayer?.displayName) {
+        playerName = this.currentPlayer.displayName;
+      } else if (this.currentPlayer?.summonerName) {
+        playerName = this.currentPlayer.summonerName;
+      }
+
+      if (!playerName) {
+        console.error('❌ [App] Não foi possível determinar o summonerName para buscar match ativo');
+        return;
+      }
+
+      const activeMatch = await firstValueFrom(this.apiService.getMyActiveMatch(playerName));
+      if (!activeMatch) {
+        console.error('❌ [App] Nenhuma partida ativa encontrada ao buscar my-active-match');
+        return;
+      }
+
+      matchData = activeMatch;
     }
 
     // ✅ CONSTRUIR: Dados estruturados para o frontend
@@ -4495,12 +4516,15 @@ export class App implements OnInit, OnDestroy {
     let team2Players: string[] = [];
 
     try {
-      team1Players = typeof matchData.team1_players === 'string'
-        ? JSON.parse(matchData.team1_players)
-        : (matchData.team1_players || []);
-      team2Players = typeof matchData.team2_players === 'string'
-        ? JSON.parse(matchData.team2_players)
-        : (matchData.team2_players || []);
+      const rawTeam1 = matchData.team1_players ?? matchData.team1 ?? matchData.teams?.blue?.players ?? [];
+      const rawTeam2 = matchData.team2_players ?? matchData.team2 ?? matchData.teams?.red?.players ?? [];
+
+      team1Players = typeof rawTeam1 === 'string'
+        ? JSON.parse(rawTeam1)
+        : (rawTeam1 || []);
+      team2Players = typeof rawTeam2 === 'string'
+        ? JSON.parse(rawTeam2)
+        : (rawTeam2 || []);
     } catch (error) {
       console.error('❌ [App] Erro ao parsear dados dos times:', error);
       return;
@@ -4514,7 +4538,7 @@ export class App implements OnInit, OnDestroy {
 
     // ✅ CONSTRUIR: Dados do match_found
     const matchFoundData: MatchFoundData = {
-      matchId: response.matchId,
+      matchId: response.matchId || matchData.matchId || matchData.id,
       playerSide: isInTeam1 ? 'blue' : 'red',
       teammates: this.convertBasicPlayersToPlayerInfo(isInTeam1 ? team1Players : team2Players),
       enemies: this.convertBasicPlayersToPlayerInfo(isInTeam1 ? team2Players : team1Players),
