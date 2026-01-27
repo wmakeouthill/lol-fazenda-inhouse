@@ -6,6 +6,7 @@ Compatibilidade com Spring Backend.
 """
 
 from typing import Optional
+import json
 
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy import select, func
@@ -52,7 +53,39 @@ async def get_sync_status(
             else:
                 # Qualquer partida ativa é relevante
                 status = "in_match"
-            return {"status": status, "matchId": current_match.id}
+            response = {"status": status, "matchId": current_match.id}
+
+            match_payload = current_match.model_dump(by_alias=True)
+            pick_ban_data = current_match.pick_ban_data or {}
+            if isinstance(pick_ban_data, dict):
+                match_payload.update(pick_ban_data)
+
+            match_payload.setdefault("matchId", match_payload.get("id"))
+
+            team1_value = match_payload.get("team1_players")
+            team2_value = match_payload.get("team2_players")
+
+            if isinstance(team1_value, str):
+                try:
+                    team1_value = json.loads(team1_value)
+                except Exception:
+                    team1_value = match_payload.get("team1_players")
+
+            if isinstance(team2_value, str):
+                try:
+                    team2_value = json.loads(team2_value)
+                except Exception:
+                    team2_value = match_payload.get("team2_players")
+
+            match_payload.setdefault("team1", team1_value)
+            match_payload.setdefault("team2", team2_value)
+
+            status_value = match_payload.get("status")
+            if status_value is not None and hasattr(status_value, "value"):
+                match_payload["status"] = status_value.value
+
+            response["match"] = match_payload
+            return response
         
         # Verifica se está na fila
         result = await session.execute(
