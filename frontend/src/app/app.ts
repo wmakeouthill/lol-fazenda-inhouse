@@ -3584,11 +3584,21 @@ export class App implements OnInit, OnDestroy {
         console.log(`📊 [App] Lista de jogadores:`, status.playersInQueueList?.map(p => p.summonerName) || []);
 
         // ✅ CORREÇÃO: Converter joinTime de Date para string se necessário
+        const normalizeJoinTime = (value: any): string => {
+          if (!value) return new Date().toISOString();
+          if (typeof value === 'string') {
+            const parsed = new Date(value);
+            return Number.isNaN(parsed.getTime()) ? new Date().toISOString() : parsed.toISOString();
+          }
+          const parsed = value instanceof Date ? value : new Date(value);
+          return Number.isNaN(parsed.getTime()) ? new Date().toISOString() : parsed.toISOString();
+        };
+
         this.queueStatus = {
           ...status,
           playersInQueueList: status.playersInQueueList?.map(player => ({
             ...player,
-            joinTime: typeof player.joinTime === 'string' ? player.joinTime : new Date(player.joinTime).toISOString()
+            joinTime: normalizeJoinTime(player.joinTime)
           }))
         };
 

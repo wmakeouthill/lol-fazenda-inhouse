@@ -29,6 +29,7 @@ from app.domain.schemas.queue_schema import (
     QueueStateResponse,
     QueueStatus,
 )
+from sqlalchemy.exc import IntegrityError
 
 
 class QueueService:
@@ -84,7 +85,21 @@ class QueueService:
                 request.summoner_name
             )
             if not player:
-                raise PlayerNotFoundError(request.summoner_name)
+                # Auto-registra jogador mínimo para evitar 404 em /queue/join
+                try:
+                    player = Player(
+                        summoner_name=request.summoner_name,
+                        region=request.region,
+                        state=PlayerState.IDLE.value,
+                    )
+                    player = await self._player_repo.add(player)
+                except IntegrityError:
+                    # Em caso de concorrência/duplicidade, reconsulta
+                    player = await self._player_repo.get_by_summoner_name(
+                        request.summoner_name
+                    )
+                if not player:
+                    raise PlayerNotFoundError(request.summoner_name)
             
             # Verifica estado
             if player.state not in (PlayerState.IDLE.value, PlayerState.DISCONNECTED.value):

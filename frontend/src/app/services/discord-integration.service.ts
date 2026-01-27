@@ -370,17 +370,19 @@ export class DiscordIntegrationService {
 
   // Método para enviar dados do LCU para identificação no backend
   sendLCUData(lcuData: { gameName: string, tagLine: string } | { displayName: string }): boolean {
-    if (!this.apiService.isWebSocketConnected()) {
-      console.error('❌ WebSocket não conectado para enviar dados do LCU');
-      return false;
-    }
-
     console.log('🎮 [DiscordService] Enviando dados do LCU para identificação:', lcuData);
 
     const message = {
       type: 'update_lcu_data',
       lcuData: lcuData
     };
+
+    if (!this.apiService.isWebSocketConnected()) {
+      console.log('⚠️ [DiscordService] WebSocket indisponível, enfileirando dados do LCU');
+      this.apiService.connect();
+      this.apiService.sendWebSocketMessage(message);
+      return false;
+    }
 
     this.apiService.sendWebSocketMessage(message);
     return true;
