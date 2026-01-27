@@ -16,6 +16,8 @@ from app.interfaces.api.v1.dependencies.services import get_setting_repository
 
 router = APIRouter()
 
+STATUS_NOT_CONFIGURED = "não configurado"
+
 
 # === Request/Response Models ===
 
@@ -136,9 +138,9 @@ async def get_config_status(
     discord_channel = await setting_repo.get_by_key("discord_channel_id")
 
     return {
-        "discordToken": "configurado" if discord_token and discord_token.value else "não configurado",
-        "riotApiKey": "configurado" if riot_api_key and riot_api_key.value else "não configurado",
-        "discordChannel": "configurado" if discord_channel and discord_channel.value else "não configurado",
+        "discordToken": "configurado" if discord_token and discord_token.value else STATUS_NOT_CONFIGURED,
+        "riotApiKey": "configurado" if riot_api_key and riot_api_key.value else STATUS_NOT_CONFIGURED,
+        "discordChannel": "configurado" if discord_channel and discord_channel.value else STATUS_NOT_CONFIGURED,
         "timestamp": datetime.now(timezone.utc).isoformat(),
     }
 

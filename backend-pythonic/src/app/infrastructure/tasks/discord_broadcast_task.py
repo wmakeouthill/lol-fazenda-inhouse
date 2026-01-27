@@ -50,12 +50,22 @@ class DiscordBroadcastTask(BackgroundTask):
             from app.infrastructure.repositories.setting_repository_impl import (
                 SQLAlchemySettingRepository,
             )
+            from app.infrastructure.repositories.discord_lol_link_repository_impl import (
+                SQLAlchemyDiscordLolLinkRepository,
+            )
             from app.infrastructure.database.session import AsyncSessionLocal
             from app.infrastructure.external.discord_service import BotStatus
             
             async with AsyncSessionLocal() as session:
                 config_repo = SQLAlchemyDiscordConfigRepository(session)
                 config = await _resolve_config(config_repo, None)
+
+                link_repo = SQLAlchemyDiscordLolLinkRepository(session)
+                links = await link_repo.get_active_links()
+                links_by_discord_id = {
+                    str(link.discord_id): link
+                    for link in links
+                }
 
                 setting_repo = SQLAlchemySettingRepository(session)
                 stored = await _get_discord_settings(setting_repo)
@@ -93,21 +103,19 @@ class DiscordBroadcastTask(BackgroundTask):
                         "displayName": user.display_name,
                         "avatarUrl": user.avatar_url,
                         "discriminator": user.discriminator,
+                        "inChannel": True,
+                        "linkedNickname": (
+                            {
+                                "gameName": str(links_by_discord_id[str(user.id)].game_name),
+                                "tagLine": str(links_by_discord_id[str(user.id)].tag_line),
+                            }
+                            if str(user.id) in links_by_discord_id
+                            else None
+                        ),
+                        "hasAppOpen": str(user.id) in links_by_discord_id,
                     }
                     for user in users
                 ]
-                
-                # Verifica se mudou (para não spammar)
-                import hashlib
-                import json
-                users_json = json.dumps(users_data, sort_keys=True)
-                users_hash = hashlib.md5(users_json.encode()).hexdigest()
-                
-                if users_hash == self._last_users_hash:
-                    # Mesmo resultado, não envia
-                    return
-                
-                self._last_users_hash = users_hash
                 
                 # Broadcast para todos os clientes
                 message = WebSocketMessage(

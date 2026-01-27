@@ -973,8 +973,9 @@ export class QueueComponent implements OnInit, OnDestroy {
       const summonerName = currentPlayerValue.displayName || currentPlayerValue.summonerName;
 
       // ✅ Chamar endpoint backend com validação e Redis
+      const baseUrl = this.apiService.getBaseUrl().replace(/\/+$/, '');
       const response = await fetch(
-        `/api/queue/my-active-match?summonerName=${encodeURIComponent(summonerName)}`,
+        `${baseUrl}/queue/my-active-match?summonerName=${encodeURIComponent(summonerName)}`,
         {
           method: 'GET',
           headers: {

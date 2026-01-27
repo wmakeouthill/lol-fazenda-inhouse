@@ -105,15 +105,16 @@ export class DiscordIntegrationService {
         console.log(`👥 [DiscordService #${this.instanceId}] Usuários Discord recebidos:`, payload?.users?.length || 0, 'usuários');
 
         // ✅ CORREÇÃO: SEMPRE criar nova referência para signals detectarem mudanças
-        if (payload?.users && payload.users.length > 0) {
+        if (Array.isArray(payload?.users)) {
           // ✅ CRÍTICO: Criar nova referência com spread operator
           this.discordUsersOnline = [...payload.users];
           // ✅ CRÍTICO: Enviar nova referência para o Subject também
           this.usersSubject.next([...this.discordUsersOnline]);
-          console.log(`✅ [DiscordService #${this.instanceId}] Usuários atualizados (nova referência):`, this.discordUsersOnline.length, 'usuários');
-        } else {
-          // Só limpar se explicitamente indicado (ex: canal vazio)
-          console.log(`⚠️ [DiscordService #${this.instanceId}] Lista vazia recebida, mantendo dados existentes`);
+          console.log(
+            `✅ [DiscordService #${this.instanceId}] Usuários atualizados (nova referência):`,
+            this.discordUsersOnline.length,
+            'usuários'
+          );
         }
 
         this.lastAutoUpdate = Date.now();

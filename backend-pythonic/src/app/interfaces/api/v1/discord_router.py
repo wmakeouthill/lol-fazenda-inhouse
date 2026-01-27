@@ -4,6 +4,7 @@ Discord Router
 Endpoints para integração com Discord.
 """
 
+import logging
 from typing import Any, Optional, cast
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -36,6 +37,8 @@ from app.infrastructure.repositories import (
 from app.application.services.match_service import MatchService
 
 router = APIRouter()
+
+logger = logging.getLogger(__name__)
 
 GUILD_ID_NOT_CONFIGURED = "guild_id não configurado"
 
@@ -176,6 +179,41 @@ def _link_to_payload(link: DiscordLolLink) -> dict:
     }
 
 
+async def _get_lobby_users_payload(
+    service: DiscordService | NullDiscordService,
+    guild_id: Optional[str],
+    links_by_discord_id: dict[str, DiscordLolLink],
+) -> list[dict]:
+    if not guild_id or not service.is_connected:
+        return []
+
+    try:
+        users = await service.get_lobby_members(guild_id)
+    except Exception:
+        return []
+
+    return [
+        {
+            "id": str(user.id),
+            "username": user.username,
+            "displayName": user.display_name,
+            "avatarUrl": user.avatar_url,
+            "discriminator": user.discriminator,
+            "inChannel": True,
+            "linkedNickname": (
+                {
+                    "gameName": cast(str, links_by_discord_id[str(user.id)].game_name),
+                    "tagLine": cast(str, links_by_discord_id[str(user.id)].tag_line),
+                }
+                if str(user.id) in links_by_discord_id
+                else None
+            ),
+            "hasAppOpen": str(user.id) in links_by_discord_id,
+        }
+        for user in users
+    ]
+
+
 async def _resolve_guild_id(
     config_repo: SQLAlchemyDiscordConfigRepository,
     setting_repo: Optional[SQLAlchemySettingRepository] = None,
@@ -218,22 +256,53 @@ async def _get_discord_settings(
     }
 
 
+def _merge_settings_config(
+    guild_configs: dict[str, ExternalDiscordConfig],
+    stored_guild_id: Optional[str],
+    stored_queue_channel_id: Optional[str],
+) -> None:
+    if not stored_guild_id:
+        return
+
+    if stored_guild_id not in guild_configs:
+        guild_configs[stored_guild_id] = ExternalDiscordConfig(
+            guild_id=stored_guild_id,
+            lobby_voice_channel_id=stored_queue_channel_id or None,
+        )
+        return
+
+    existing_config = guild_configs[stored_guild_id]
+    if not existing_config.lobby_voice_channel_id and stored_queue_channel_id:
+        existing_config.lobby_voice_channel_id = stored_queue_channel_id
+
+
 async def _get_discord_runtime(
     config_repo: SQLAlchemyDiscordConfigRepository,
 ) -> DiscordService | NullDiscordService:
     configs = await config_repo.get_active_configs()
     setting_repo = SQLAlchemySettingRepository(config_repo._session)
     stored_settings = await _get_discord_settings(setting_repo)
-    token = settings.DISCORD_BOT_TOKEN or stored_settings.get("token")
+    token_source = "settings_db"
+    token = stored_settings.get("token")
+    if settings.DISCORD_BOT_TOKEN:
+        token_source = "env"
+        token = settings.DISCORD_BOT_TOKEN
 
     for config in configs:
         config_token = cast(Optional[str], config.bot_token)
         if config_token:
+            token_source = "config_db"
             token = config_token
             break
 
     if not token:
         return get_null_discord_service()
+
+    logger.info(
+        "Discord token carregado (%s, %s chars)",
+        token_source,
+        len(token),
+    )
 
     guild_configs: dict[str, ExternalDiscordConfig] = {
         cast(str, config.guild_id): ExternalDiscordConfig(
@@ -250,11 +319,14 @@ async def _get_discord_runtime(
             lobby_voice_channel_id=settings.DISCORD_QUEUE_CHANNEL_ID or None,
         )
 
-    if not guild_configs and stored_settings.get("guild_id"):
-        guild_configs[stored_settings["guild_id"]] = ExternalDiscordConfig(
-            guild_id=stored_settings["guild_id"],
-            lobby_voice_channel_id=stored_settings.get("queue_channel_id") or None,
-        )
+    stored_guild_id = stored_settings.get("guild_id")
+    stored_queue_channel_id = stored_settings.get("queue_channel_id")
+
+    _merge_settings_config(
+        guild_configs,
+        stored_guild_id,
+        stored_queue_channel_id,
+    )
 
     try:
         service = await get_discord_service(token, guild_configs)
@@ -349,69 +421,38 @@ async def get_discord_users(
     Mantém também os vínculos ativos para compatibilidade.
     """
     config = await _resolve_config(config_repo, None)
-    if not config:
-        stored = await _get_discord_settings(setting_repo)
+    stored = await _get_discord_settings(setting_repo)
+
+    guild_id = cast(Optional[str], config.guild_id) if config else None
+    queue_channel_id = cast(Optional[str], config.queue_channel_id) if config else None
+
+    if not guild_id:
         guild_id = stored.get("guild_id")
+    if not queue_channel_id:
         queue_channel_id = stored.get("queue_channel_id")
-        if not guild_id or not queue_channel_id:
-            links = await link_repo.get_active_links()
-            return {
-                "users": [],
-                "linkedUsers": [_link_to_payload(link) for link in links],
-                "isConnected": False,
-                "reason": "config_not_found",
-            }
-
-        service = await _get_discord_runtime(config_repo)
-        users_payload: list[dict] = []
-        if service.is_connected:
-            try:
-                users = await service.get_lobby_members(guild_id)
-                users_payload = [
-                    {
-                        "id": str(user.id),
-                        "username": user.username,
-                        "displayName": user.display_name,
-                        "avatarUrl": user.avatar_url,
-                        "discriminator": user.discriminator,
-                    }
-                    for user in users
-                ]
-            except Exception:
-                users_payload = []
-
-        links = await link_repo.get_active_links()
-        return {
-            "users": users_payload,
-            "linkedUsers": [_link_to_payload(link) for link in links],
-            "isConnected": service.is_connected,
-            "guildId": guild_id,
-            "queueChannelId": queue_channel_id,
-        }
-
-    guild_id = cast(str, config.guild_id)
-    queue_channel_id = cast(Optional[str], config.queue_channel_id)
-
-    service = await _get_discord_runtime(config_repo)
-    users_payload: list[dict] = []
-
-    if service.is_connected and queue_channel_id:
-        try:
-            users = await service.get_lobby_members(guild_id)
-            users_payload = [
-                {
-                    "id": str(user.id),
-                    "username": user.username,
-                    "displayName": user.display_name,
-                    "avatarUrl": user.avatar_url,
-                    "discriminator": user.discriminator,
-                }
-                for user in users
-            ]
-        except Exception:
-            users_payload = []
 
     links = await link_repo.get_active_links()
+
+    if not guild_id or not queue_channel_id:
+        return {
+            "users": [],
+            "linkedUsers": [_link_to_payload(link) for link in links],
+            "isConnected": False,
+            "reason": "config_not_found",
+        }
+
+    links_by_discord_id = {
+        cast(str, link.discord_id): link
+        for link in links
+    }
+
+    service = await _get_discord_runtime(config_repo)
+    users_payload = await _get_lobby_users_payload(
+        service,
+        guild_id,
+        links_by_discord_id,
+    )
+
     return {
         "users": users_payload,
         "linkedUsers": [_link_to_payload(link) for link in links],
@@ -469,79 +510,6 @@ async def update_discord_config(
     )
 
     return _config_to_payload(updated)
-
-
-@router.get("/link/{summoner_name}")
-async def get_discord_link(
-    summoner_name: str,
-    link_repo: SQLAlchemyDiscordLolLinkRepository = Depends(get_discord_link_repository),
-):
-    """Verifica vínculo Discord de um jogador."""
-    link = await link_repo.get_by_summoner_name(summoner_name)
-    if not link:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Vínculo não encontrado",
-        )
-    return _link_to_payload(link)
-
-
-@router.post("/link")
-async def create_discord_link(
-    summoner_name: str,
-    discord_id: str,
-    link_repo: SQLAlchemyDiscordLolLinkRepository = Depends(get_discord_link_repository),
-    config_repo: SQLAlchemyDiscordConfigRepository = Depends(get_discord_config_repository),
-):
-    """Cria vínculo entre conta LoL e Discord."""
-    existing_by_summoner = await link_repo.get_by_summoner_name(summoner_name)
-    if existing_by_summoner and cast(bool, existing_by_summoner.active):
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Vínculo já existe para este summoner",
-        )
-
-    existing_by_discord = await link_repo.get_by_discord_id(discord_id)
-    if existing_by_discord and cast(bool, existing_by_discord.active):
-        if cast(str, existing_by_discord.summoner_name).lower() != summoner_name.lower():
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="Discord ID já está vinculado",
-            )
-
-    game_name, tag_line, full_name = _summoner_name_parts(summoner_name)
-
-    if existing_by_summoner:
-        existing_any = cast(Any, existing_by_summoner)
-        existing_any.discord_id = discord_id
-        existing_any.game_name = game_name
-        existing_any.tag_line = tag_line
-        existing_any.summoner_name = full_name
-        existing_any.active = True
-        link = await link_repo.update(existing_by_summoner)
-    else:
-        link = await link_repo.add(
-            DiscordLolLink(
-                discord_id=discord_id,
-                discord_username=None,
-                game_name=game_name,
-                tag_line=tag_line,
-                summoner_name=full_name,
-                region="br1",
-                verified=False,
-                active=True,
-            )
-        )
-
-    service = await _get_discord_runtime(config_repo)
-    external_link = ExternalDiscordLolLink(
-        cast(str, link.discord_id),
-        cast(str, link.summoner_name),
-    )
-    external_link.verified = cast(bool, link.verified)
-    service.add_link(external_link)
-
-    return _link_to_payload(link)
 
 
 @router.delete("/link/{summoner_name}")

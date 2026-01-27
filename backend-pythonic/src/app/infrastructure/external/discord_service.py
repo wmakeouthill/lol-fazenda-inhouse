@@ -204,15 +204,33 @@ class DiscordService:
                 
                 # Iniciar em background
                 self._bot_task = asyncio.create_task(self._run_bot())
-                
-                # Aguardar conexão (timeout 30s)
+
+                # Aguardar conexão (timeout 30s) ou falha do bot
+                ready_task = asyncio.create_task(self._ready_event.wait())
                 try:
-                    await asyncio.wait_for(self._ready_event.wait(), timeout=30.0)
-                    self._status = BotStatus.CONNECTED
-                    logger.info("Bot Discord conectado com sucesso")
-                except asyncio.TimeoutError:
+                    done, _ = await asyncio.wait(
+                        {ready_task, self._bot_task},
+                        timeout=30.0,
+                        return_when=asyncio.FIRST_COMPLETED,
+                    )
+
+                    if ready_task in done and self._ready_event.is_set():
+                        self._status = BotStatus.CONNECTED
+                        logger.info("Bot Discord conectado com sucesso")
+                        return
+
+                    if self._bot_task in done:
+                        error = self._bot_task.exception()
+                        self._status = BotStatus.ERROR
+                        raise DiscordError(
+                            f"Erro ao iniciar bot Discord: {error}"
+                        )
+
                     self._status = BotStatus.ERROR
                     raise DiscordError("Timeout ao conectar bot Discord")
+                finally:
+                    if not ready_task.done():
+                        ready_task.cancel()
                     
             except Exception as e:
                 self._status = BotStatus.ERROR
@@ -233,9 +251,10 @@ class DiscordService:
         try:
             bot = self._require_bot()
             await bot.start(self._token)
-        except Exception as e:
-            logger.error(f"Bot Discord encerrou com erro: {e}")
+        except Exception:
+            logger.exception("Bot Discord encerrou com erro")
             self._status = BotStatus.ERROR
+            raise
     
     # ------------------------------------------------------------------------
     # EVENT SETUP
@@ -639,7 +658,19 @@ class DiscordService:
         if not guild:
             raise DiscordError(f"Guild {guild_id} não encontrada")
         
-        channel = guild.get_channel(int(channel_id))
+        channel = None
+        try:
+            channel = guild.get_channel(int(channel_id))
+        except (TypeError, ValueError):
+            channel = None
+
+        if not channel:
+            # Fallback por nome (compatível com Spring backend)
+            channel = next(
+                (voice for voice in guild.voice_channels if voice.name == channel_id),
+                None,
+            )
+
         if not channel or not isinstance(channel, discord.VoiceChannel):
             raise DiscordError(f"Canal de voz {channel_id} não encontrado")
         
