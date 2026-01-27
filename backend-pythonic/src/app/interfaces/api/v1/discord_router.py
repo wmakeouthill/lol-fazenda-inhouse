@@ -289,8 +289,7 @@ async def get_discord_bot_status(
     """
     Verifica status do bot do Discord.
     
-    NOTA: Este endpoint NÃO inicia o bot - apenas retorna o status atual.
-    Para operações que exigem conexão, o bot será iniciado sob demanda em outros endpoints.
+    NOTA: Se houver token configurado, o runtime é inicializado para refletir o status real.
     """
     setting_repo = SQLAlchemySettingRepository(config_repo._session)
     stored_settings = await _get_discord_settings(setting_repo)
@@ -304,34 +303,29 @@ async def get_discord_bot_status(
             "status": "not_configured",
             "reason": "no_token",
         }
-    
-    # Tentar obter serviço existente (sem iniciar novo)
+
+    # Inicializa runtime (se possível) para status consistente
     try:
-        from app.infrastructure.external.discord_service import _discord_service
-        if _discord_service is not None and _discord_service.is_connected:
-            info = await _discord_service.get_bot_info()
+        service = await _get_discord_runtime(config_repo)
+        if service.is_connected:
+            info = await service.get_bot_info()
             return {
                 "is_connected": True,
                 "isConnected": True,
                 **info,
             }
-        elif _discord_service is not None:
-            # Serviço existe mas não conectado (connecting ou error)
-            return {
-                "is_connected": False,
-                "isConnected": False,
-                "status": _discord_service.status.value,
-            }
+        return {
+            "is_connected": False,
+            "isConnected": False,
+            "status": service.status.value,
+        }
     except Exception:
-        pass
-    
-    # Serviço não existe ainda - retornar que não está conectado
-    return {
-        "is_connected": False,
-        "isConnected": False,
-        "status": "not_started",
-        "reason": "service_not_initialized",
-    }
+        return {
+            "is_connected": False,
+            "isConnected": False,
+            "status": "error",
+            "reason": "runtime_error",
+        }
 
 
 @router.get("/config")
@@ -393,13 +387,6 @@ async def get_discord_users(
             "isConnected": service.is_connected,
             "guildId": guild_id,
             "queueChannelId": queue_channel_id,
-        }
-        links = await link_repo.get_active_links()
-        return {
-            "users": [],
-            "linkedUsers": [_link_to_payload(link) for link in links],
-            "isConnected": False,
-            "reason": "config_not_found",
         }
 
     guild_id = cast(str, config.guild_id)

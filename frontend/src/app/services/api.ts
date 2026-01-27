@@ -1318,8 +1318,12 @@ export class ApiService {
       );
   }
 
-  setDiscordChannel(channelId: string): Observable<any> {
-    return this.http.post(`${this.baseUrl}/config/discord-channel`, { channelId }, {
+  setDiscordChannel(channelId: string, guildId?: string): Observable<any> {
+    const payload: any = { channelId };
+    if (guildId) {
+      payload.guildId = guildId;
+    }
+    return this.http.post(`${this.baseUrl}/config/discord-channel`, payload, {
       headers: this.getAuthenticatedHeaders()
     })
       .pipe(

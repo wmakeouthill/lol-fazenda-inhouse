@@ -127,6 +127,7 @@ export class App implements OnInit, OnDestroy {
     region: 'br1',
     riotApiKey: '',
     discordBotToken: '',
+    discordGuildId: '',
     discordChannel: '',
     ddragonVersion: '' // ✅ NOVO: Versão do Data Dragon
   };
@@ -4165,9 +4166,17 @@ export class App implements OnInit, OnDestroy {
       return;
     }
 
+    if (!this.settingsForm.discordGuildId?.trim()) {
+      this.addNotification('warning', 'Guild ID vazio', 'Por favor, insira o ID do servidor (guild) do Discord');
+      return;
+    }
+
     console.log('🎯 [App] Configurando canal do Discord...');
 
-    this.apiService.setDiscordChannel(this.settingsForm.discordChannel.trim()).subscribe({
+    this.apiService.setDiscordChannel(
+      this.settingsForm.discordChannel.trim(),
+      this.settingsForm.discordGuildId.trim(),
+    ).subscribe({
       next: (response) => {
         console.log('✅ [App] Canal do Discord configurado:', response);
         this.addNotification('success', 'Canal Configurado', 'Canal do Discord foi configurado com sucesso');
@@ -4222,6 +4231,7 @@ export class App implements OnInit, OnDestroy {
           if (resp?.settings) {
             const oldToken = this.settingsForm.discordBotToken;
             const oldChannel = this.settingsForm.discordChannel;
+            const oldGuildId = this.settingsForm.discordGuildId;
 
             // Carregar token do Discord (se existir)
             if (resp.settings['discord_token']) {
@@ -4233,12 +4243,18 @@ export class App implements OnInit, OnDestroy {
               this.settingsForm.discordChannel = resp.settings['discord_channel_id'];
             }
 
+            if (resp.settings['discord_guild_id']) {
+              this.settingsForm.discordGuildId = resp.settings['discord_guild_id'];
+            }
+
             console.log('🤖 [App] Configurações do Discord carregadas:', {
               hasToken: !!resp.settings['discord_token'],
               hasChannel: !!resp.settings['discord_channel_id'],
               tokenChanged: oldToken !== this.settingsForm.discordBotToken,
               channelChanged: oldChannel !== this.settingsForm.discordChannel,
-              currentChannel: this.settingsForm.discordChannel
+              guildChanged: oldGuildId !== this.settingsForm.discordGuildId,
+              currentChannel: this.settingsForm.discordChannel,
+              currentGuildId: this.settingsForm.discordGuildId,
             });
           }
           this.cdr.detectChanges();
@@ -4941,6 +4957,7 @@ export class App implements OnInit, OnDestroy {
           this.settingsForm.riotApiKey = response.settings.riot_api_key || '';
           this.settingsForm.discordBotToken = response.settings.discord_bot_token || '';
           this.settingsForm.discordChannel = response.settings.discord_channel || '';
+          this.settingsForm.discordGuildId = response.settings.discord_guild_id || '';
           this.settingsForm.ddragonVersion = response.settings.data_dragon_version || '';
 
           // 2. Atualizar serviços

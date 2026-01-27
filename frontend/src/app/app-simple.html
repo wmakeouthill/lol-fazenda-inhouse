@@ -562,6 +562,32 @@
               </small>
             </div>
 
+            <div style="margin-bottom: 1rem">
+              <label for="discordGuildId" style="
+                  display: block;
+                  color: #c9aa71;
+                  font-weight: bold;
+                  margin-bottom: 0.5rem;
+                ">
+                Guild ID do Discord:
+              </label>
+              <input type="text" id="discordGuildId" [(ngModel)]="settingsForm.discordGuildId" name="discordGuildId"
+                placeholder="123456789012345678" style="
+                  width: 100%;
+                  padding: 12px;
+                  border: 2px solid #463714;
+                  border-radius: 8px;
+                  background: rgba(15, 20, 25, 0.8);
+                  color: #cdbe91;
+                  font-size: 1rem;
+                  margin-bottom: 0.5rem;
+                  transition: border-color 0.3s ease;
+                " onfocus="this.style.borderColor='#c9aa71'" onblur="this.style.borderColor='#463714'" />
+              <small style="color: #a09b8c; font-size: 0.8rem">
+                ID do servidor (guild) onde o canal de voz está configurado
+              </small>
+            </div>
+
             <button type="button" (click)="updateDiscordBotToken()" style="
                 background: linear-gradient(135deg, #5865f2 0%, #7289da 100%);
                 color: #ffffff;
@@ -597,6 +623,25 @@
                 font-size: 1rem;
               ">
               🎯 Configurar Canal
+            </button>
+
+            <button type="button" (click)="updateDiscordChannel()" style="
+                background: linear-gradient(135deg, #5865f2 0%, #7289da 100%);
+                color: #ffffff;
+                border: none;
+                padding: 12px 24px;
+                border-radius: 8px;
+                font-weight: bold;
+                cursor: pointer;
+                transition: all 0.3s ease;
+                box-shadow: 0 4px 12px rgba(88, 101, 242, 0.3);
+                display: flex;
+                align-items: center;
+                gap: 0.5rem;
+                font-size: 1rem;
+                margin-top: 0.5rem;
+              ">
+              🆔 Configurar Guild ID
             </button>
 
             @if (discordStatus?.isConnected) {

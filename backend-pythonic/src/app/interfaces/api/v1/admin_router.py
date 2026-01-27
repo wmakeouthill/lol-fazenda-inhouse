@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from pydantic import BaseModel
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -41,6 +42,12 @@ from app.interfaces.api.v1.dependencies.services import (
 router = APIRouter()
 
 MATCH_TEAM_VALUES = {"blue": 1, "1": 1, "red": 2, "2": 2}
+
+
+class SettingUpdate(BaseModel):
+    """Payload de atualização de configuração."""
+
+    value: str
 
 
 # === System ===
@@ -89,11 +96,18 @@ async def get_all_settings(
 @router.put("/settings/{key}")
 async def update_setting(
     key: str,
-    value: str,
+    payload: SettingUpdate | None = None,
+    value: str | None = None,
     setting_repo: SQLAlchemySettingRepository = Depends(get_setting_repository),
 ):
     """Atualiza uma configuração do sistema."""
-    updated = await setting_repo.set_value(key, value)
+    final_value = payload.value if payload is not None else value
+    if final_value is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Valor é obrigatório",
+        )
+    updated = await setting_repo.set_value(key, final_value)
     return {"key": updated.key, "value": updated.value}
 
 
