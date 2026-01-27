@@ -7,11 +7,16 @@ Endpoints para gerenciamento de partidas.
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from pydantic import BaseModel, Field
 from sqlalchemy import cast, func, or_, select, String
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.application.services.match_service import MatchService
 from app.application.services.match_vote_service import MatchVoteService
+from app.application.services.match_acceptance_service import (
+    MatchAcceptanceService,
+    get_match_acceptance_service,
+)
 from app.domain.enums.match_status import MatchStatus
 from app.domain.entities.match import Match
 from app.domain.schemas.match_schema import (
@@ -21,6 +26,12 @@ from app.domain.schemas.match_schema import (
     MatchUpdate,
     MatchVoteCreate,
 )
+from app.domain.exceptions import (
+    MatchNotFoundError,
+    PlayerNotInMatchError,
+    AcceptanceExpiredError,
+    AcceptanceAlreadyProcessedError,
+)
 from app.interfaces.api.v1.dependencies.services import (
     get_match_service,
     get_vote_service,
@@ -28,6 +39,13 @@ from app.interfaces.api.v1.dependencies.services import (
 from app.infrastructure.database.session import get_session
 
 router = APIRouter()
+
+
+class MatchAcceptanceRequest(BaseModel):
+    match_id: int = Field(..., alias="matchId")
+    summoner_name: str = Field(..., alias="summonerName")
+
+    model_config = {"populate_by_name": True}
 
 
 @router.get("/", response_model=list[MatchResponse])
@@ -135,6 +153,38 @@ async def remake_match(
 ):
     """Solicita remake de uma partida."""
     return await service.remake(match_id)
+
+
+@router.post("/match/accept")
+async def accept_match(
+    payload: MatchAcceptanceRequest,
+    acceptance_service: MatchAcceptanceService = Depends(get_match_acceptance_service),
+):
+    """Aceita partida encontrada (compatibilidade frontend)."""
+    try:
+        return await acceptance_service.accept(payload.match_id, payload.summoner_name)
+    except MatchNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except PlayerNotInMatchError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except (AcceptanceExpiredError, AcceptanceAlreadyProcessedError) as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+
+
+@router.post("/match/decline")
+async def decline_match(
+    payload: MatchAcceptanceRequest,
+    acceptance_service: MatchAcceptanceService = Depends(get_match_acceptance_service),
+):
+    """Recusa partida encontrada (compatibilidade frontend)."""
+    try:
+        return await acceptance_service.decline(payload.match_id, payload.summoner_name)
+    except MatchNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except PlayerNotInMatchError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except (AcceptanceExpiredError, AcceptanceAlreadyProcessedError) as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
 
 
 @router.get("/matches/custom/{summoner_name}")

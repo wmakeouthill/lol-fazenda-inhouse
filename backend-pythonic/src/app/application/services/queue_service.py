@@ -106,7 +106,34 @@ class QueueService:
             
             # Verifica estado
             if player.state not in (PlayerState.IDLE.value, PlayerState.DISCONNECTED.value):
-                raise PlayerBusyError(request.summoner_name, player.state)
+                is_in_queue = await self._queue_repo.is_in_queue(request.summoner_name)
+
+                if player.state == PlayerState.IN_QUEUE.value and not is_in_queue:
+                    # Estado inconsistente: marca como IDLE e segue
+                    await self._player_repo.update_state(
+                        request.summoner_name,
+                        PlayerState.IDLE,
+                    )
+                else:
+                    # Se o jogador está marcado em match/draft/game mas não há match ativa, resetar
+                    from app.infrastructure.database.session import AsyncSessionLocal
+                    from app.infrastructure.repositories.match_repository_impl import (
+                        SQLAlchemyMatchRepository,
+                    )
+
+                    async with AsyncSessionLocal() as session:
+                        match_repo = SQLAlchemyMatchRepository(session)
+                        current_match = await match_repo.get_current_match_for_player(
+                            request.summoner_name
+                        )
+
+                    if not current_match:
+                        await self._player_repo.update_state(
+                            request.summoner_name,
+                            PlayerState.IDLE,
+                        )
+                    else:
+                        raise PlayerBusyError(request.summoner_name, player.state)
             
             # Verifica se já está na fila
             if await self._queue_repo.is_in_queue(request.summoner_name):

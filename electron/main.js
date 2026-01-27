@@ -65,9 +65,9 @@ let lastIdentifiedSession = null;
 let lastIdentificationTimestamp = 0;
 const IDENTIFICATION_COOLDOWN = 5000; // 5 segundos de cooldown
 
-// ✅ LOGS DESABILITADOS - Não salvar arquivos de log na raiz
-let LOG_FILE = null; // Desabilitado: path.join(__dirname, "..", "electron.log");
-let FRONTEND_LOG_FILE = null; // Desabilitado: path.join(__dirname, "..", "frontend.log");
+// ✅ LOGS HABILITADOS - Salvar arquivos de log na raiz
+let LOG_FILE = path.join(__dirname, "..", "electron.log");
+let FRONTEND_LOG_FILE = path.join(__dirname, "..", "frontend.log");
 
 function sanitizeForLog(value) {
   try {
@@ -2121,7 +2121,25 @@ async function handleMatchFoundEvent(json) {
 
     // ✅ ENVIAR para o frontend via IPC
     if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.send("match-found", json);
+      let frontendData = { ...(json.data || json) };
+
+      // Garantir matchId
+      if (!frontendData.matchId && json.data?.matchId) {
+        frontendData.matchId = json.data.matchId;
+      }
+      if (!frontendData.matchId && json.matchId) {
+        frontendData.matchId = json.matchId;
+      }
+
+      // Garantir team1/team2 com base em teams
+      if (frontendData.teams && (frontendData.teams.blue || frontendData.teams.red)) {
+        frontendData.team1 =
+          frontendData.team1 || frontendData.teams.blue?.players || [];
+        frontendData.team2 =
+          frontendData.team2 || frontendData.teams.red?.players || [];
+      }
+
+      mainWindow.webContents.send("match-found", frontendData);
       safeLog(
         "🎯 [session-match-found] ✅ Match_found enviado para o frontend via IPC"
       );
@@ -3123,8 +3141,8 @@ async function handleDraftUpdateEvent(json) {
       currentSummoner || "UNKNOWN"
     );
 
-    // ✅ CORREÇÃO: draft_update é apenas timer - validar por allowedSummoners ou targetSummoner
-    let isForThisPlayer = false;
+    // ✅ CORREÇÃO: draft_update é apenas timer - se não houver filtro, enviar para todos
+    let isForThisPlayer = true;
     if (
       draftData.allowedSummoners &&
       Array.isArray(draftData.allowedSummoners)
@@ -3142,6 +3160,10 @@ async function handleDraftUpdateEvent(json) {
         currentSummoner.toLowerCase().trim();
       safeLog(
         `🔄 [draft-update] Validação por targetSummoner: ${isForThisPlayer}`
+      );
+    } else {
+      safeLog(
+        "🔄 [draft-update] Sem filtro de destino - enviando para todos"
       );
     }
 

@@ -119,6 +119,20 @@ class MatchService:
 
         match.match_status = MatchStatus.DRAFT
         updated = await self._match_repo.update(match)
+
+        # Limpa estados voláteis relacionados (aceitação/draft)
+        try:
+            from app.application.services.match_acceptance_service import (
+                get_match_acceptance_service,
+            )
+            from app.infrastructure.cache.state_manager import state_manager
+
+            acceptance_service = get_match_acceptance_service()
+            await acceptance_service.cancel(match_id, reason or "cancelled")
+            await state_manager.remove_draft(match_id)
+        except Exception:
+            # Não bloqueia cancelamento se cache falhar
+            pass
         
         # Atualiza estado dos jogadores
         await self._update_players_state(match, PlayerState.IN_DRAFT)
@@ -251,6 +265,17 @@ class MatchService:
                 match.completed_at = datetime.now(timezone.utc)
                 await self._match_repo.update(match)
                 await self._update_players_state(match, PlayerState.IDLE)
+                try:
+                    from app.application.services.match_acceptance_service import (
+                        get_match_acceptance_service,
+                    )
+                    from app.infrastructure.cache.state_manager import state_manager
+
+                    acceptance_service = get_match_acceptance_service()
+                    await acceptance_service.cancel(match.id, "stale_cleanup")
+                    await state_manager.remove_draft(match.id)
+                except Exception:
+                    pass
                 count += 1
         
         return count

@@ -4465,12 +4465,20 @@ export class App implements OnInit, OnDestroy {
       case 'game_in_progress':
         await this.handleGameInProgressFromPolling(response);
         break;
+      case 'in_queue':
+        await this.handleInQueueFromPolling();
+        break;
       case 'none':
         await this.handleNoStatusFromPolling();
         break;
       default:
         console.warn(`⚠️ [App] Status desconhecido: ${newStatus}`);
     }
+  }
+
+  private async handleInQueueFromPolling(): Promise<void> {
+    this._isInQueueSignal.set(true);
+    await this.refreshQueueStatus();
   }
 
   // ✅ NOVO: Processar match_found detectado via polling
@@ -4530,37 +4538,20 @@ export class App implements OnInit, OnDestroy {
       return;
     }
 
-    // ✅ IDENTIFICAR: Time do jogador atual
-    const currentPlayerIdentifiers = this.getCurrentPlayerIdentifiers();
-    const isInTeam1 = team1Players.some((name: string) =>
-      currentPlayerIdentifiers.some(id => this.namesMatch(id, name))
-    );
+    if (!matchData.teams) {
+      matchData.teams = {
+        blue: { players: team1Players || [] },
+        red: { players: team2Players || [] }
+      };
+    }
+    matchData.team1 = matchData.team1 || team1Players;
+    matchData.team2 = matchData.team2 || team2Players;
+    matchData.matchId = response.matchId || matchData.matchId || matchData.id;
 
-    // ✅ CONSTRUIR: Dados do match_found
-    const matchFoundData: MatchFoundData = {
-      matchId: response.matchId || matchData.matchId || matchData.id,
-      playerSide: isInTeam1 ? 'blue' : 'red',
-      teammates: this.convertBasicPlayersToPlayerInfo(isInTeam1 ? team1Players : team2Players),
-      enemies: this.convertBasicPlayersToPlayerInfo(isInTeam1 ? team2Players : team1Players),
-      averageMMR: { yourTeam: 1200, enemyTeam: 1200 },
-      estimatedGameDuration: 25,
-      phase: 'match_found',
-      acceptTimeout: 30,
-      acceptanceTimer: 30
-    } as any; // ✅ Estrutura legada para polling (será substituída pelo WebSocket)
-
-    // ✅ ATUALIZAR: Estado local
-    this.matchFoundData = matchFoundData;
+    // ✅ Reutilizar handler principal para garantir estrutura completa no modal
+    this.handleMatchFound({ data: matchData });
     this._isInQueueSignal.set(false);
-    this._showMatchFoundSignal.set(true);
-    this.lastMatchId = response.matchId;
-
-    console.log('✅ [App] Match found processado via polling:', {
-      matchId: response.matchId,
-      playerSide: matchFoundData.playerSide,
-      teammatesCount: matchFoundData.teammates?.length || 0,
-      enemiesCount: matchFoundData.enemies?.length || 0
-    });
+    this.lastMatchId = matchData.matchId;
 
     this.addNotification('success', 'Partida Encontrada!', 'Você tem 30 segundos para aceitar.');
   }

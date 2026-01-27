@@ -741,17 +741,23 @@ export class ApiService {
 
   // New: join queue (used by app.ts)
   joinQueue(player: Player, preferences?: any): Observable<any> {
+    const summonerName = player?.displayName || player?.summonerName || '';
     const payload: any = {
       playerId: player?.id || null,
-      summonerName: player?.displayName || player?.summonerName,
+      summonerName,
       region: player?.region || 'br1',
       customLp: preferences?.customLp || null,
-      primaryLane: preferences?.primaryLane || null,
-      secondaryLane: preferences?.secondaryLane || null
+      primaryLane: preferences?.primaryLane || 'fill',
+      secondaryLane: preferences?.secondaryLane || 'fill'
     };
 
+    const headers = this.getAuthenticatedHeaders();
+    if (summonerName && !headers['X-Summoner-Name']) {
+      headers['X-Summoner-Name'] = summonerName;
+    }
+
     return this.http.post(`${this.baseUrl}/queue/join`, payload, {
-      headers: this.getAuthenticatedHeaders()
+      headers
     })
       .pipe(catchError(this.handleError));
   }

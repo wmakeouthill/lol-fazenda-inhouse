@@ -442,7 +442,13 @@ class MatchAcceptanceService:
             
             # Retorna jogadores que aceitaram à fila
             if accepted_players:
-                await self._return_players_to_queue(accepted_players)
+                participants_data = match.participants_data if match else None
+                pick_ban_data = match.pick_ban_data if match else None
+                await self._return_players_to_queue(
+                    accepted_players,
+                    participants_data=participants_data,
+                    pick_ban_data=pick_ban_data,
+                )
             
             # Aplica penalidade
             await self._apply_dodge_penalty(declined_players + pending_players)
@@ -463,7 +469,12 @@ class MatchAcceptanceService:
                 not_accepted=not_accepted
             )
     
-    async def _return_players_to_queue(self, summoner_names: list[str]) -> None:
+    async def _return_players_to_queue(
+        self,
+        summoner_names: list[str],
+        participants_data: list[dict[str, object]] | None = None,
+        pick_ban_data: dict | None = None,
+    ) -> None:
         """
         Retorna jogadores à fila após timeout.
         
@@ -476,16 +487,49 @@ class MatchAcceptanceService:
         from app.domain.entities.queue_player import QueuePlayer
         from app.domain.enums.player_state import PlayerState
         
+        def _normalize_lane(value: object | None) -> str:
+            if not value:
+                return "fill"
+            lane = str(value).lower().strip()
+            return "adc" if lane == "bot" else lane
+
+        participant_map: dict[str, dict[str, object]] = {}
+        if participants_data:
+            for entry in participants_data:
+                name = str(entry.get("summonerName") or entry.get("summoner_name") or "").strip()
+                if name:
+                    participant_map[name.lower()] = entry
+
+        if not participant_map and pick_ban_data and isinstance(pick_ban_data, dict):
+            teams = pick_ban_data.get("teams") if isinstance(pick_ban_data.get("teams"), dict) else {}
+            for side in ("blue", "red"):
+                players = teams.get(side, {}).get("players") if isinstance(teams.get(side, {}), dict) else None
+                if isinstance(players, list):
+                    for entry in players:
+                        if not isinstance(entry, dict):
+                            continue
+                        name = str(entry.get("summonerName") or entry.get("summoner_name") or "").strip()
+                        if name:
+                            participant_map[name.lower()] = entry
+
         async with AsyncSessionLocal() as session:
             queue_repo = SQLAlchemyQueuePlayerRepository(session)
             player_repo = SQLAlchemyPlayerRepository(session)
             
             for name in summoner_names:
+                entry = participant_map.get(name.lower(), {})
+                primary_lane = _normalize_lane(entry.get("primaryLane") or entry.get("primary_lane"))
+                secondary_lane = _normalize_lane(entry.get("secondaryLane") or entry.get("secondary_lane"))
+                custom_lp = entry.get("customLp") or entry.get("custom_lp") or 0
+                custom_mmr = entry.get("mmr") or entry.get("customMmr") or entry.get("custom_mmr") or 1000
+
                 # Cria entrada na fila novamente
                 queue_player = QueuePlayer(
                     summoner_name=name,
-                    primary_lane="fill",
-                    secondary_lane="fill",
+                    primary_lane=primary_lane,
+                    secondary_lane=secondary_lane,
+                    custom_lp=int(custom_lp) if str(custom_lp).isdigit() else 0,
+                    custom_mmr=int(custom_mmr) if str(custom_mmr).isdigit() else 1000,
                 )
                 await queue_repo.add(queue_player)
                 

@@ -115,17 +115,18 @@ async def _handle_draft_timer(data: dict) -> None:
     await _send_to_match_players(match_id, message)
 
 
-async def _publish_draft_updated(match_id: int) -> None:
+async def _publish_draft_updated(match_id: int) -> dict | None:
     async with AsyncSessionLocal() as session:
         persistence_service = DraftPersistenceService(session)
         pick_ban_data = await persistence_service.get_pick_ban_data(match_id)
         if not pick_ban_data:
-            return
+            return None
         message = WebSocketMessage(
             type=WebSocketMessageType.DRAFT_UPDATED,
             data=pick_ban_data,
         )
         await _send_to_match_players(match_id, message)
+        return pick_ban_data
 
 
 async def _handle_draft_started(data: dict) -> None:
@@ -133,10 +134,10 @@ async def _handle_draft_started(data: dict) -> None:
     if match_id is None:
         return
 
-    await _publish_draft_updated(match_id)
+    pick_ban_data = await _publish_draft_updated(match_id)
     message = WebSocketMessage(
         type=WebSocketMessageType.DRAFT_STARTED_EVENT,
-        data={"matchId": match_id},
+        data=pick_ban_data or {"matchId": match_id},
     )
     await _send_to_match_players(match_id, message)
 

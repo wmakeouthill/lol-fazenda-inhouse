@@ -11,7 +11,10 @@ Ponto de entrada da aplicação. Configura:
 """
 
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import AsyncGenerator
+
+import logging
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -55,6 +58,22 @@ from app.interfaces.api.v1.routers import (
 from app.interfaces.api.exception_handlers import setup_exception_handlers
 from app.interfaces.websocket.connection_manager import ws_manager
 from app.interfaces.websocket.event_bridge import register_realtime_event_bridges
+
+
+def _setup_file_logging() -> None:
+    root_dir = Path(__file__).resolve().parents[3]
+    log_path = root_dir / "backend.log"
+
+    handlers: list[logging.Handler] = [
+        logging.FileHandler(log_path, encoding="utf-8"),
+        logging.StreamHandler(),
+    ]
+
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s [%(name)s] %(message)s",
+        handlers=handlers,
+    )
 
 
 @asynccontextmanager
@@ -139,6 +158,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
 
 def create_app() -> FastAPI:
+    _setup_file_logging()
     """
     Factory para criar a aplicação FastAPI.
     
