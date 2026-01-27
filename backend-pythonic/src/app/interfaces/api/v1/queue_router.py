@@ -8,6 +8,8 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
 
+from app.infrastructure.config.settings import settings
+from app.domain.exceptions import DiscordLinkRequiredError
 from app.domain.schemas.queue_schema import (
     JoinQueueRequest,
     QueuePlayerInfo,
@@ -60,24 +62,24 @@ async def get_queue_status(
 
         players_info.append(
             QueuePlayerInfo(
-                summoner_name=player.summoner_name,
+                summonerName=player.summoner_name,
                 position=index,
-                wait_time=format_wait_time(player.wait_time_seconds),
-                custom_lp=0,
-                custom_mmr=0,
-                primary_lane=player.primary_lane.value,
-                secondary_lane=player.secondary_lane.value,
-                is_current_player=is_current,
+                waitTime=format_wait_time(player.wait_time_seconds),
+                customLp=0,
+                customMmr=0,
+                primaryLane=player.primary_lane.value,
+                secondaryLane=player.secondary_lane.value,
+                isCurrentPlayer=is_current,
             )
         )
 
     return QueueStatusResponse(
-        players_in_queue=state.total_players,
-        players_in_queue_list=players_info,
-        average_wait_time=state.average_wait_time_seconds,
-        estimated_match_time=0,
-        is_active=True,
-        is_current_player_in_queue=current_in_queue,
+        playersInQueue=state.total_players,
+        playersInQueueList=players_info,
+        averageWaitTime=state.average_wait_time_seconds,
+        estimatedMatchTime=0,
+        isActive=True,
+        isCurrentPlayerInQueue=current_in_queue,
     )
 
 
@@ -90,6 +92,10 @@ async def get_queue_status(
 async def join_queue(
     request: JoinQueueRequest,
     x_summoner_name: str = Header(..., alias="X-Summoner-Name"),
+    require_discord: bool = Query(
+        bool(settings.DISCORD_BOT_TOKEN or settings.DISCORD_GUILD_ID or settings.DISCORD_QUEUE_CHANNEL_ID),
+        description="Validar vínculo Discord",
+    ),
     service: QueueService = Depends(get_queue_service),
 ) -> dict:
     """
@@ -107,7 +113,13 @@ async def join_queue(
             detail="Nome do invocador não corresponde ao header",
         )
     
-    await service.join_queue(request)
+    try:
+        await service.join_queue(request, require_discord=require_discord)
+    except DiscordLinkRequiredError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=str(exc),
+        ) from exc
     state = await service.get_queue_state()
 
     position = next(

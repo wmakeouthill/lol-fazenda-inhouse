@@ -39,6 +39,7 @@ class WebSocketMessageType(str, Enum):
     MATCH_CANCELLED = "MATCH_CANCELLED"
     MATCH_STARTED = "MATCH_STARTED"
     MATCH_ENDED = "MATCH_ENDED"
+    MATCH_FOUND = "match_found"
     
     # Acceptance
     ACCEPT_REQUIRED = "ACCEPT_REQUIRED"
@@ -46,6 +47,8 @@ class WebSocketMessageType(str, Enum):
     PLAYER_DECLINED = "PLAYER_DECLINED"
     ACCEPTANCE_TIMEOUT = "ACCEPTANCE_TIMEOUT"
     ALL_ACCEPTED = "ALL_ACCEPTED"
+    ACCEPTANCE_TIMER = "acceptance_timer"
+    ACCEPTANCE_PROGRESS = "acceptance_progress"
     
     # Draft
     DRAFT_STARTED = "DRAFT_STARTED"
@@ -54,6 +57,9 @@ class WebSocketMessageType(str, Enum):
     DRAFT_BAN = "DRAFT_BAN"
     DRAFT_TIMER = "DRAFT_TIMER"
     DRAFT_COMPLETE = "DRAFT_COMPLETE"
+    DRAFT_UPDATE = "draft_update"
+    DRAFT_UPDATED = "draft_updated"
+    DRAFT_STARTED_EVENT = "draft_started"
     
     # Vote
     VOTE_REQUIRED = "VOTE_REQUIRED"

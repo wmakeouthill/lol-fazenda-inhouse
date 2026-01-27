@@ -5,6 +5,7 @@ Endpoints para integração com Discord.
 """
 
 import logging
+from datetime import datetime, timedelta, timezone
 from typing import Any, Optional, cast
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -41,6 +42,11 @@ router = APIRouter()
 logger = logging.getLogger(__name__)
 
 GUILD_ID_NOT_CONFIGURED = "guild_id não configurado"
+
+# Cache para Discord users com TTL
+_discord_users_cache: dict[str, Any] = {}
+_discord_users_cache_time: dict[str, datetime] = {}
+DISCORD_USERS_CACHE_TTL_SECONDS = 5  # Cache de 5 segundos
 
 
 def _summoner_name_parts(summoner_name: str) -> tuple[str, str, str]:
@@ -97,6 +103,10 @@ async def _link_create_callback(
             await repo.add(link)
         
         await session.commit()
+    
+    # Invalidar cache de users quando link é criado/atualizado
+    _invalidate_discord_users_cache()
+    logger.debug(f"[Discord] Link criado/atualizado: {discord_username} -> {full_name}, cache invalidado")
 
 
 async def _link_delete_callback(discord_id: str) -> None:
@@ -105,6 +115,10 @@ async def _link_delete_callback(discord_id: str) -> None:
         repo = SQLAlchemyDiscordLolLinkRepository(session)
         await repo.deactivate(discord_id)
         await session.commit()
+    
+    # Invalidar cache de users quando link é removido
+    _invalidate_discord_users_cache()
+    logger.debug(f"[Discord] Link removido: {discord_id}, cache invalidado")
 
 
 async def _link_get_callback(discord_id: str) -> Optional[ExternalDiscordLolLink]:
@@ -411,6 +425,7 @@ async def get_discord_config(
 
 @router.get("/users")
 async def get_discord_users(
+    force_refresh: bool = False,  # Query param para forçar atualização
     link_repo: SQLAlchemyDiscordLolLinkRepository = Depends(get_discord_link_repository),
     config_repo: SQLAlchemyDiscordConfigRepository = Depends(get_discord_config_repository),
     setting_repo: SQLAlchemySettingRepository = Depends(get_setting_repository),
@@ -419,6 +434,9 @@ async def get_discord_users(
     Retorna usuários do canal de lobby monitorado.
 
     Mantém também os vínculos ativos para compatibilidade.
+    
+    Args:
+        force_refresh: Se True, ignora cache e força busca no Discord
     """
     config = await _resolve_config(config_repo, None)
     stored = await _get_discord_settings(setting_repo)
@@ -431,6 +449,7 @@ async def get_discord_users(
     if not queue_channel_id:
         queue_channel_id = stored.get("queue_channel_id")
 
+    # Sempre buscar links atualizados (são rápidos de consultar no DB)
     links = await link_repo.get_active_links()
 
     if not guild_id or not queue_channel_id:
@@ -441,6 +460,26 @@ async def get_discord_users(
             "reason": "config_not_found",
         }
 
+    # Chave do cache baseada em guild_id + queue_channel_id
+    cache_key = f"{guild_id}:{queue_channel_id}"
+    now = datetime.now(timezone.utc)
+    
+    # Verificar cache (se não for force_refresh)
+    if not force_refresh and cache_key in _discord_users_cache:
+        cache_time = _discord_users_cache_time.get(cache_key)
+        if cache_time and (now - cache_time).total_seconds() < DISCORD_USERS_CACHE_TTL_SECONDS:
+            logger.debug(f"[Discord] Retornando users do cache (TTL: {DISCORD_USERS_CACHE_TTL_SECONDS}s)")
+            cached_data = _discord_users_cache[cache_key]
+            return {
+                "users": cached_data["users"],
+                "linkedUsers": [_link_to_payload(link) for link in links],
+                "isConnected": cached_data["isConnected"],
+                "guildId": guild_id,
+                "queueChannelId": queue_channel_id,
+                "cached": True,  # Indicar que veio do cache
+            }
+
+    # Buscar dados atualizados do Discord
     links_by_discord_id = {
         cast(str, link.discord_id): link
         for link in links
@@ -453,12 +492,22 @@ async def get_discord_users(
         links_by_discord_id,
     )
 
+    # Atualizar cache
+    _discord_users_cache[cache_key] = {
+        "users": users_payload,
+        "isConnected": service.is_connected,
+    }
+    _discord_users_cache_time[cache_key] = now
+    
+    logger.debug(f"[Discord] Cache atualizado ({len(users_payload)} users)")
+
     return {
         "users": users_payload,
         "linkedUsers": [_link_to_payload(link) for link in links],
         "isConnected": service.is_connected,
         "guildId": guild_id,
         "queueChannelId": queue_channel_id,
+        "cached": False,  # Indicar que são dados frescos
     }
 
 
@@ -530,8 +579,26 @@ async def remove_discord_link(
 
     service = await _get_discord_runtime(config_repo)
     service.remove_link(cast(str, link.discord_id))
+    
+    # Invalidar cache de users quando link é removido
+    _invalidate_discord_users_cache()
 
     return {"success": True}
+
+
+@router.post("/users/refresh")
+async def refresh_discord_users_cache():
+    """Invalida cache de Discord users para forçar atualização."""
+    _invalidate_discord_users_cache()
+    logger.info("[Discord] Cache de users invalidado manualmente")
+    return {"success": True, "message": "Cache invalidado"}
+
+
+def _invalidate_discord_users_cache():
+    """Invalida todo o cache de Discord users."""
+    global _discord_users_cache, _discord_users_cache_time
+    _discord_users_cache.clear()
+    _discord_users_cache_time.clear()
 
 
 @router.get("/voice-channels")

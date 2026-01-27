@@ -79,20 +79,24 @@ class JoinQueueRequest(BaseModel):
         ...,
         min_length=3,
         max_length=100,
+        alias="summonerName",  # Aceitar camelCase do frontend
         description="Nome do invocador (GameName#TagLine)"
     )
     primary_lane: Lane = Field(
         default=Lane.FILL,
+        alias="primaryLane",  # Aceitar camelCase do frontend
         description="Lane preferencial"
     )
     secondary_lane: Lane = Field(
         default=Lane.FILL,
+        alias="secondaryLane",  # Aceitar camelCase do frontend
         description="Lane secundária"
     )
     region: str = Field(default="br1", description="Região")
     
-    model_config = {
-        "json_schema_extra": {
+    model_config = ConfigDict(
+        populate_by_name=True,  # Aceitar tanto snake_case quanto camelCase
+        json_schema_extra={
             "examples": [
                 {
                     "summoner_name": "Faker#KR1",
@@ -101,8 +105,8 @@ class JoinQueueRequest(BaseModel):
                     "region": "br1",
                 }
             ]
-        }
-    }
+        },
+    )
 
 
 class LeaveQueueRequest(BaseModel):

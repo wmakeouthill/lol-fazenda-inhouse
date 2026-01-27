@@ -14,9 +14,13 @@ from app.domain.enums import Lane
 from app.domain.schemas.queue_schema import JoinQueueRequest
 from app.infrastructure.database.session import AsyncSessionLocal
 from app.infrastructure.repositories.player_repository_impl import SQLAlchemyPlayerRepository
+from app.infrastructure.repositories.discord_lol_link_repository_impl import (
+    SQLAlchemyDiscordLolLinkRepository,
+)
 from app.infrastructure.repositories.queue_player_repository_impl import (
     SQLAlchemyQueuePlayerRepository,
 )
+from app.infrastructure.config.settings import settings
 
 from app.interfaces.websocket.handlers.base import BaseHandler, IncomingMessage
 
@@ -55,6 +59,7 @@ class QueueHandler(BaseHandler):
             service = QueueService(
                 SQLAlchemyPlayerRepository(session),
                 SQLAlchemyQueuePlayerRepository(session),
+                SQLAlchemyDiscordLolLinkRepository(session),
             )
             try:
                 result = await action(service)
@@ -113,13 +118,21 @@ class QueueHandler(BaseHandler):
             secondary_lane = Lane.FILL
 
         request = JoinQueueRequest(
-            summoner_name=summoner_name,
-            primary_lane=primary_lane,
-            secondary_lane=secondary_lane,
+            summonerName=summoner_name,
+            primaryLane=primary_lane,
+            secondaryLane=secondary_lane,
             region=message.data.get("region") or "br1",
         )
 
-        await self._run_with_queue_service(lambda service: service.join_queue(request))
+        require_discord = bool(
+            settings.DISCORD_BOT_TOKEN
+            or settings.DISCORD_GUILD_ID
+            or settings.DISCORD_QUEUE_CHANNEL_ID
+        )
+
+        await self._run_with_queue_service(
+            lambda service: service.join_queue(request, require_discord=require_discord)
+        )
         state = await self._run_with_queue_service(lambda service: service.get_queue_state())
         position = next(
             (

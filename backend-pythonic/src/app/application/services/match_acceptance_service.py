@@ -6,6 +6,7 @@ Controla o fluxo de aceitar/recusar quando uma partida é encontrada.
 """
 
 import asyncio
+import logging
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Optional
@@ -22,6 +23,10 @@ from app.infrastructure.cache.state_manager import (
     state_manager,
 )
 from app.infrastructure.cache.concurrency import event_bus
+from app.infrastructure.config.settings import settings
+
+
+logger = logging.getLogger(__name__)
 
 
 def _utcnow() -> datetime:
@@ -118,6 +123,12 @@ class MatchAcceptanceService:
             "players": player_names,
             "timeout_seconds": timeout,
         })
+
+        await self._notify_match_found(match_id, player_names, timeout)
+
+        # Auto-accept bots (se habilitado)
+        if self._auto_accept_bots:
+            await self._auto_accept_bot_players(match_id, player_names)
         
         return state
     
@@ -374,28 +385,238 @@ class MatchAcceptanceService:
             })
     
     async def _handle_timeout(self, match_id: int) -> None:
-        """Trata timeout da aceitação."""
-        state = await state_manager.get_acceptance_state(match_id)
-        if not state:
+        """
+        Trata timeout da aceitação.
+        
+        Fluxo:
+        1. Verifica estado atual
+        2. Se já completou, ignora
+        3. Separa jogadores (aceitos vs recusados/pending)
+        4. Cancela match no banco
+        5. Retorna jogadores que aceitaram à fila
+        6. Aplica penalidade em quem recusou/não respondeu
+        """
+        async with self._lock:
+            state = await state_manager.get_acceptance_state(match_id)
+            if not state:
+                return
+            
+            # Se já completou, não faz nada
+            if state.all_accepted:
+                logger.info(f"[Timeout] Match {match_id} aceita a tempo, ignorando timeout")
+                return
+            
+            logger.warning(
+                f"[Timeout] ⏰ Match {match_id} expirou! "
+                f"Aceitos: {sum(1 for v in state.players.values() if v is True)}/{len(state.players)}"
+            )
+            
+            # Separa jogadores
+            accepted_players = [
+                name for name, status in state.players.items() 
+                if status is True
+            ]
+            declined_players = [
+                name for name, status in state.players.items()
+                if status is False
+            ]
+            pending_players = [
+                name for name, status in state.players.items()
+                if status is None
+            ]
+            
+            not_accepted = declined_players + pending_players
+            
+            # Cancela a match no banco
+            from app.infrastructure.database.session import AsyncSessionLocal
+            from app.infrastructure.repositories.match_repository_impl import SQLAlchemyMatchRepository
+            
+            async with AsyncSessionLocal() as session:
+                match_repo = SQLAlchemyMatchRepository(session)
+                match = await match_repo.get_by_id(match_id)
+                if match:
+                    match.cancel()
+                    await match_repo.update(match)
+                    await session.commit()
+                    logger.info(f"[Timeout] Match {match_id} cancelada no banco")
+            
+            # Retorna jogadores que aceitaram à fila
+            if accepted_players:
+                await self._return_players_to_queue(accepted_players)
+            
+            # Aplica penalidade
+            await self._apply_dodge_penalty(declined_players + pending_players)
+            
+            # Publica eventos
+            await event_bus.publish("match.acceptance_timeout", {
+                "match_id": match_id,
+                "not_accepted": not_accepted,
+                "accepted": accepted_players,
+                "declined": declined_players,
+                "pending": pending_players,
+            })
+            
+            await self._complete_acceptance(
+                match_id, 
+                success=False, 
+                timed_out=True,
+                not_accepted=not_accepted
+            )
+    
+    async def _return_players_to_queue(self, summoner_names: list[str]) -> None:
+        """
+        Retorna jogadores à fila após timeout.
+        
+        Args:
+            summoner_names: Lista de jogadores que aceitaram
+        """
+        from app.infrastructure.database.session import AsyncSessionLocal
+        from app.infrastructure.repositories.queue_player_repository_impl import SQLAlchemyQueuePlayerRepository
+        from app.infrastructure.repositories.player_repository_impl import SQLAlchemyPlayerRepository
+        from app.domain.entities.queue_player import QueuePlayer
+        from app.domain.enums.player_state import PlayerState
+        
+        async with AsyncSessionLocal() as session:
+            queue_repo = SQLAlchemyQueuePlayerRepository(session)
+            player_repo = SQLAlchemyPlayerRepository(session)
+            
+            for name in summoner_names:
+                # Cria entrada na fila novamente
+                queue_player = QueuePlayer(
+                    summoner_name=name,
+                    primary_lane="fill",
+                    secondary_lane="fill",
+                )
+                await queue_repo.add(queue_player)
+                
+                # Volta estado para IN_QUEUE
+                await player_repo.update_state(name, PlayerState.IN_QUEUE)
+            
+            await session.commit()
+            
+            logger.info(
+                f"[Timeout] ✅ {len(summoner_names)} jogadores retornados à fila: {summoner_names}"
+            )
+    
+    async def _apply_dodge_penalty(self, summoner_names: list[str]) -> None:
+        """
+        Aplica penalidade por dodge (recusar/timeout).
+        
+        Args:
+            summoner_names: Lista de jogadores que recusaram ou não responderam
+        """
+        if not summoner_names:
             return
         
-        # Lista quem não aceitou
-        not_accepted = [
-            name for name, accepted in state.players.items()
-            if accepted is not True
-        ]
+        # Penalidade mínima: jogador volta para IDLE após dodge/timeout.
         
-        await event_bus.publish("match.acceptance_timeout", {
-            "match_id": match_id,
-            "not_accepted": not_accepted,
-        })
+        from app.infrastructure.database.session import AsyncSessionLocal
+        from app.infrastructure.repositories.player_repository_impl import SQLAlchemyPlayerRepository
+        from app.domain.enums.player_state import PlayerState
         
-        await self._complete_acceptance(
-            match_id, 
-            success=False, 
-            timed_out=True,
-            not_accepted=not_accepted
+        async with AsyncSessionLocal() as session:
+            player_repo = SQLAlchemyPlayerRepository(session)
+            
+            for name in summoner_names:
+                # Por enquanto, apenas volta para IDLE
+                await player_repo.update_state(name, PlayerState.IDLE)
+            
+            await session.commit()
+        
+        logger.warning(
+            f"[Penalty] ⚠️ {len(summoner_names)} jogadores com dodge: {summoner_names}"
         )
+
+    async def _auto_accept_bot_players(
+        self,
+        match_id: int,
+        player_names: list[str],
+    ) -> None:
+        """
+        Auto-aceita jogadores identificados como bots.
+        """
+        for name in player_names:
+            if not self._is_bot_player(name):
+                continue
+
+            try:
+                await asyncio.sleep(0.5)
+                await self.accept(match_id, name)
+            except Exception as e:
+                logger.warning(f"Erro ao auto-aceitar bot {name}: {e}")
+
+    def _is_bot_player(self, summoner_name: str) -> bool:
+        """Detecta bot pelo nome do invocador."""
+        lower_name = summoner_name.lower()
+        bot_patterns = ["bot", "ai", "computer", "test"]
+        return any(pattern in lower_name for pattern in bot_patterns)
+
+    async def _notify_match_found(
+        self,
+        match_id: int,
+        player_names: list[str],
+        timeout_seconds: int,
+    ) -> None:
+        """
+        Envia payload completo de match_found para os jogadores via WebSocket.
+        """
+        try:
+            from app.infrastructure.database.session import AsyncSessionLocal
+            from app.infrastructure.repositories.match_repository_impl import SQLAlchemyMatchRepository
+            from app.infrastructure.repositories.player_repository_impl import SQLAlchemyPlayerRepository
+            from app.domain.schemas.unified_match_data_mapper import UnifiedMatchDataMapper
+            from app.interfaces.websocket.connection_manager import (
+                WebSocketMessage,
+                WebSocketMessageType,
+                ws_manager,
+            )
+
+            async with AsyncSessionLocal() as session:
+                match_repo = SQLAlchemyMatchRepository(session)
+                player_repo = SQLAlchemyPlayerRepository(session)
+                match = await match_repo.get_by_id(match_id)
+                if not match:
+                    return
+
+                pick_ban_data = match.pick_ban_data
+
+                if not pick_ban_data:
+                    team1_entities = []
+                    for name in match.team1_players:
+                        player = await player_repo.get_by_summoner_name(name)
+                        if player:
+                            team1_entities.append(player)
+
+                    team2_entities = []
+                    for name in match.team2_players:
+                        player = await player_repo.get_by_summoner_name(name)
+                        if player:
+                            team2_entities.append(player)
+
+                    unified_match = UnifiedMatchDataMapper.to_unified_dto(
+                        match,
+                        team1_entities,
+                        team2_entities,
+                        phase="match_found",
+                    )
+                    pick_ban_data = unified_match.to_json_dict()
+                    UnifiedMatchDataMapper._add_legacy_team_arrays(pick_ban_data)
+
+                if isinstance(pick_ban_data, dict):
+                    pick_ban_data.setdefault("phase", "match_found")
+                    pick_ban_data.setdefault("timeoutSeconds", timeout_seconds)
+                    pick_ban_data.setdefault("acceptedCount", 0)
+                    pick_ban_data.setdefault("totalPlayers", len(player_names))
+
+                message = WebSocketMessage(
+                    type=WebSocketMessageType.MATCH_FOUND,
+                    data=pick_ban_data,
+                )
+
+                for summoner_name in player_names:
+                    await ws_manager.send_to_summoner(summoner_name, message)
+        except Exception as e:
+            logger.warning(f"[MatchFound] Falha ao notificar jogadores: {e}")
     
     async def _complete_acceptance(
         self,
@@ -412,13 +633,23 @@ class MatchAcceptanceService:
             del self._active_timers[match_id]
         
         if success:
+            logger.info(f"[Acceptance] ✅ Match {match_id} - Todos aceitaram! Iniciando draft...")
+            
             # Todos aceitaram - inicia draft
             await event_bus.publish("match.all_accepted", {
                 "match_id": match_id,
             })
+            
+            # Inicia draft automaticamente
+            await self._start_draft_phase(match_id)
         else:
             # Partida cancelada
             reason = "timeout" if timed_out else f"declined_by_{declined_by}"
+            
+            logger.warning(
+                f"[Acceptance] ❌ Match {match_id} cancelada - "
+                f"Motivo: {reason}, Não aceitaram: {not_accepted or []}"
+            )
             
             await event_bus.publish("match.cancelled", {
                 "match_id": match_id,
@@ -429,6 +660,60 @@ class MatchAcceptanceService:
         
         # Remove estado de aceitação
         await state_manager.remove_acceptance(match_id)
+    
+    async def _start_draft_phase(self, match_id: int) -> None:
+        """Inicia fase de draft após aceitação completa."""
+        from app.infrastructure.database.session import AsyncSessionLocal
+        from app.infrastructure.repositories.match_repository_impl import SQLAlchemyMatchRepository
+        from app.infrastructure.repositories.player_repository_impl import SQLAlchemyPlayerRepository
+        from app.application.services.draft_service import get_draft_service
+        from app.domain.enums.player_state import PlayerState
+        from app.domain.enums.match_status import MatchStatus
+        
+        try:
+            async with AsyncSessionLocal() as session:
+                match_repo = SQLAlchemyMatchRepository(session)
+                player_repo = SQLAlchemyPlayerRepository(session)
+                
+                # Carrega match completa
+                match = await match_repo.get_by_id(match_id)
+                if not match:
+                    logger.error(f"[Draft] Match {match_id} não encontrada")
+                    return
+                
+                # Atualiza status da match
+                match.match_status = MatchStatus.DRAFT
+                await match_repo.update(match)
+                
+                # Atualiza estado dos jogadores para IN_DRAFT
+                all_players = (
+                    list(match.team1_players) + 
+                    list(match.team2_players)
+                )
+                for player_name in all_players:
+                    await player_repo.update_state(player_name, PlayerState.IN_DRAFT)
+                
+                await session.commit()
+                
+                logger.info(f"[Draft] Match {match_id} transicionada para DRAFT")
+            
+            # Prepara times com lanes (TODO: pegar do pick_ban_data quando disponível)
+            from app.domain.enums.lane import Lane
+            blue_team = {player: Lane.FILL for player in match.team1_players}
+            red_team = {player: Lane.FILL for player in match.team2_players}
+            
+            # Inicia draft service
+            draft_service = get_draft_service()
+            await draft_service.start_draft(
+                match_id=match_id,
+                blue_team=blue_team,
+                red_team=red_team,
+            )
+            
+            logger.info(f"[Draft] 🎮 Draft iniciado para match {match_id}")
+            
+        except Exception as e:
+            logger.error(f"[Draft] Erro ao iniciar draft para match {match_id}: {e}")
 
 
 # Factory function para dependency injection
@@ -439,5 +724,8 @@ def get_match_acceptance_service() -> MatchAcceptanceService:
     """Retorna instância singleton do MatchAcceptanceService."""
     global _acceptance_service
     if _acceptance_service is None:
-        _acceptance_service = MatchAcceptanceService()
+        _acceptance_service = MatchAcceptanceService(
+            timeout_seconds=settings.MATCH_ACCEPTANCE_TIMEOUT_SECONDS,
+            auto_accept_bots=True,
+        )
     return _acceptance_service

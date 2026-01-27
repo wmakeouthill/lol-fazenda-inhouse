@@ -21,6 +21,7 @@ from app.application.services.draft_service import get_draft_service
 from app.application.services.game_monitoring_service import get_game_monitoring_service
 from app.application.services.match_acceptance_service import get_match_acceptance_service
 from app.infrastructure.config.settings import settings
+from app.infrastructure.cache.concurrency import event_bus
 from app.infrastructure.database.session import AsyncSessionLocal, engine
 from app.infrastructure.external.champion_service import get_champion_service
 from app.infrastructure.tasks.base import get_task_manager
@@ -30,6 +31,7 @@ from app.infrastructure.tasks.discord_broadcast_task import DiscordBroadcastTask
 from app.infrastructure.tasks.draft_timeout_task import DraftTimeoutTask
 from app.infrastructure.tasks.game_monitoring_task import GameMonitoringTask
 from app.infrastructure.tasks.match_acceptance_timeout_task import MatchAcceptanceTimeoutTask
+from app.infrastructure.tasks.matchmaking_orchestrator_task import MatchmakingOrchestratorTask
 from app.infrastructure.tasks.queue_broadcast_task import QueueBroadcastTask
 from app.application.services.database_seeder_service import DatabaseSeederService
 from app.interfaces.api.v1.routers import (
@@ -53,6 +55,134 @@ from app.interfaces.api.v1.routers import (
 )
 from app.interfaces.api.exception_handlers import setup_exception_handlers
 from app.interfaces.websocket.connection_manager import ws_manager
+
+
+def _register_realtime_event_bridges() -> None:
+    from app.infrastructure.cache.state_manager import state_manager
+    from app.infrastructure.database.session import AsyncSessionLocal
+    from app.infrastructure.repositories.match_repository_impl import SQLAlchemyMatchRepository
+    from app.application.services.draft_persistence_service import DraftPersistenceService
+    from app.interfaces.websocket.connection_manager import (
+        WebSocketMessage,
+        WebSocketMessageType,
+    )
+
+    async def _get_match_players(match_id: int) -> list[str]:
+        async with AsyncSessionLocal() as session:
+            match_repo = SQLAlchemyMatchRepository(session)
+            match = await match_repo.get_by_id(match_id)
+            if not match:
+                return []
+            return match.team1_players + match.team2_players
+
+    async def _send_to_match_players(match_id: int, message: WebSocketMessage) -> None:
+        await ws_manager.broadcast_to_match(match_id, message)
+        for summoner_name in await _get_match_players(match_id):
+            await ws_manager.send_to_summoner(summoner_name, message)
+
+    async def _handle_acceptance_timer(data: dict) -> None:
+        match_id = data.get("match_id") or data.get("matchId")
+        seconds = data.get("seconds") or data.get("secondsRemaining")
+        if match_id is None:
+            return
+
+        state = await state_manager.get_acceptance_state(match_id)
+        if not state:
+            return
+
+        payload = {
+            "matchId": match_id,
+            "secondsRemaining": seconds,
+        }
+        message = WebSocketMessage(
+            type=WebSocketMessageType.ACCEPTANCE_TIMER,
+            data=payload,
+        )
+
+        for summoner_name in state.players.keys():
+            await ws_manager.send_to_summoner(summoner_name, message)
+
+    async def _publish_acceptance_progress(match_id: int) -> None:
+        state = await state_manager.get_acceptance_state(match_id)
+        if not state:
+            return
+
+        accepted_players = [name for name, status in state.players.items() if status is True]
+        pending_players = [name for name, status in state.players.items() if status is None]
+
+        payload = {
+            "matchId": match_id,
+            "acceptedPlayers": accepted_players,
+            "pendingPlayers": pending_players,
+            "acceptedCount": len(accepted_players),
+            "totalPlayers": len(state.players),
+        }
+        message = WebSocketMessage(
+            type=WebSocketMessageType.ACCEPTANCE_PROGRESS,
+            data=payload,
+        )
+
+        for summoner_name in state.players.keys():
+            await ws_manager.send_to_summoner(summoner_name, message)
+
+    async def _handle_acceptance_progress(data: dict) -> None:
+        match_id = data.get("match_id") or data.get("matchId")
+        if match_id is None:
+            return
+        await _publish_acceptance_progress(match_id)
+
+    async def _handle_draft_timer(data: dict) -> None:
+        match_id = data.get("match_id") or data.get("matchId")
+        seconds = data.get("seconds") or data.get("timeRemaining")
+        if match_id is None:
+            return
+
+        payload = {
+            "matchId": match_id,
+            "timeRemaining": seconds,
+        }
+        message = WebSocketMessage(
+            type=WebSocketMessageType.DRAFT_UPDATE,
+            data=payload,
+        )
+        await _send_to_match_players(match_id, message)
+
+    async def _publish_draft_updated(match_id: int) -> None:
+        async with AsyncSessionLocal() as session:
+            persistence_service = DraftPersistenceService(session)
+            pick_ban_data = await persistence_service.get_pick_ban_data(match_id)
+            if not pick_ban_data:
+                return
+            message = WebSocketMessage(
+                type=WebSocketMessageType.DRAFT_UPDATED,
+                data=pick_ban_data,
+            )
+            await _send_to_match_players(match_id, message)
+
+    async def _handle_draft_started(data: dict) -> None:
+        match_id = data.get("match_id") or data.get("matchId")
+        if match_id is None:
+            return
+        await _publish_draft_updated(match_id)
+        message = WebSocketMessage(
+            type=WebSocketMessageType.DRAFT_STARTED_EVENT,
+            data={"matchId": match_id},
+        )
+        await _send_to_match_players(match_id, message)
+
+    async def _handle_draft_action(data: dict) -> None:
+        match_id = data.get("match_id") or data.get("matchId")
+        if match_id is None:
+            return
+        await _publish_draft_updated(match_id)
+
+    event_bus.subscribe("match.acceptance_timer", _handle_acceptance_timer)
+    event_bus.subscribe("match.player_accepted", _handle_acceptance_progress)
+    event_bus.subscribe("match.player_declined", _handle_acceptance_progress)
+    event_bus.subscribe("draft.timer", _handle_draft_timer)
+    event_bus.subscribe("draft.draft_started", _handle_draft_started)
+    event_bus.subscribe("draft.draft_action", _handle_draft_action)
+    event_bus.subscribe("draft.draft_completed", _handle_draft_action)
 
 
 @asynccontextmanager
@@ -99,7 +229,10 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     draft_service = get_draft_service()
     monitoring_service = get_game_monitoring_service()
 
+    _register_realtime_event_bridges()
+
     task_manager.register(QueueBroadcastTask())
+    task_manager.register(MatchmakingOrchestratorTask())  # ← NOVO: Matchmaking automático
     task_manager.register(CleanupTask())
     task_manager.register(DiscordBroadcastTask())
     task_manager.register(MatchAcceptanceTimeoutTask(acceptance_service))

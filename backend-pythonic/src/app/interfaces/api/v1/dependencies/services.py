@@ -93,9 +93,10 @@ def get_player_service(
 def get_queue_service(
     player_repo: SQLAlchemyPlayerRepository = Depends(get_player_repository),
     queue_repo: SQLAlchemyQueuePlayerRepository = Depends(get_queue_repository),
+    discord_link_repo: SQLAlchemyDiscordLolLinkRepository = Depends(get_discord_link_repository),
 ) -> QueueService:
     """Retorna QueueService."""
-    return QueueService(player_repo, queue_repo)
+    return QueueService(player_repo, queue_repo, discord_link_repo)
 
 
 def get_match_service(

@@ -86,6 +86,16 @@ class PlayerBusyError(ConflictError):
         )
 
 
+class DiscordLinkRequiredError(DomainError):
+    """Jogador não tem vínculo Discord ativo."""
+    
+    def __init__(self, summoner_name: str):
+        super().__init__(
+            f"Jogador {summoner_name} precisa vincular conta Discord antes de entrar na fila",
+            code="DISCORD_LINK_REQUIRED",
+        )
+
+
 # === Match Exceptions ===
 
 class MatchNotFoundError(NotFoundError):

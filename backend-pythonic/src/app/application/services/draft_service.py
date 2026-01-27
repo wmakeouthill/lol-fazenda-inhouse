@@ -7,6 +7,7 @@ Controla o fluxo completo de picks e bans no estilo League of Legends.
 
 import asyncio
 import random
+import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from enum import Enum
@@ -28,6 +29,8 @@ from app.infrastructure.cache.state_manager import (
     state_manager,
 )
 from app.infrastructure.cache.concurrency import event_bus
+from app.infrastructure.database.session import AsyncSessionLocal
+from app.application.services.draft_persistence_service import DraftPersistenceService
 
 
 class DraftActionSlot(str, Enum):
@@ -195,6 +198,8 @@ class DraftService:
             red_team=red_team,
             timer_seconds=timer,
         )
+
+        await self._update_pick_ban_data_for_draft_start(match_id, timer)
         
         # Atualiza estado inicial
         await self._update_draft_phase(match_id)
@@ -260,6 +265,8 @@ class DraftService:
             if champion_id in draft.unavailable_champions:
                 raise ChampionNotAvailableError(champion_id)
             
+            action_index = draft.current_action_index
+
             # Aplica ação
             if action_type == DraftActionType.BAN:
                 self._apply_ban(draft, expected_team, champion_id)
@@ -280,6 +287,14 @@ class DraftService:
                 # Reinicia timer
                 await self._restart_timer(match_id)
             
+            await self._update_pick_ban_data_for_action(
+                match_id,
+                action_index,
+                champion_id,
+                champion_name,
+                summoner_name,
+            )
+
             # Salva estado
             await state_manager.update_draft(match_id, lambda d: None)  # Trigger save
             
@@ -297,6 +312,57 @@ class DraftService:
                 next_action_index=None if is_complete else draft.current_action_index,
                 is_complete=is_complete,
             )
+
+    async def _update_pick_ban_data_for_action(
+        self,
+        match_id: int,
+        action_index: int,
+        champion_id: int,
+        champion_name: Optional[str],
+        summoner_name: str,
+    ) -> None:
+        try:
+            async with AsyncSessionLocal() as session:
+                persistence_service = DraftPersistenceService(session)
+                await persistence_service.update_draft_action(
+                    match_id=match_id,
+                    action_index=action_index,
+                    champion_id=champion_id,
+                    champion_name=champion_name,
+                    by_player=summoner_name,
+                )
+        except Exception:
+            # Draft continua mesmo se persistência falhar
+            pass
+
+    async def _update_pick_ban_data_for_draft_start(
+        self,
+        match_id: int,
+        timer_seconds: int,
+    ) -> None:
+        try:
+            async with AsyncSessionLocal() as session:
+                persistence_service = DraftPersistenceService(session)
+                pick_ban_data = await persistence_service.get_pick_ban_data(match_id)
+                if not pick_ban_data:
+                    return
+
+                actions = pick_ban_data.get("actions") or []
+                first_action = actions[0] if actions else {}
+                pick_ban_data["phase"] = "draft"
+                pick_ban_data["status"] = "draft"
+                pick_ban_data["currentIndex"] = 0
+                pick_ban_data["currentAction"] = 0
+                pick_ban_data["currentPlayer"] = first_action.get("byPlayer")
+                pick_ban_data["currentActionType"] = first_action.get("type")
+                pick_ban_data["currentPhase"] = first_action.get("phase")
+                pick_ban_data["currentTeam"] = "blue" if first_action.get("team") == 1 else "red"
+                pick_ban_data["timeRemaining"] = timer_seconds
+                pick_ban_data["lastActionStartMs"] = int(time.time() * 1000)
+
+                await persistence_service._update_pick_ban_data(match_id, pick_ban_data)
+        except Exception:
+            pass
     
     async def process_ban(
         self,

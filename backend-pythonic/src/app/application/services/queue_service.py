@@ -16,9 +16,11 @@ from app.domain.enums.player_state import PlayerState
 from app.domain.exceptions import (
     PlayerAlreadyInQueueError,
     PlayerBusyError,
+    DiscordLinkRequiredError,
     PlayerNotFoundError,
     PlayerNotInQueueError,
 )
+from app.domain.repositories.discord_lol_link_repository import DiscordLolLinkRepository
 from app.domain.repositories.player_repository import PlayerRepository
 from app.domain.repositories.queue_player_repository import QueuePlayerRepository
 from app.domain.schemas.queue_schema import (
@@ -48,14 +50,17 @@ class QueueService:
         self,
         player_repo: PlayerRepository,
         queue_repo: QueuePlayerRepository,
+        discord_link_repo: DiscordLolLinkRepository | None = None,
     ):
         self._player_repo = player_repo
         self._queue_repo = queue_repo
+        self._discord_link_repo = discord_link_repo
         self._lock = asyncio.Lock()
     
     async def join_queue(
         self,
         request: JoinQueueRequest,
+        require_discord: bool = True,
     ) -> QueuePlayerResponse:
         """
         Adiciona jogador à fila.
@@ -88,6 +93,9 @@ class QueueService:
             # Verifica se já está na fila
             if await self._queue_repo.is_in_queue(request.summoner_name):
                 raise PlayerAlreadyInQueueError(request.summoner_name)
+
+            if require_discord:
+                await self._validate_discord_link(request.summoner_name)
             
             # Cria entrada na fila
             queue_player = QueuePlayer(
@@ -113,6 +121,17 @@ class QueueService:
                 joined_at=saved.join_time,
                 wait_time_seconds=saved.wait_time_seconds,
             )
+
+    async def _validate_discord_link(self, summoner_name: str) -> None:
+        """
+        Valida se jogador tem vínculo Discord ativo.
+        """
+        if not self._discord_link_repo:
+            raise DiscordLinkRequiredError(summoner_name)
+
+        link = await self._discord_link_repo.get_by_summoner_name(summoner_name)
+        if not link or not link.active:
+            raise DiscordLinkRequiredError(summoner_name)
     
     async def leave_queue(self, summoner_name: str) -> bool:
         """

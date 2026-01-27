@@ -148,6 +148,7 @@ class UnifiedMatchDataMapper:
         for i, player in enumerate(players[:5]):
             assigned_lane = LANES[i] if i < len(LANES) else "support"
 
+            participant = participant_by_name.get(player.summoner_name.lower())
             primary_lane, secondary_lane = UnifiedMatchDataMapper._get_participant_lanes(
                 player.summoner_name,
                 participant_by_name,
@@ -185,6 +186,7 @@ class UnifiedMatchDataMapper:
                 lane_badge=lane_badge,  # type: ignore[call-arg]
                 acceptance_status=0,  # Pending por padrão  # type: ignore[call-arg]
                 has_accepted=False,  # type: ignore[call-arg]
+                metadata=participant.get("metadata") if participant else None,  # type: ignore[call-arg]
             )
             
             result.append(team_player)
@@ -239,6 +241,8 @@ class UnifiedMatchDataMapper:
         primary = primary_lane.lower()
         secondary = (secondary_lane or "").lower()
         assigned = assigned_lane.lower()
+        if assigned == "bot":
+            assigned = "adc"
         
         return assigned != primary and assigned != secondary
     
@@ -265,6 +269,8 @@ class UnifiedMatchDataMapper:
         primary = primary_lane.lower()
         secondary = (secondary_lane or "").lower()
         assigned = assigned_lane.lower()
+        if assigned == "bot":
+            assigned = "adc"
         
         if assigned == primary:
             return "primary"
