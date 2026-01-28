@@ -1482,6 +1482,7 @@ async function startWebSocketGateway(backendBase) {
         }
         // ✅ NOVO: Handler para draft_started
         else if (json.type === "draft_started") {
+          safeLog("🎮 [ELECTRON MAIN] draft_started recebido no wsClient.on('message') - chamando handleDraftStartedEvent");
           await handleDraftStartedEvent(json);
         }
         // ✅ NOVO: Handler para draft_starting (evento de transição)
@@ -1514,6 +1515,7 @@ async function startWebSocketGateway(backendBase) {
         }
         // ✅ DRAFT EVENTS
         else if (json.type === "draft_started") {
+          safeLog("🎮 [ELECTRON MAIN] draft_started recebido no bloco DRAFT EVENTS - chamando handleDraftStartedEvent");
           await handleDraftStartedEvent(json);
         } else if (json.type === "draft_timer") {
           await handleDraftTimerEvent(json);
@@ -2404,6 +2406,8 @@ async function handleDraftStartedEvent(json) {
       safeLog(
         "🎮 [draft-started] ❌ Draft_started NÃO é para este jogador - ignorando"
       );
+      safeLog("🎮 [draft-started] DEBUG: currentSummoner=" + (currentSummoner || "UNKNOWN"));
+      safeLog("🎮 [draft-started] DEBUG: json.data=" + JSON.stringify(json.data || json, null, 2).substring(0, 500));
       return;
     }
 

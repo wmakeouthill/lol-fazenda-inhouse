@@ -897,6 +897,10 @@ class MatchAcceptanceService:
                 logger.info(f"[Acceptance] Match {match_id} cancelada no banco: {reason}")
     
     async def _start_draft_phase(self, match_id: int) -> None:
+        """Inicia a fase de draft após todos aceitarem."""
+        # ✅ CRÍTICO: Garantir que os campeões sejam carregados antes de iniciar o draft
+        from app.infrastructure.external.champion_service import get_champion_service
+        from app.application.services.draft_service import get_draft_service
         """
         Inicia fase de draft após aceitação completa.
         
@@ -920,8 +924,23 @@ class MatchAcceptanceService:
                 blue_team = {player: Lane.FILL for player in match.team1_players}
                 red_team = {player: Lane.FILL for player in match.team2_players}
             
+            # ✅ CRÍTICO: Carregar campeões antes de iniciar o draft
+            from app.infrastructure.external.champion_service import get_champion_service
+            champion_service = get_champion_service()
+            champions = await champion_service.get_all()
+            
             # Inicia draft service (que também atualiza banco e propaga via WebSocket)
             draft_service = get_draft_service()
+            # ✅ CRÍTICO: Carregar lista de campeões no draft service antes de iniciar
+            draft_service.set_champions_list([
+                {
+                    "id": c.id,
+                    "name": c.name,
+                    "key": c.key,
+                }
+                for c in champions
+            ])
+            
             await draft_service.start_draft(
                 match_id=match_id,
                 blue_team=blue_team,

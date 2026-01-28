@@ -4,8 +4,11 @@ Exception Handlers
 Handlers globais de exceções para respostas consistentes.
 """
 
+import logging
+
 from fastapi import FastAPI, Request, status
 from fastapi.responses import JSONResponse
+from fastapi.exceptions import RequestValidationError
 
 from app.domain.exceptions import (
     DomainError,
@@ -15,6 +18,8 @@ from app.domain.exceptions import (
     UnauthorizedError,
 )
 
+logger = logging.getLogger(__name__)
+
 
 def setup_exception_handlers(app: FastAPI) -> None:
     """
@@ -23,6 +28,34 @@ def setup_exception_handlers(app: FastAPI) -> None:
     Args:
         app: Instância do FastAPI
     """
+    
+    @app.exception_handler(RequestValidationError)
+    async def request_validation_handler(request: Request, exc: RequestValidationError) -> JSONResponse:
+        """Handler para erros de validação do Pydantic (422)."""
+        import json
+        try:
+            body = await request.body()
+            body_str = body.decode('utf-8') if body else "empty"
+            try:
+                body_json = json.loads(body_str)
+            except:
+                body_json = body_str
+        except Exception as e:
+            body_json = f"Erro ao ler body: {e}"
+        
+        logger.error(
+            f"[ValidationError] Erro de validação na requisição: {request.method} {request.url.path}"
+        )
+        logger.error(f"[ValidationError] Erros detalhados: {json.dumps(exc.errors(), indent=2, ensure_ascii=False)}")
+        logger.error(f"[ValidationError] Body recebido: {json.dumps(body_json, indent=2, ensure_ascii=False) if isinstance(body_json, dict) else body_json}")
+        
+        return JSONResponse(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            content={
+                "detail": exc.errors(),
+                "body": body_json,
+            },
+        )
     
     @app.exception_handler(NotFoundError)
     async def not_found_handler(request: Request, exc: NotFoundError) -> JSONResponse:

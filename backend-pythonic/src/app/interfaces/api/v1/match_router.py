@@ -4,7 +4,7 @@ Match Router
 Endpoints para gerenciamento de partidas.
 """
 
-from typing import Optional
+from typing import Optional, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
@@ -35,6 +35,7 @@ from app.domain.exceptions import (
 from app.interfaces.api.v1.dependencies.services import (
     get_match_service,
     get_vote_service,
+    get_draft_service,
 )
 from app.infrastructure.database.session import get_session
 
@@ -196,6 +197,98 @@ async def decline_match(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     except (AcceptanceExpiredError, AcceptanceAlreadyProcessedError) as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+
+
+class DraftActionRequest(BaseModel):
+    """Request para ação de draft."""
+    matchId: int = Field(..., alias="matchId")
+    playerId: str = Field(..., alias="playerId")
+    championId: int = Field(..., alias="championId", ge=1)
+    action: str = Field(..., description="Tipo da ação: 'ban' ou 'pick'")
+    actionIndex: Optional[int] = Field(None, alias="actionIndex", description="Índice da ação (0-19)")
+    confirmed: Optional[bool] = Field(False, description="Se a ação foi confirmada")
+    
+    model_config = {"populate_by_name": True}
+
+
+@router.post("/draft-action")
+async def process_draft_action(
+    payload: DraftActionRequest,
+    draft_service_instance = Depends(get_draft_service),
+):
+    """Processa ação de draft (pick ou ban) - compatibilidade frontend."""
+    import logging
+    logger = logging.getLogger(__name__)
+    
+    logger.info(
+        f"[DraftAction] Recebida requisição: match_id={payload.matchId} "
+        f"player={payload.playerId} champion_id={payload.championId} action={payload.action}"
+    )
+    
+    from app.domain.enums.draft_action_type import DraftActionType
+    from app.domain.exceptions import (
+        DraftNotFoundError,
+        InvalidDraftActionError,
+        NotYourTurnError,
+        ChampionNotAvailableError,
+    )
+    
+    try:
+        # Converter action string para enum
+        if payload.action.lower() == "ban":
+            action_type = DraftActionType.BAN
+        elif payload.action.lower() == "pick":
+            action_type = DraftActionType.PICK
+        else:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Tipo de ação inválido: {payload.action}. Use 'ban' ou 'pick'"
+            )
+        
+        # Processar ação
+        logger.info(
+            f"[DraftAction] Processando ação: match_id={payload.matchId} "
+            f"player={payload.playerId} champion_id={payload.championId} action_type={action_type.value}"
+        )
+        
+        result = await draft_service_instance.process_action(
+            match_id=payload.matchId,
+            summoner_name=payload.playerId,
+            action_type=action_type,
+            champion_id=payload.championId,
+        )
+        
+        logger.info(
+            f"[DraftAction] Ação processada com sucesso: match_id={payload.matchId} "
+            f"action_index={result.action_index} next_action_index={result.next_action_index}"
+        )
+        
+        return {
+            "success": True,
+            "matchId": payload.matchId,
+            "actionIndex": result.action_index,
+            "nextActionIndex": result.next_action_index,
+            "isComplete": result.is_complete,
+        }
+    except DraftNotFoundError as exc:
+        logger.error(f"[DraftAction] Draft não encontrado: {exc}")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except (InvalidDraftActionError, NotYourTurnError, ChampionNotAvailableError) as exc:
+        logger.warning(
+            f"[DraftAction] Erro de validação: match_id={payload.matchId} "
+            f"player={payload.playerId} error={exc}"
+        )
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.error(
+            f"[DraftAction] Erro ao processar ação de draft: match_id={payload.matchId} "
+            f"player={payload.playerId} error={exc}",
+            exc_info=True
+        )
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Erro interno ao processar ação: {str(exc)}"
+        ) from exc
 
 
 @compat_router.get("/matches/custom/{summoner_name}")

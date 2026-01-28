@@ -603,6 +603,9 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
     // ✅ CRÍTICO: Listener para draft-updated (AÇÕES COMPLETAS)
     this.subscriptions.push(
       this.electronEvents.draftUpdated$.subscribe((data: any) => {
+        // #region agent log
+        fetch('http://127.0.0.1:7242/ingest/1c9fdd08-b1e1-44bf-90ef-023a6eec95c9', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ location: 'draft-pick-ban.ts:605', message: 'draftUpdated$: recebido', data: { matchId: data?.matchId, currentMatchId: this.matchId(), currentAction: data?.currentAction, timeRemaining: data?.timeRemaining }, timestamp: Date.now(), sessionId: 'debug-session', runId: 'run1', hypothesisId: 'C' }) }).catch(() => { });
+        // #endregion
         // ✅ SIGNALS: Obter matchId atual
         const currentMatchId = this.matchId();
         if (data && data.matchId === currentMatchId) {
@@ -782,13 +785,29 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
             currentIndex: newCurrentAction,
             currentPlayer: newCurrentPlayer,
             // ✅ CRÍTICO: Usar teams do evento se disponível, senão preservar o existente
-            teams: updateData.teams || currentSession?.teams,
+            teams: updateData.teams ? {
+              blue: updateData.teams.blue ? {
+                ...updateData.teams.blue,
+                players: updateData.teams.blue.players ? [...updateData.teams.blue.players] : [],
+                allBans: updateData.teams.blue.allBans ? [...updateData.teams.blue.allBans] : [],
+                allPicks: updateData.teams.blue.allPicks ? [...updateData.teams.blue.allPicks] : []
+              } : currentSession?.teams?.blue,
+              red: updateData.teams.red ? {
+                ...updateData.teams.red,
+                players: updateData.teams.red.players ? [...updateData.teams.red.players] : [],
+                allBans: updateData.teams.red.allBans ? [...updateData.teams.red.allBans] : [],
+                allPicks: updateData.teams.red.allPicks ? [...updateData.teams.red.allPicks] : []
+              } : currentSession?.teams?.red
+            } : currentSession?.teams,
             // ✅ CRÍTICO: Incluir timeRemaining no session para sincronização
             timeRemaining: newTimeRemaining
           };
 
           // ✅ SIGNALS: Aplicar mudanças
           this.session.set(updatedSession);
+
+          // ✅ CRÍTICO: Atualizar timer signal também
+          this.timeRemaining.set(newTimeRemaining);
 
           // ✅ LOG DEBUG: Verificar se teams foi incluído
           console.log('🔍 [draftUpdate] teams após atualização:', {
@@ -800,10 +819,18 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
 
           console.log(`⏰ [draftUpdate] Timer recebido e resetado: ${newTimeRemaining}s (anterior: ${this.timeRemaining()})`);
 
+          // #region agent log
+          fetch('http://127.0.0.1:7242/ingest/1c9fdd08-b1e1-44bf-90ef-023a6eec95c9', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ location: 'draft-pick-ban.ts:801', message: 'draftUpdate: antes de resetar timer', data: { newTimeRemaining, oldTimeRemaining: this.timeRemaining(), currentAction: newCurrentAction }, timestamp: Date.now(), sessionId: 'debug-session', runId: 'run1', hypothesisId: 'C' }) }).catch(() => { });
+          // #endregion
+
           // ✅ CRÍTICO: Resetar timer SEMPRE quando draft_updated é recebido
           // Isso garante que o timer seja resetado após cada ação
           this.timeRemaining.set(newTimeRemaining);
           this.cdr.markForCheck();
+
+          // #region agent log
+          fetch('http://127.0.0.1:7242/ingest/1c9fdd08-b1e1-44bf-90ef-023a6eec95c9', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ location: 'draft-pick-ban.ts:808', message: 'draftUpdate: após resetar timer', data: { timeRemaining: this.timeRemaining(), currentAction: newCurrentAction }, timestamp: Date.now(), sessionId: 'debug-session', runId: 'run1', hypothesisId: 'C' }) }).catch(() => { });
+          // #endregion
 
           console.log(`✅ [draftUpdate] Timer resetado para ${newTimeRemaining}s após ação ${newCurrentAction}`);
 
@@ -2447,15 +2474,40 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
       return;
     }
 
+    // #region agent log
+    fetch('http://127.0.0.1:7242/ingest/1c9fdd08-b1e1-44bf-90ef-023a6eec95c9', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ location: 'draft-pick-ban.ts:2477', 'message': 'onanySelected: entrada', 'data': { 'currentAction': currentSession.currentAction, 'phasesLength': currentSession.phases?.length, 'championId': champion.id, 'championKey': champion.key }, timestamp: Date.now(), sessionId: 'debug-session', runId: 'run1', hypothesisId: 'G' }) }).catch(() => { });
+    // #endregion
+
     const currentPhase = currentSession.phases[currentSession.currentAction];
     if (!currentPhase) {
       logDraft('❌ [onanySelected] Fase atual não existe');
       saveLogToRoot(`❌ [onanySelected] Fase atual não existe para currentAction=${currentSession.currentAction}`);
+      // #region agent log
+      fetch('http://127.0.0.1:7242/ingest/1c9fdd08-b1e1-44bf-90ef-023a6eec95c9', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ location: 'draft-pick-ban.ts:2481', 'message': 'onanySelected: fase não existe', 'data': { 'currentAction': currentSession.currentAction, 'phasesLength': currentSession.phases?.length }, timestamp: Date.now(), sessionId: 'debug-session', runId: 'run1', hypothesisId: 'G' }) }).catch(() => { });
+      // #endregion
       return;
     }
 
     // ✅ NOVO: Log detalhado da fase atual
     saveLogToRoot(`🎯 [onanySelected] Fase atual: ${JSON.stringify(currentPhase)}`);
+
+    // ✅ CRÍTICO: Validar que a fase tem o campo 'action' ou 'type'
+    const actionType = currentPhase.action || currentPhase.type;
+    saveLogToRoot(`🔍 [onanySelected] Tipo de ação detectado: action=${currentPhase.action}, type=${currentPhase.type}, actionType=${actionType}`);
+
+    // #region agent log
+    fetch('http://127.0.0.1:7242/ingest/1c9fdd08-b1e1-44bf-90ef-023a6eec95c9', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ location: 'draft-pick-ban.ts:2488', 'message': 'onanySelected: validando actionType', 'data': { 'action': currentPhase.action, 'type': currentPhase.type, 'actionType': actionType, 'isValid': actionType === 'ban' || actionType === 'pick' }, timestamp: Date.now(), sessionId: 'debug-session', runId: 'run1', hypothesisId: 'G' }) }).catch(() => { });
+    // #endregion
+
+    if (!actionType || (actionType !== 'ban' && actionType !== 'pick')) {
+      logDraft(`❌ [onanySelected] Fase atual não tem tipo de ação válido: ${JSON.stringify(currentPhase)}`);
+      saveLogToRoot(`❌ [onanySelected] Fase atual não tem tipo de ação válido. action=${currentPhase.action}, type=${currentPhase.type}`);
+      // #region agent log
+      fetch('http://127.0.0.1:7242/ingest/1c9fdd08-b1e1-44bf-90ef-023a6eec95c9', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ location: 'draft-pick-ban.ts:2492', 'message': 'onanySelected: actionType inválido', 'data': { 'action': currentPhase.action, 'type': currentPhase.type, 'actionType': actionType, 'currentPhase': JSON.stringify(currentPhase) }, timestamp: Date.now(), sessionId: 'debug-session', runId: 'run1', hypothesisId: 'G' }) }).catch(() => { });
+      // #endregion
+      this.isWaitingBackend.set(false);
+      return;
+    }
 
     // ✅ MELHORADO: Atualizar fase local
     currentPhase.champion = champion;
@@ -2478,92 +2530,179 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
         saveLogToRoot(`🔍 [onanySelected] currentPhase.playerName: ${currentPhase.playerName}`);
         saveLogToRoot(`🔍 [onanySelected] currentPhase.playerId: ${currentPhase.playerId}`);
 
-        // ✅ CORREÇÃO CRÍTICA: Priorizar gameName#tagLine que é o formato usado no backend
+        // ✅ CORREÇÃO CRÍTICA: Buscar dados do LCU diretamente para garantir identificação correta
         let playerIdentifier = '';
 
-        // Prioridade 1: gameName#tagLine (formato completo com tag, usado no backend)
-        if (currentPlayerData?.gameName && currentPlayerData?.tagLine) {
-          playerIdentifier = `${currentPlayerData.gameName}#${currentPlayerData.tagLine}`;
-          saveLogToRoot(`🎯 [onanySelected] Usando gameName#tagLine: ${playerIdentifier}`);
-        } else if (currentPlayerData?.displayName) {
-          // Prioridade 2: displayName (pode incluir tag)
-          playerIdentifier = currentPlayerData.displayName;
-          saveLogToRoot(`🎯 [onanySelected] Usando displayName: ${playerIdentifier}`);
-        } else if (currentPhase.playerName) {
-          // Prioridade 3: playerName da fase (vem do backend com formato correto)
-          playerIdentifier = currentPhase.playerName;
-          saveLogToRoot(`🎯 [onanySelected] Usando playerName da fase: ${playerIdentifier}`);
-        } else if (currentPhase.playerId) {
-          // Prioridade 4: playerId da fase
-          playerIdentifier = currentPhase.playerId;
-          saveLogToRoot(`🎯 [onanySelected] Usando playerId da fase: ${playerIdentifier}`);
-        } else if (currentPlayerData?.summonerName) {
-          // Prioridade 5: summonerName (pode não ter tag)
-          playerIdentifier = currentPlayerData.summonerName;
-          saveLogToRoot(`🎯 [onanySelected] Usando summonerName: ${playerIdentifier}`);
-        } else if (currentPlayerData?.puuid) {
-          // Última opção: PUUID
-          playerIdentifier = currentPlayerData.puuid;
-          saveLogToRoot(`🎯 [onanySelected] Usando PUUID como fallback: ${playerIdentifier}`);
+        try {
+          // ✅ PRIORIDADE 1: Buscar do LCU via Electron (mais confiável)
+          if ((window as any).electronAPI?.lcu?.getCurrentSummoner) {
+            const lcuSummoner = await (window as any).electronAPI.lcu.getCurrentSummoner();
+            if (lcuSummoner?.gameName && lcuSummoner?.tagLine) {
+              playerIdentifier = `${lcuSummoner.gameName}#${lcuSummoner.tagLine}`;
+              saveLogToRoot(`🎯 [onanySelected] Usando LCU gameName#tagLine: ${playerIdentifier}`);
+            } else if (lcuSummoner?.displayName) {
+              playerIdentifier = lcuSummoner.displayName;
+              saveLogToRoot(`🎯 [onanySelected] Usando LCU displayName: ${playerIdentifier}`);
+            }
+          }
+        } catch (lcuError) {
+          saveLogToRoot(`⚠️ [onanySelected] Erro ao buscar LCU: ${lcuError}`);
+        }
+
+        // ✅ PRIORIDADE 2: Se não conseguiu do LCU, tentar outras fontes
+        if (!playerIdentifier) {
+          // Prioridade 2a: gameName#tagLine do currentPlayerData
+          if (currentPlayerData?.gameName && currentPlayerData?.tagLine) {
+            playerIdentifier = `${currentPlayerData.gameName}#${currentPlayerData.tagLine}`;
+            saveLogToRoot(`🎯 [onanySelected] Usando currentPlayerData gameName#tagLine: ${playerIdentifier}`);
+          } else if (currentPlayerData?.displayName) {
+            // Prioridade 2b: displayName (pode incluir tag)
+            playerIdentifier = currentPlayerData.displayName;
+            saveLogToRoot(`🎯 [onanySelected] Usando currentPlayerData displayName: ${playerIdentifier}`);
+          } else if (currentPhase.playerName) {
+            // Prioridade 2c: playerName da fase (vem do backend com formato correto)
+            playerIdentifier = currentPhase.playerName;
+            saveLogToRoot(`🎯 [onanySelected] Usando playerName da fase: ${playerIdentifier}`);
+          } else if (currentPhase.playerId) {
+            // Prioridade 2d: playerId da fase
+            playerIdentifier = currentPhase.playerId;
+            saveLogToRoot(`🎯 [onanySelected] Usando playerId da fase: ${playerIdentifier}`);
+          } else if (currentPlayerData?.summonerName) {
+            // Prioridade 2e: summonerName (pode não ter tag)
+            playerIdentifier = currentPlayerData.summonerName;
+            saveLogToRoot(`🎯 [onanySelected] Usando summonerName: ${playerIdentifier}`);
+          } else if (currentPlayerData?.puuid) {
+            // Última opção: PUUID
+            playerIdentifier = currentPlayerData.puuid;
+            saveLogToRoot(`🎯 [onanySelected] Usando PUUID como fallback: ${playerIdentifier}`);
+          }
+        }
+
+        if (!playerIdentifier) {
+          logDraft('❌ [onanySelected] Não foi possível identificar o jogador');
+          saveLogToRoot(`❌ [onanySelected] Não foi possível identificar o jogador - abortando`);
+          this.isWaitingBackend.set(false);
+          return;
+        }
+
+        // CRÍTICO: Converter champion.key para número (backend espera int)
+        // champion.key é o ID numérico do campeão (ex: "1", "2", "3")
+        // champion.id é o nome do campeão no Data Dragon (ex: "Aatrox", "Ahri")
+        const championIdNumber = parseInt(champion.key || champion.id, 10);
+
+        if (isNaN(championIdNumber) || championIdNumber < 1) {
+          logDraft(`❌ [onanySelected] Champion ID inválido: ${champion.key || champion.id}`);
+          saveLogToRoot(`❌ [onanySelected] Champion ID inválido: ${champion.key || champion.id} - abortando`);
+          this.isWaitingBackend.set(false);
+          return;
+        }
+
+        // ✅ CRÍTICO: Garantir que o campo 'action' seja sempre preenchido
+        // O backend exige 'action' como 'ban' ou 'pick'
+        const actionType = currentPhase.action || currentPhase.type;
+        if (!actionType || (actionType !== 'ban' && actionType !== 'pick')) {
+          logDraft(`❌ [onanySelected] Tipo de ação inválido ou ausente: ${actionType}`);
+          saveLogToRoot(`❌ [onanySelected] Tipo de ação inválido ou ausente: ${actionType} - abortando`);
+          this.isWaitingBackend.set(false);
+          return;
         }
 
         const url = `${this.baseUrl}/match/draft-action`;
         const requestData = {
           matchId: effectiveMatchId,
           playerId: playerIdentifier,
-          championId: champion.id,  // ✅ Usando nome do campeão (ex: "Ahri")
-          action: currentPhase.action,
+          championId: championIdNumber,  // ✅ Usando ID numérico do campeão (champion.key convertido para int)
+          action: actionType,  // ✅ Garantido que seja 'ban' ou 'pick'
           actionIndex: currentSession.currentAction
         };
+
+        saveLogToRoot(`🎯 [onanySelected] Champion ID convertido: ${champion.key || champion.id} -> ${championIdNumber}`);
+
+        // #region agent log
+        fetch('http://127.0.0.1:7242/ingest/1c9fdd08-b1e1-44bf-90ef-023a6eec95c9', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ location: 'draft-pick-ban.ts:2595', 'message': 'onanySelected: antes de enviar POST', 'data': { 'url': url, 'requestData': requestData, 'hasAction': !!requestData.action, 'actionValue': requestData.action }, timestamp: Date.now(), sessionId: 'debug-session', runId: 'run1', hypothesisId: 'G' }) }).catch(() => { });
+        // #endregion
 
         console.log('📡📡📡 [onanySelected] ENVIANDO PARA BACKEND!');
         console.log('📡 URL:', url);
         console.log('📡 Request:', requestData);
+        console.log('📡 Headers:', this.apiService.getAuthenticatedHeaders());
         logDraft('🎯 [onanySelected] Enviando ação para backend:', requestData);
         saveLogToRoot(`🎯 [onanySelected] === ENVIANDO POST === URL: ${url}`);
         saveLogToRoot(`🎯 [onanySelected] Request Data: ${JSON.stringify(requestData)}`);
+        saveLogToRoot(`🎯 [onanySelected] Headers: ${JSON.stringify(this.apiService.getAuthenticatedHeaders())}`);
 
-        const response = await firstValueFrom(this.http.post(url, requestData, {
-          headers: {
-            ...this.apiService.getAuthenticatedHeaders(),
-            'Accept': 'application/json'
-          }
-        }));
+        try {
+          const response = await firstValueFrom(this.http.post(url, requestData, {
+            headers: {
+              ...this.apiService.getAuthenticatedHeaders(),
+              'Accept': 'application/json',
+              'Content-Type': 'application/json'
+            }
+          }));
 
-        console.log('✅✅✅ [onanySelected] RESPOSTA RECEBIDA:', response);
+          console.log('✅✅✅ [onanySelected] RESPOSTA RECEBIDA:', response);
 
-        // ✅ LOGS DETALHADOS DA RESPOSTA
-        saveLogToRoot(`\n========== [onanySelected] RESPOSTA DO BACKEND ==========`);
-        saveLogToRoot(`✅ Status: SUCCESS`);
-        saveLogToRoot(`✅ Resposta completa: ${JSON.stringify(response, null, 2)}`);
-        saveLogToRoot(`=========================================================\n`);
+          // ✅ LOGS DETALHADOS DA RESPOSTA
+          saveLogToRoot(`\n========== [onanySelected] RESPOSTA DO BACKEND ==========`);
+          saveLogToRoot(`✅ Status: SUCCESS`);
+          saveLogToRoot(`✅ Resposta completa: ${JSON.stringify(response, null, 2)}`);
+          saveLogToRoot(`=========================================================\n`);
 
-        logDraft('✅ [onanySelected] Ação enviada para backend com sucesso');
+          logDraft('✅ [onanySelected] Ação enviada para backend com sucesso');
 
-        // ✅ OTIMIZAÇÃO: Sincronização imediata após ação + retry automático
-        this.syncSessionWithRetry();
+          // ✅ OTIMIZAÇÃO: Sincronização imediata após ação + retry automático
+          this.syncSessionWithRetry();
 
-        // ✅ MELHORADO: Aguardar um pouco antes de parar o loading
-        setTimeout(() => {
-          this.isWaitingBackend.set(false);
-          logDraft('✅ [onanySelected] Loading finalizado');
-          saveLogToRoot(`✅ [onanySelected] Loading finalizado`);
-        }, 1000);
+          // ✅ MELHORADO: Aguardar um pouco antes de parar o loading
+          setTimeout(() => {
+            this.isWaitingBackend.set(false);
+            logDraft('✅ [onanySelected] Loading finalizado');
+            saveLogToRoot(`✅ [onanySelected] Loading finalizado`);
+          }, 1000);
+        } catch (httpError: any) {
+          // #region agent log
+          fetch('http://127.0.0.1:7242/ingest/1c9fdd08-b1e1-44bf-90ef-023a6eec95c9', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ location: 'draft-pick-ban.ts:2623', 'message': 'onanySelected: erro HTTP', 'data': { 'status': httpError?.status, 'statusText': httpError?.statusText, 'message': httpError?.message, 'error': httpError?.error }, timestamp: Date.now(), sessionId: 'debug-session', runId: 'run1', hypothesisId: 'G' }) }).catch(() => { });
+          // #endregion
+          // Re-throw para o catch externo processar
+          throw httpError;
+        }
       } catch (error: any) {
         logDraft('❌ [onanySelected] Erro ao enviar para backend:', error);
-        saveLogToRoot(`❌ [onanySelected] Erro: ${error}`);
+        console.error('❌❌❌ [onanySelected] ERRO COMPLETO:', error);
+        console.error('❌❌❌ [onanySelected] Error status:', error?.status);
+        console.error('❌❌❌ [onanySelected] Error message:', error?.message);
+        console.error('❌❌❌ [onanySelected] Error error:', error?.error);
+        saveLogToRoot(`❌ [onanySelected] Erro: ${JSON.stringify(error, null, 2)}`);
+        saveLogToRoot(`❌ [onanySelected] Error status: ${error?.status}`);
+        saveLogToRoot(`❌ [onanySelected] Error message: ${error?.message}`);
+        saveLogToRoot(`❌ [onanySelected] Error error: ${JSON.stringify(error?.error, null, 2)}`);
+
+        // #region agent log
+        fetch('http://127.0.0.1:7242/ingest/1c9fdd08-b1e1-44bf-90ef-023a6eec95c9', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ location: 'draft-pick-ban.ts:2627', 'message': 'onanySelected: erro capturado', 'data': { 'status': error?.status, 'statusText': error?.statusText, 'message': error?.message, 'error': error?.error }, timestamp: Date.now(), sessionId: 'debug-session', runId: 'run1', hypothesisId: 'G' }) }).catch(() => { });
+        // #endregion
 
         // ✅ NOVO: Fallback para erro de autorização
-        if (error?.error?.error?.includes('não autorizado')) {
+        if (error?.error?.error?.includes('não autorizado') || error?.status === 400 || error?.status === 422) {
           saveLogToRoot(`🔄 [onanySelected] Erro de autorização detectado - tentando com playerId da fase`);
 
+          // CRÍTICO: Recalcular championIdNumber no fallback também
+          const fallbackChampionIdNumber = parseInt(champion.key || champion.id, 10);
+
           // Reconstruir URL e requestData no escopo correto
+          // ✅ CRÍTICO: Garantir que o campo 'action' seja sempre preenchido no fallback também
+          const fallbackActionType = currentPhase.action || currentPhase.type;
+          if (!fallbackActionType || (fallbackActionType !== 'ban' && fallbackActionType !== 'pick')) {
+            saveLogToRoot(`❌ [onanySelected] Fallback: Tipo de ação inválido ou ausente: ${fallbackActionType}`);
+            this.isWaitingBackend.set(false);
+            return;
+          }
+
           const fallbackUrl = `${this.baseUrl}/match/draft-action`;
           const fallbackRequestData = {
             matchId: effectiveMatchId,
             playerId: currentPhase.playerName || currentPhase.playerId,
-            championId: champion.id,  // ✅ Usando nome do campeão (ex: "Ahri")
-            action: currentPhase.action,
+            championId: fallbackChampionIdNumber,  // ✅ Usando ID numérico do campeão (champion.key convertido para int)
+            action: fallbackActionType,  // ✅ Garantido que seja 'ban' ou 'pick'
             actionIndex: currentSession.currentAction
           };
 

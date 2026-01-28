@@ -165,6 +165,7 @@ class DraftPersistenceService:
                 },
             },
             "actions": actions,
+            "phases": actions,  # CRÍTICO: Frontend espera 'phases', não apenas 'actions'
         }
         
         # Salvar no banco
@@ -206,6 +207,12 @@ class DraftPersistenceService:
             champion_name=champion_name,
             by_player=by_player,
         )
+        
+        # CRÍTICO: Garantir que 'phases' está sincronizado com 'actions' (frontend espera 'phases')
+        if "actions" in pick_ban_data and pick_ban_data["actions"]:
+            pick_ban_data["phases"] = list(pick_ban_data["actions"])
+        elif "phases" not in pick_ban_data:
+            pick_ban_data["phases"] = []
         
         # Atualizar campos de estado
         pick_ban_data["currentIndex"] = action_index + 1
