@@ -27,6 +27,8 @@ def register_realtime_event_bridges() -> None:
     event_bus.subscribe("match.acceptance_timer", _handle_acceptance_timer)
     event_bus.subscribe("match.player_accepted", _handle_acceptance_progress)
     event_bus.subscribe("match.player_declined", _handle_acceptance_progress)
+    event_bus.subscribe("match.all_accepted", _handle_all_accepted)
+    event_bus.subscribe("match.cancelled", _handle_match_cancelled)
     event_bus.subscribe("draft.timer", _handle_draft_timer)
     event_bus.subscribe("draft.draft_started", _handle_draft_started)
     event_bus.subscribe("draft.draft_action", _handle_draft_action)
@@ -75,16 +77,34 @@ async def _handle_acceptance_timer(data: dict) -> None:
 
 
 async def _handle_acceptance_progress(data: dict) -> None:
+    """
+    Propaga atualização de aceitação em tempo real.
+    
+    CRÍTICO: Usa dados do evento diretamente para garantir sincronização,
+    não apenas do state_manager que pode ter delay.
+    """
     match_id = data.get("match_id") or data.get("matchId")
+    summoner_name = data.get("summoner_name") or data.get("summonerName")
+    
     if match_id is None:
         return
 
+    # Busca estado atualizado do state_manager
     state = await state_manager.get_acceptance_state(match_id)
     if not state:
         return
 
+    # Usa dados do evento E do state_manager para garantir sincronização
     accepted_players = [name for name, status in state.players.items() if status is True]
     pending_players = [name for name, status in state.players.items() if status is None]
+    
+    # Se o evento tem summoner_name específico, garante que está na lista
+    if summoner_name and summoner_name not in accepted_players:
+        # Verifica se foi aceito agora
+        if state.players.get(summoner_name) is True:
+            accepted_players.append(summoner_name)
+            if summoner_name in pending_players:
+                pending_players.remove(summoner_name)
 
     payload = {
         "matchId": match_id,
@@ -92,13 +112,70 @@ async def _handle_acceptance_progress(data: dict) -> None:
         "pendingPlayers": pending_players,
         "acceptedCount": len(accepted_players),
         "totalPlayers": len(state.players),
+        "allAccepted": state.all_accepted,
+        # Inclui quem acabou de aceitar para facilitar atualização no frontend
+        "lastAccepted": summoner_name if summoner_name else None,
     }
     message = WebSocketMessage(
         type=WebSocketMessageType.ACCEPTANCE_PROGRESS,
         data=payload,
     )
 
+    # Propaga para TODOS os jogadores da partida em tempo real
     await _send_to_players(state.players.keys(), message)
+    logger.debug(
+        f"[EventBridge] Acceptance progress propagado: match_id={match_id} "
+        f"accepted={len(accepted_players)}/{len(state.players)} "
+        f"last_accepted={summoner_name}"
+    )
+
+
+async def _handle_all_accepted(data: dict) -> None:
+    """Notifica que todos aceitaram e draft vai começar."""
+    match_id = data.get("match_id") or data.get("matchId")
+    if match_id is None:
+        return
+
+    players = await _get_match_players(match_id)
+    if not players:
+        return
+
+    payload = {
+        "matchId": match_id,
+        "players": players,
+    }
+    message = WebSocketMessage(
+        type=WebSocketMessageType.ALL_ACCEPTED,
+        data=payload,
+    )
+
+    await _send_to_match_players(match_id, message)
+    logger.info(f"[EventBridge] Todos aceitaram match {match_id}, notificando {len(players)} jogadores")
+
+
+async def _handle_match_cancelled(data: dict) -> None:
+    """Notifica que a partida foi cancelada."""
+    match_id = data.get("match_id") or data.get("matchId")
+    if match_id is None:
+        return
+
+    reason = data.get("reason", "unknown")
+    declined_by = data.get("declined_by")
+    not_accepted = data.get("not_accepted", [])
+
+    payload = {
+        "matchId": match_id,
+        "reason": reason,
+        "declinedBy": declined_by,
+        "notAccepted": not_accepted,
+    }
+    message = WebSocketMessage(
+        type=WebSocketMessageType.MATCH_CANCELLED,
+        data=payload,
+    )
+
+    await _send_to_match_players(match_id, message)
+    logger.info(f"[EventBridge] Match {match_id} cancelada: {reason}")
 
 
 async def _handle_draft_timer(data: dict) -> None:

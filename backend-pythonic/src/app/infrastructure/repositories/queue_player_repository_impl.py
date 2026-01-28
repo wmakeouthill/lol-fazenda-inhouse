@@ -72,13 +72,22 @@ class SQLAlchemyQueuePlayerRepository(QueuePlayerRepository):
     async def get_by_summoner_name(
         self,
         summoner_name: str,
+        active_only: bool = False,
     ) -> Optional[QueuePlayer]:
-        """Busca jogador na fila pelo nome."""
-        result = await self._session.execute(
-            select(QueuePlayer).where(
-                func.lower(QueuePlayer.summoner_name) == func.lower(summoner_name)
-            )
+        """
+        Busca jogador na fila pelo nome.
+        
+        Args:
+            summoner_name: Nome do invocador
+            active_only: Se True, retorna apenas se estiver ativo na fila
+        """
+        query = select(QueuePlayer).where(
+            func.lower(QueuePlayer.summoner_name) == func.lower(summoner_name)
         )
+        if active_only:
+            query = query.where(QueuePlayer.active.is_(True))
+        
+        result = await self._session.execute(query)
         return result.scalars().first()
     
     async def get_all_in_queue(self) -> Sequence[QueuePlayer]:
@@ -118,11 +127,14 @@ class SQLAlchemyQueuePlayerRepository(QueuePlayerRepository):
         return result.scalars().all()
     
     async def is_in_queue(self, summoner_name: str) -> bool:
-        """Verifica se jogador está na fila."""
+        """Verifica se jogador está na fila (apenas registros ativos)."""
         result = await self._session.execute(
             select(func.count())
             .select_from(QueuePlayer)
-            .where(func.lower(QueuePlayer.summoner_name) == func.lower(summoner_name))
+            .where(
+                func.lower(QueuePlayer.summoner_name) == func.lower(summoner_name),
+                QueuePlayer.active.is_(True)
+            )
         )
         count = result.scalar() or 0
         return count > 0

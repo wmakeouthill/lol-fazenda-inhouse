@@ -569,6 +569,10 @@ class DraftService:
             draft.blue_bans.append(champion_id)
         else:
             draft.red_bans.append(champion_id)
+        
+        # CRÍTICO: Marca campeão como indisponível
+        if champion_id not in draft.unavailable_champions:
+            draft.unavailable_champions.append(champion_id)
     
     def _apply_pick(
         self,
@@ -587,6 +591,10 @@ class DraftService:
         if summoner_name in team_players:
             team_players[summoner_name].champion_id = champion_id
             team_players[summoner_name].champion_name = champion_name
+        
+        # CRÍTICO: Marca campeão como indisponível
+        if champion_id not in draft.unavailable_champions:
+            draft.unavailable_champions.append(champion_id)
     
     async def _update_draft_phase(self, match_id: int) -> None:
         """Atualiza a fase e time atual do draft."""
@@ -740,18 +748,38 @@ class DraftService:
                 )
                 return
 
+            # CRÍTICO: Busca draft atualizado do banco para garantir que unavailable_champions está correto
             draft = await state_manager.get_draft_state(match_id)
             if not draft:
                 return
+            
+            # CRÍTICO: Atualiza unavailable_champions do banco antes de escolher campeão
+            await self._sync_unavailable_champions_from_db(match_id, draft)
 
             current_slot = DRAFT_ORDER[action_index]
             champion = self._get_random_available_champion(draft)
+            
+            # Se campeão escolhido não está disponível, sincroniza novamente e escolhe outro
+            if not champion or champion.get("id") in draft.unavailable_champions:
+                await self._sync_unavailable_champions_from_db(match_id, draft)
+                champion = self._get_random_available_champion(draft)
+            
+            if not champion:
+                logger.error(
+                    "[Draft] Nenhum campeão disponível para bot. match_id=%s action_index=%s player=%s",
+                    match_id,
+                    action_index,
+                    summoner_name,
+                )
+                return
+            
             logger.info(
-                "[Draft] Bot auto-ação executando. match_id=%s action_index=%s player=%s champion_id=%s",
+                "[Draft] Bot auto-ação executando. match_id=%s action_index=%s player=%s champion_id=%s champion_name=%s",
                 match_id,
                 action_index,
                 summoner_name,
                 champion.get("id"),
+                champion.get("name"),
             )
             await self.process_action(
                 match_id=match_id,
@@ -763,7 +791,7 @@ class DraftService:
         except asyncio.CancelledError:
             raise
         except Exception as exc:
-            logger.warning(f"Falha ao executar ação automática do bot: {exc}")
+            logger.warning(f"Falha ao executar ação automática do bot: {exc}", exc_info=True)
 
     async def _should_execute_bot_action(
         self,
@@ -847,14 +875,58 @@ class DraftService:
         bot_patterns = ["bot", "ai", "computer", "test"]
         return any(pattern in lower_name for pattern in bot_patterns)
     
+    async def _sync_unavailable_champions_from_db(self, match_id: int, draft: DraftState) -> None:
+        """
+        Sincroniza unavailable_champions do banco de dados.
+        
+        CRÍTICO: Garante que a lista está atualizada antes de escolher campeão.
+        """
+        try:
+            from app.infrastructure.database.session import AsyncSessionLocal
+            from app.application.services.draft_persistence_service import DraftPersistenceService
+            
+            async with AsyncSessionLocal() as session:
+                persistence_service = DraftPersistenceService(session)
+                pick_ban_data = await persistence_service.get_pick_ban_data(match_id)
+                
+                if pick_ban_data:
+                    # Atualiza unavailable_champions com bans e picks do banco
+                    unavailable = set(draft.unavailable_champions)
+                    
+                    # Adiciona bans
+                    blue_bans = pick_ban_data.get("teams", {}).get("blue", {}).get("bans", [])
+                    red_bans = pick_ban_data.get("teams", {}).get("red", {}).get("bans", [])
+                    for ban_id in blue_bans + red_bans:
+                        if ban_id:
+                            unavailable.add(ban_id)
+                    
+                    # Adiciona picks
+                    blue_players = pick_ban_data.get("teams", {}).get("blue", {}).get("players", [])
+                    red_players = pick_ban_data.get("teams", {}).get("red", {}).get("players", [])
+                    for player in blue_players + red_players:
+                        champion_id = player.get("championId")
+                        if champion_id:
+                            unavailable.add(champion_id)
+                    
+                    draft.unavailable_champions = list(unavailable)
+        except Exception as e:
+            logger.warning(f"[Draft] Erro ao sincronizar unavailable_champions: {e}")
+    
     def _get_random_available_champion(self, draft: DraftState) -> dict:
         """Retorna um campeão aleatório disponível."""
+        if not self._all_champions:
+            # Fallback extremo
+            return {"id": 1, "name": "Annie"}
+        
         available = [
             c for c in self._all_champions
             if c.get("id") not in draft.unavailable_champions
         ]
         
         if not available:
+            logger.warning(
+                f"[Draft] Nenhum campeão disponível! unavailable_champions={draft.unavailable_champions[:10]}..."
+            )
             # Fallback extremo - nunca deve acontecer
             return {"id": 1, "name": "Annie"}
         

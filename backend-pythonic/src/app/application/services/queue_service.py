@@ -69,10 +69,11 @@ class QueueService:
         """
         Adiciona jogador à fila.
         
-        Validações:
+        Validações (banco de dados como fonte de verdade):
         - Jogador deve existir
         - Jogador não pode estar em outra partida
-        - Jogador não pode estar já na fila
+        - Jogador não pode estar já na fila (apenas ativos)
+        - Limpa estados inconsistentes automaticamente
         
         Returns:
             Dados do jogador na fila
@@ -83,8 +84,18 @@ class QueueService:
             PlayerAlreadyInQueueError: Já está na fila
         """
         async with self._lock:
+            # Limpeza proativa: remove qualquer entrada inativa antes de validar
+            queue_entry_inactive = await self._queue_repo.get_by_summoner_name(
+                request.summoner_name, 
+                active_only=False
+            )
+            if queue_entry_inactive and not queue_entry_inactive.active:
+                await self._queue_repo.delete(queue_entry_inactive.id)
+            
             player = await self._get_or_create_player(request)
             await self._ensure_player_available(player, request.summoner_name)
+            
+            # Validação final: verifica se está na fila (apenas ativos)
             await self._ensure_not_in_queue(request.summoner_name)
 
             if require_discord:
@@ -95,6 +106,7 @@ class QueueService:
                 summoner_name=request.summoner_name,
                 primary_lane=request.primary_lane.value,
                 secondary_lane=request.secondary_lane.value,
+                active=True,  # Garante que está ativo
             )
             
             # Salva na fila
@@ -136,14 +148,36 @@ class QueueService:
         return player
 
     async def _ensure_player_available(self, player: Player, summoner_name: str) -> None:
+        """
+        Garante que o jogador está disponível para entrar na fila.
+        
+        Valida usando o banco de dados como fonte de verdade:
+        1. Verifica se está realmente na fila (active=True)
+        2. Verifica se tem partida em andamento
+        3. Limpa estados inconsistentes automaticamente
+        """
+        # Estados válidos que permitem entrar na fila
         if player.state in (PlayerState.IDLE.value, PlayerState.DISCONNECTED.value):
+            # Verifica se há registros inativos na fila e limpa
+            queue_entry = await self._queue_repo.get_by_summoner_name(summoner_name, active_only=False)
+            if queue_entry and not queue_entry.active:
+                # Limpa registro inativo (garantir consistência)
+                await self._queue_repo.delete(queue_entry.id)
             return
 
+        # Verifica se está realmente na fila (apenas ativos)
         is_in_queue = await self._queue_repo.is_in_queue(summoner_name)
+        
+        # Se o estado diz que está na fila mas não está no banco (ativo), corrige
         if player.state == PlayerState.IN_QUEUE.value and not is_in_queue:
+            # Limpa qualquer registro inativo que possa existir
+            queue_entry = await self._queue_repo.get_by_summoner_name(summoner_name, active_only=False)
+            if queue_entry:
+                await self._queue_repo.delete(queue_entry.id)
             await self._player_repo.update_state(summoner_name, PlayerState.IDLE)
             return
 
+        # Verifica se tem partida em andamento (fonte de verdade: banco)
         from app.infrastructure.database.session import AsyncSessionLocal
         from app.infrastructure.repositories.match_repository_impl import (
             SQLAlchemyMatchRepository,
@@ -153,10 +187,17 @@ class QueueService:
             match_repo = SQLAlchemyMatchRepository(session)
             current_match = await match_repo.get_current_match_for_player(summoner_name)
 
+        # Se não tem partida mas o estado diz que está ocupado, corrige
         if not current_match:
+            # Limpa estado inconsistente
             await self._player_repo.update_state(summoner_name, PlayerState.IDLE)
+            # Limpa qualquer entrada inativa na fila
+            queue_entry = await self._queue_repo.get_by_summoner_name(summoner_name, active_only=False)
+            if queue_entry and not queue_entry.active:
+                await self._queue_repo.delete(queue_entry.id)
             return
 
+        # Se tem partida em andamento, não pode entrar na fila
         raise PlayerBusyError(summoner_name, player.state)
 
     async def _ensure_not_in_queue(self, summoner_name: str) -> None:
@@ -178,6 +219,10 @@ class QueueService:
         """
         Remove jogador da fila.
         
+        Usa banco de dados como fonte de verdade:
+        - Remove apenas se estiver realmente na fila (active=True)
+        - Limpa estados inconsistentes automaticamente
+        
         Returns:
             True se removido com sucesso
             
@@ -185,10 +230,20 @@ class QueueService:
             PlayerNotInQueueError: Jogador não está na fila
         """
         async with self._lock:
+            # Verifica se está realmente na fila (apenas ativos)
             if not await self._queue_repo.is_in_queue(summoner_name):
+                # Limpa qualquer registro inativo que possa existir
+                queue_entry = await self._queue_repo.get_by_summoner_name(
+                    summoner_name, 
+                    active_only=False
+                )
+                if queue_entry and not queue_entry.active:
+                    await self._queue_repo.delete(queue_entry.id)
+                # Garante que o estado do jogador está correto
+                await self._player_repo.update_state(summoner_name, PlayerState.IDLE)
                 raise PlayerNotInQueueError(summoner_name)
             
-            # Remove da fila
+            # Remove da fila (remove todos os registros, incluindo inativos para limpeza)
             await self._queue_repo.remove_by_summoner_name(summoner_name)
             
             # Atualiza estado do jogador
@@ -324,8 +379,11 @@ class QueueService:
         self,
         summoner_name: str,
     ) -> Optional[QueuePlayerResponse]:
-        """Busca jogador específico na fila."""
-        queue_player = await self._queue_repo.get_by_summoner_name(summoner_name)
+        """Busca jogador específico na fila (apenas ativos)."""
+        queue_player = await self._queue_repo.get_by_summoner_name(
+            summoner_name, 
+            active_only=True
+        )
         
         if not queue_player:
             return None

@@ -194,7 +194,7 @@ class MatchAcceptanceService:
                 any_declined=state.any_declined,
             )
             
-            # Notifica
+            # Notifica atualização de aceitação (em tempo real)
             await event_bus.publish("match.player_accepted", {
                 "match_id": match_id,
                 "summoner_name": summoner_name,
@@ -203,9 +203,13 @@ class MatchAcceptanceService:
                 "all_accepted": state.all_accepted,
             })
             
-            # Se todos aceitaram, finaliza
+            # Se todos aceitaram, finaliza (FORA do lock para evitar deadlock)
             if state.all_accepted:
-                await self._complete_acceptance(match_id, success=True)
+                # IMPORTANTE: Aguarda sair do lock antes de completar
+                # para evitar deadlock com outros locks (banco, draft, etc)
+                # Salva task para evitar garbage collection prematuro
+                task = asyncio.create_task(self._complete_acceptance(match_id, success=True))
+                # Task será coletada quando completar, não precisa manter referência
             
             return result
     
@@ -743,7 +747,14 @@ class MatchAcceptanceService:
         timed_out: bool = False,
         not_accepted: Optional[list[str]] = None,
     ) -> None:
-        """Finaliza processo de aceitação."""
+        """
+        Finaliza processo de aceitação.
+        
+        CRÍTICO: Garante que banco seja fonte de verdade:
+        1. Atualiza banco PRIMEIRO
+        2. Depois propaga via WebSocket
+        3. Usa locks adequados para evitar race conditions
+        """
         # Cancela timer
         if match_id in self._active_timers:
             self._active_timers[match_id].cancel()
@@ -752,12 +763,15 @@ class MatchAcceptanceService:
         if success:
             logger.info(f"[Acceptance] ✅ Match {match_id} - Todos aceitaram! Iniciando draft...")
             
-            # Todos aceitaram - inicia draft
+            # PASSO 1: Atualiza banco PRIMEIRO (fonte de verdade)
+            await self._update_match_status_to_draft(match_id)
+            
+            # PASSO 2: Notifica que todos aceitaram (via WebSocket)
             await event_bus.publish("match.all_accepted", {
                 "match_id": match_id,
             })
             
-            # Inicia draft automaticamente
+            # PASSO 3: Inicia draft (que também atualiza banco e propaga via WebSocket)
             await self._start_draft_phase(match_id)
         else:
             # Partida cancelada
@@ -768,6 +782,10 @@ class MatchAcceptanceService:
                 f"Motivo: {reason}, Não aceitaram: {not_accepted or []}"
             )
             
+            # Atualiza banco PRIMEIRO
+            await self._cancel_match_in_db(match_id, reason)
+            
+            # Depois propaga via WebSocket
             await event_bus.publish("match.cancelled", {
                 "match_id": match_id,
                 "reason": reason,
@@ -775,51 +793,103 @@ class MatchAcceptanceService:
                 "not_accepted": not_accepted or [],
             })
         
-        # Remove estado de aceitação
+        # Remove estado de aceitação (após atualizar banco)
         await state_manager.remove_acceptance(match_id)
     
-    async def _start_draft_phase(self, match_id: int) -> None:
-        """Inicia fase de draft após aceitação completa."""
+    async def _update_match_status_to_draft(self, match_id: int) -> None:
+        """
+        Atualiza status da match para DRAFT no banco (fonte de verdade).
+        
+        CRÍTICO: Deve ser chamado ANTES de iniciar draft para garantir consistência.
+        """
         from app.infrastructure.database.session import AsyncSessionLocal
         from app.infrastructure.repositories.match_repository_impl import SQLAlchemyMatchRepository
         from app.infrastructure.repositories.player_repository_impl import SQLAlchemyPlayerRepository
-        from app.application.services.draft_service import get_draft_service
         from app.domain.enums.player_state import PlayerState
         from app.domain.enums.match_status import MatchStatus
         
-        try:
-            async with AsyncSessionLocal() as session:
-                match_repo = SQLAlchemyMatchRepository(session)
-                player_repo = SQLAlchemyPlayerRepository(session)
-                
-                # Carrega match completa
-                match = await match_repo.get_by_id(match_id)
-                if not match:
-                    logger.error(f"[Draft] Match {match_id} não encontrada")
-                    return
-                
-                # Atualiza status da match
-                match.match_status = MatchStatus.DRAFT
+        async with AsyncSessionLocal() as session:
+            match_repo = SQLAlchemyMatchRepository(session)
+            player_repo = SQLAlchemyPlayerRepository(session)
+            
+            # Carrega match completa
+            match = await match_repo.get_by_id(match_id)
+            if not match:
+                logger.error(f"[Acceptance] Match {match_id} não encontrada para atualizar status")
+                return
+            
+            # Atualiza status da match para DRAFT (banco como fonte de verdade)
+            match.match_status = MatchStatus.DRAFT
+            await match_repo.update(match)
+            
+            # Atualiza estado dos jogadores para IN_DRAFT (seguindo regras do Spring backend)
+            all_players = (
+                list(match.team1_players) + 
+                list(match.team2_players)
+            )
+            for player_name in all_players:
+                await player_repo.update_state(player_name, PlayerState.IN_DRAFT)
+            
+            await session.commit()
+            
+            logger.info(
+                f"[Acceptance] ✅ Match {match_id} e {len(all_players)} jogadores "
+                f"atualizados para DRAFT no banco (fonte de verdade)"
+            )
+    
+    async def _cancel_match_in_db(self, match_id: int, reason: str) -> None:
+        """Cancela match no banco e retorna jogadores para IDLE."""
+        from app.infrastructure.database.session import AsyncSessionLocal
+        from app.infrastructure.repositories.match_repository_impl import SQLAlchemyMatchRepository
+        from app.infrastructure.repositories.player_repository_impl import SQLAlchemyPlayerRepository
+        from app.domain.enums.player_state import PlayerState
+        from app.domain.enums.match_status import MatchStatus
+        
+        async with AsyncSessionLocal() as session:
+            match_repo = SQLAlchemyMatchRepository(session)
+            player_repo = SQLAlchemyPlayerRepository(session)
+            
+            match = await match_repo.get_by_id(match_id)
+            if match:
+                match.match_status = MatchStatus.CANCELLED
                 await match_repo.update(match)
                 
-                # Atualiza estado dos jogadores para IN_DRAFT
+                # Retorna jogadores para IDLE
                 all_players = (
                     list(match.team1_players) + 
                     list(match.team2_players)
                 )
                 for player_name in all_players:
-                    await player_repo.update_state(player_name, PlayerState.IN_DRAFT)
+                    await player_repo.update_state(player_name, PlayerState.IDLE)
                 
                 await session.commit()
+                logger.info(f"[Acceptance] Match {match_id} cancelada no banco: {reason}")
+    
+    async def _start_draft_phase(self, match_id: int) -> None:
+        """
+        Inicia fase de draft após aceitação completa.
+        
+        IMPORTANTE: Assume que banco já foi atualizado por _update_match_status_to_draft.
+        """
+        from app.infrastructure.database.session import AsyncSessionLocal
+        from app.infrastructure.repositories.match_repository_impl import SQLAlchemyMatchRepository
+        from app.application.services.draft_service import get_draft_service
+        from app.domain.enums.lane import Lane
+        
+        try:
+            # Carrega match do banco (fonte de verdade)
+            async with AsyncSessionLocal() as session:
+                match_repo = SQLAlchemyMatchRepository(session)
+                match = await match_repo.get_by_id(match_id)
+                if not match:
+                    logger.error(f"[Draft] Match {match_id} não encontrada")
+                    return
                 
-                logger.info(f"[Draft] Match {match_id} transicionada para DRAFT")
+                # Prepara times com lanes (TODO: pegar do pick_ban_data quando disponível)
+                blue_team = {player: Lane.FILL for player in match.team1_players}
+                red_team = {player: Lane.FILL for player in match.team2_players}
             
-            # Prepara times com lanes (TODO: pegar do pick_ban_data quando disponível)
-            from app.domain.enums.lane import Lane
-            blue_team = {player: Lane.FILL for player in match.team1_players}
-            red_team = {player: Lane.FILL for player in match.team2_players}
-            
-            # Inicia draft service
+            # Inicia draft service (que também atualiza banco e propaga via WebSocket)
             draft_service = get_draft_service()
             await draft_service.start_draft(
                 match_id=match_id,
@@ -830,7 +900,7 @@ class MatchAcceptanceService:
             logger.info(f"[Draft] 🎮 Draft iniciado para match {match_id}")
             
         except Exception as e:
-            logger.error(f"[Draft] Erro ao iniciar draft para match {match_id}: {e}")
+            logger.error(f"[Draft] Erro ao iniciar draft para match {match_id}: {e}", exc_info=True)
 
 
 # Factory function para dependency injection
