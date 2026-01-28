@@ -39,6 +39,7 @@ from app.interfaces.api.v1.dependencies.services import (
 from app.infrastructure.database.session import get_session
 
 router = APIRouter()
+compat_router = APIRouter()
 
 
 class MatchAcceptanceRequest(BaseModel):
@@ -116,6 +117,16 @@ async def cancel_match(
     return await service.cancel(match_id, reason=reason)
 
 
+@router.delete("/{match_id}/cancel")
+async def cancel_match_delete(
+    match_id: int,
+    reason: Optional[str] = None,
+    service: MatchService = Depends(get_match_service),
+):
+    """Cancela uma partida (compatibilidade com DELETE)."""
+    return await service.cancel(match_id, reason=reason)
+
+
 @router.post("/{match_id}/vote", response_model=MatchResponse)
 async def vote_match_result(
     match_id: int,
@@ -155,7 +166,7 @@ async def remake_match(
     return await service.remake(match_id)
 
 
-@router.post("/match/accept")
+@router.post("/accept")
 async def accept_match(
     payload: MatchAcceptanceRequest,
     acceptance_service: MatchAcceptanceService = Depends(get_match_acceptance_service),
@@ -171,7 +182,7 @@ async def accept_match(
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
 
 
-@router.post("/match/decline")
+@router.post("/decline")
 async def decline_match(
     payload: MatchAcceptanceRequest,
     acceptance_service: MatchAcceptanceService = Depends(get_match_acceptance_service),
@@ -187,7 +198,7 @@ async def decline_match(
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
 
 
-@router.get("/matches/custom/{summoner_name}")
+@compat_router.get("/matches/custom/{summoner_name}")
 async def get_custom_matches(
     summoner_name: str,
     offset: int = Query(0, ge=0),
@@ -217,7 +228,7 @@ async def get_custom_matches(
     }
 
 
-@router.get("/matches/custom/{summoner_name}/count")
+@compat_router.get("/matches/custom/{summoner_name}/count")
 async def get_custom_matches_count(
     summoner_name: str,
     session: AsyncSession = Depends(get_session),

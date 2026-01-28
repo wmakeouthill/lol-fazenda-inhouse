@@ -83,6 +83,7 @@ class Settings(BaseSettings):
     MATCH_ACCEPTANCE_TIMEOUT_SECONDS: int = 30
     MATCH_ACCEPTANCE_BOT_DELAY_SECONDS: int = 3
     DRAFT_ACTION_TIMEOUT_SECONDS: int = 30
+    DRAFT_BOT_ACTION_DELAY_SECONDS: int = 3
     
     # === CORS ===
     CORS_ORIGINS: str = Field(

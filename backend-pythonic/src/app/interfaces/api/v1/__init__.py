@@ -14,7 +14,7 @@ from app.interfaces.api.v1.history_router import router as history_router
 from app.interfaces.api.v1.leaderboard_router import router as leaderboard_router
 from app.interfaces.api.v1.lcu_router import router as lcu_router
 from app.interfaces.api.v1.logs_router import router as logs_router
-from app.interfaces.api.v1.match_router import router as match_router
+from app.interfaces.api.v1.match_router import router as match_router, compat_router as compat_match_router
 from app.interfaces.api.v1.player_router import router as player_router
 from app.interfaces.api.v1.queue_router import router as queue_router
 from app.interfaces.api.v1.settings_router import router as settings_router
@@ -33,6 +33,7 @@ __all__ = [
     "lcu_router",
     "logs_router",
     "match_router",
+    "compat_match_router",
     "player_router",
     "queue_router",
     "settings_router",

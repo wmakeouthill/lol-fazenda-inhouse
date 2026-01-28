@@ -93,6 +93,8 @@ export class App implements OnInit, OnDestroy {
 
   // ✅ MANTIDO: Estados das fases (interface)
   matchFoundData: MatchFoundData | null = null;
+  private pendingAcceptanceTimer: Record<string, unknown> | null = null;
+  private pendingAcceptanceProgress: Record<string, unknown> | null = null;
 
   // ✅ REFATORADO: showMatchFound agora é signal para transição instantânea
   protected _showMatchFoundSignal = signal<boolean>(false);
@@ -544,22 +546,24 @@ export class App implements OnInit, OnDestroy {
     console.log('⏰ [App] matchFoundData:', this.matchFoundData);
 
     // ✅ CORREÇÃO: timerData pode ter a estrutura {data: {matchId, secondsRemaining}}
-    const matchId = timerData.matchId || timerData.data?.matchId;
-    const secondsRemaining = timerData.secondsRemaining || timerData.data?.secondsRemaining;
+    const matchId = timerData.matchId ?? timerData.data?.matchId ?? timerData.match_id;
+    const secondsRemaining = timerData.secondsRemaining ?? timerData.data?.secondsRemaining ?? timerData.timeRemaining;
 
     console.log('⏰ [App] Extraídos - matchId:', matchId, 'secondsRemaining:', secondsRemaining);
     console.log('⏰ [App] matchFoundData existe:', !!this.matchFoundData);
     console.log('⏰ [App] matchFoundData?.matchId:', this.matchFoundData?.matchId);
 
     if (!this.matchFoundData) {
-      console.log('⏰ [App] ❌ matchFoundData NÃO EXISTE');
+      console.log('⏰ [App] ❌ matchFoundData NÃO EXISTE - armazenando timer pendente');
+      this.pendingAcceptanceTimer = timerData;
       return;
     }
 
-    if (this.matchFoundData.matchId !== matchId) {
+    if (String(this.matchFoundData.matchId) !== String(matchId)) {
       console.log('⏰ [App] ❌ MatchIds NÃO COINCIDEM');
       console.log('⏰ [App] matchFoundData.matchId:', this.matchFoundData.matchId);
       console.log('⏰ [App] timerData.matchId:', matchId);
+      this.pendingAcceptanceTimer = timerData;
       return;
     }
 
@@ -584,9 +588,14 @@ export class App implements OnInit, OnDestroy {
   private updateAcceptanceProgress(progressData: any) {
     // ✅ CORREÇÃO: Extrair data se vier aninhado
     const data = progressData.data || progressData;
-    const matchId = data.matchId || progressData.matchId;
+    const matchId = data.matchId ?? progressData.matchId ?? data.match_id;
 
-    if (this.matchFoundData && this.matchFoundData.matchId === matchId) {
+    if (!this.matchFoundData) {
+      this.pendingAcceptanceProgress = progressData;
+      return;
+    }
+
+    if (String(this.matchFoundData.matchId) === String(matchId)) {
       // ✅ CRÍTICO: Clonar arrays de jogadores E objetos dentro para criar novas referências
       // ✅ SIGNALS FIX: Deep clone dos players
       const blueTeamPlayers = this.matchFoundData?.teams?.blue?.players ?
@@ -2276,7 +2285,7 @@ export class App implements OnInit, OnDestroy {
     // ✅ OTIMIZADO: Adicionar apenas campos auxiliares (não duplica dados!)
     data.playerSide = isInBlue ? 'blue' : 'red';
     data.phase = data.phase || 'match_found';
-    data.acceptanceTimer = data.timeoutSeconds || 30;
+    data.acceptanceTimer = data.timeoutSeconds ?? data.timeout_seconds ?? data.acceptanceTimer ?? 30;
     data.acceptedCount = 0;
     data.totalPlayers = 10;
 
@@ -2294,7 +2303,37 @@ export class App implements OnInit, OnDestroy {
 
     console.log('✅ [App] Modal Match Found exibido');
 
+    this.applyPendingAcceptanceUpdates(data.matchId);
+
     this.sendMatchFoundAcknowledgment(data.matchId);
+  }
+
+  private applyPendingAcceptanceUpdates(matchId: any): void {
+    const normalizedMatchId = matchId != null ? String(matchId) : null;
+    if (!normalizedMatchId) {
+      return;
+    }
+
+    if (this.pendingAcceptanceTimer) {
+      const pendingMatchId = this.getNormalizedMatchId(this.pendingAcceptanceTimer);
+      if (pendingMatchId === normalizedMatchId) {
+        this.updateAcceptanceTimer(this.pendingAcceptanceTimer);
+      }
+      this.pendingAcceptanceTimer = null;
+    }
+
+    if (this.pendingAcceptanceProgress) {
+      const pendingMatchId = this.getNormalizedMatchId(this.pendingAcceptanceProgress);
+      if (pendingMatchId === normalizedMatchId) {
+        this.updateAcceptanceProgress(this.pendingAcceptanceProgress);
+      }
+      this.pendingAcceptanceProgress = null;
+    }
+  }
+
+  private getNormalizedMatchId(payload: any): string | null {
+    const matchId = payload?.matchId ?? payload?.data?.matchId ?? payload?.match_id;
+    return matchId != null ? String(matchId) : null;
   }
 
   /**
@@ -4929,12 +4968,12 @@ export class App implements OnInit, OnDestroy {
         this.apiService.cancelMatchInProgress(matchId)
       );
 
-      if (response.success) {
-        console.log('✅ [App] Partida cancelada com sucesso:', response.message);
-        this.addNotification('success', 'Draft Cancelado', 'A partida foi cancelada e os canais foram deletados');
-      } else {
-        console.error('❌ [App] Erro ao cancelar partida:', response.error);
+      if (response?.success === false || response?.error) {
+        console.error('❌ [App] Erro ao cancelar partida:', response.error || response);
         this.addNotification('error', 'Erro ao Cancelar', response.error || 'Erro desconhecido');
+      } else {
+        console.log('✅ [App] Partida cancelada com sucesso:', response?.message || response);
+        this.addNotification('success', 'Draft Cancelado', 'A partida foi cancelada e os canais foram deletados');
       }
     } catch (error: any) {
       console.error('❌ [App] Erro ao cancelar draft:', error);

@@ -53,6 +53,7 @@ from app.interfaces.api.v1.routers import (
     settings_router,
     stats_router,
     sync_router,
+    compat_match_router,
     riot_router,
 )
 from app.interfaces.api.exception_handlers import setup_exception_handlers
@@ -229,7 +230,8 @@ def create_app() -> FastAPI:
     app.include_router(health_router, prefix=api_prefix, tags=["Health"])
     app.include_router(queue_router, prefix=api_prefix, tags=["Queue"])
     app.include_router(player_router, prefix=api_prefix, tags=["Player"])
-    app.include_router(match_router, prefix=api_prefix, tags=["Match"])
+    app.include_router(match_router, prefix=f"{api_prefix}/match", tags=["Match"])
+    app.include_router(compat_match_router, prefix=api_prefix, tags=["Match"])
     app.include_router(draft_router, prefix=api_prefix, tags=["Draft"])
     app.include_router(lcu_router, prefix=api_prefix, tags=["LCU"])
     app.include_router(discord_router, prefix=f"{api_prefix}/discord", tags=["Discord"])

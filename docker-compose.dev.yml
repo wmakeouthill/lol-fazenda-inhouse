@@ -86,6 +86,8 @@ services:
       - ./backend-pythonic/alembic.ini:/app/alembic.ini:ro
       # Scripts
       - ./backend-pythonic/scripts:/app/scripts
+      # Logs (salva no host ao lado do electron.log)
+      - ./backend.log:/app/backend.log
       # Evita conflito de dependências entre host e container
       - python_cache:/root/.cache
     restart: unless-stopped

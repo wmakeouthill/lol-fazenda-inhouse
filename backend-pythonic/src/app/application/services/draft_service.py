@@ -6,8 +6,10 @@ Controla o fluxo completo de picks e bans no estilo League of Legends.
 """
 
 import asyncio
+import logging
 import random
 import time
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from enum import Enum
@@ -31,6 +33,9 @@ from app.infrastructure.cache.state_manager import (
 from app.infrastructure.cache.concurrency import event_bus
 from app.infrastructure.database.session import AsyncSessionLocal
 from app.application.services.draft_persistence_service import DraftPersistenceService
+from app.infrastructure.config.settings import settings
+
+logger = logging.getLogger(__name__)
 
 
 class DraftActionSlot(str, Enum):
@@ -164,6 +169,7 @@ class DraftService:
         self._timer_seconds = timer_seconds
         self._all_champions = all_champions or []
         self._active_timers: dict[int, asyncio.Task] = {}
+        self._active_bot_actions: dict[int, asyncio.Task] = {}
         self._lock = asyncio.Lock()
     
     def set_champions_list(self, champions: list[dict]) -> None:
@@ -284,9 +290,7 @@ class DraftService:
             else:
                 # Atualiza fase e time atual
                 await self._update_draft_phase(match_id)
-                # Reinicia timer
-                await self._restart_timer(match_id)
-            
+
             await self._update_pick_ban_data_for_action(
                 match_id,
                 action_index,
@@ -294,6 +298,10 @@ class DraftService:
                 champion_name,
                 summoner_name,
             )
+
+            if not is_complete:
+                # Reinicia timer
+                await self._restart_timer(match_id)
 
             # Salva estado
             await state_manager.update_draft(match_id, lambda d: None)  # Trigger save
@@ -495,6 +503,8 @@ class DraftService:
         if match_id in self._active_timers:
             self._active_timers[match_id].cancel()
             del self._active_timers[match_id]
+
+        await self._cancel_bot_action(match_id)
         
         removed = await state_manager.remove_draft(match_id)
         
@@ -566,6 +576,8 @@ class DraftService:
         if match_id in self._active_timers:
             self._active_timers[match_id].cancel()
             del self._active_timers[match_id]
+
+        await self._cancel_bot_action(match_id)
         
         await event_bus.publish("draft.completed", {
             "match_id": match_id,
@@ -580,10 +592,15 @@ class DraftService:
             return
         
         draft.timer_started_at = datetime.now(timezone.utc)
+        draft.current_action_started_at = draft.timer_started_at
+
+        await self._cancel_bot_action(match_id)
         
         # Cria task de timer
         task = asyncio.create_task(self._timer_task(match_id))
         self._active_timers[match_id] = task
+
+        await self._schedule_bot_action(match_id)
     
     async def _restart_timer(self, match_id: int) -> None:
         """Reinicia timer para próxima ação."""
@@ -622,6 +639,99 @@ class DraftService:
                 "match_id": match_id,
                 "error": str(e),
             })
+
+    async def _cancel_bot_action(self, match_id: int) -> None:
+        """Cancela ação automática de bot pendente (se existir)."""
+        task = self._active_bot_actions.pop(match_id, None)
+        if task:
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
+
+    async def _schedule_bot_action(self, match_id: int) -> None:
+        """Agenda ação automática para bots após pequeno delay."""
+        draft = await state_manager.get_draft_state(match_id)
+        if not draft or draft.is_complete:
+            return
+
+        current_player = await self._get_current_player_from_persistence(match_id)
+        if not current_player or not self._is_bot_player(current_player):
+            return
+
+        delay_seconds = max(0, int(getattr(settings, "DRAFT_BOT_ACTION_DELAY_SECONDS", 3)))
+        action_index = draft.current_action_index
+        self._active_bot_actions[match_id] = asyncio.create_task(
+            self._delayed_bot_action(match_id, action_index, current_player, delay_seconds)
+        )
+
+    async def _delayed_bot_action(
+        self,
+        match_id: int,
+        action_index: int,
+        summoner_name: str,
+        delay_seconds: int,
+    ) -> None:
+        """Executa a ação automática do bot após o delay."""
+        try:
+            await asyncio.sleep(delay_seconds)
+
+            if not await self._should_execute_bot_action(match_id, action_index, summoner_name):
+                return
+
+            draft = await state_manager.get_draft_state(match_id)
+            if not draft:
+                return
+
+            current_slot = DRAFT_ORDER[action_index]
+            champion = self._get_random_available_champion(draft)
+            await self.process_action(
+                match_id=match_id,
+                summoner_name=summoner_name,
+                action_type=current_slot.action_type,
+                champion_id=champion["id"],
+                champion_name=champion.get("name"),
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.warning(f"Falha ao executar ação automática do bot: {exc}")
+
+    async def _should_execute_bot_action(
+        self,
+        match_id: int,
+        action_index: int,
+        summoner_name: str,
+    ) -> bool:
+        """Verifica se ainda é turno do bot antes de executar a ação."""
+        draft = await state_manager.get_draft_state(match_id)
+        if not draft or draft.is_complete:
+            return False
+        if draft.current_action_index != action_index:
+            return False
+
+        latest_player = await self._get_current_player_from_persistence(match_id)
+        if latest_player and latest_player != summoner_name:
+            return False
+
+        return True
+
+    async def _get_current_player_from_persistence(self, match_id: int) -> Optional[str]:
+        """Busca o jogador atual usando pick_ban_data persistido."""
+        try:
+            async with AsyncSessionLocal() as session:
+                persistence_service = DraftPersistenceService(session)
+                pick_ban_data = await persistence_service.get_pick_ban_data(match_id)
+                if not pick_ban_data:
+                    return None
+                return pick_ban_data.get("currentPlayer")
+        except Exception:
+            return None
+
+    def _is_bot_player(self, summoner_name: str) -> bool:
+        """Detecta bot pelo nome do invocador."""
+        lower_name = summoner_name.lower()
+        bot_patterns = ["bot", "ai", "computer", "test"]
+        return any(pattern in lower_name for pattern in bot_patterns)
     
     def _get_random_available_champion(self, draft: DraftState) -> dict:
         """Retorna um campeão aleatório disponível."""
