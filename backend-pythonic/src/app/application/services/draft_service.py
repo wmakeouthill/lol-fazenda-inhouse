@@ -18,6 +18,7 @@ from typing import Any, Callable, Optional
 from app.domain.enums.draft_action_type import DraftActionType, DraftPhase
 from app.domain.enums.lane import Lane
 from app.domain.enums.draft_action_type import TeamSide
+from app.domain.schemas.unified_match_data import DRAFT_PLAYER_MAPPING, DRAFT_SEQUENCE
 from app.domain.exceptions import (
     DraftNotFoundError,
     InvalidDraftActionError,
@@ -340,8 +341,11 @@ class DraftService:
                     by_player=summoner_name,
                 )
         except Exception:
-            # Draft continua mesmo se persistência falhar
-            pass
+            logger.exception(
+                "[Draft] Falha ao persistir ação do draft. match_id=%s action_index=%s",
+                match_id,
+                action_index,
+            )
 
     async def _update_pick_ban_data_for_draft_start(
         self,
@@ -366,11 +370,15 @@ class DraftService:
                 pick_ban_data["currentPhase"] = first_action.get("phase")
                 pick_ban_data["currentTeam"] = "blue" if first_action.get("team") == 1 else "red"
                 pick_ban_data["timeRemaining"] = timer_seconds
+                pick_ban_data["timeoutSeconds"] = timer_seconds
                 pick_ban_data["lastActionStartMs"] = int(time.time() * 1000)
 
                 await persistence_service._update_pick_ban_data(match_id, pick_ban_data)
         except Exception:
-            pass
+            logger.exception(
+                "[Draft] Falha ao atualizar pick_ban_data no início do draft. match_id=%s",
+                match_id,
+            )
     
     async def process_ban(
         self,
@@ -408,24 +416,18 @@ class DraftService:
         current_slot = DRAFT_ORDER[draft.current_action_index]
         team = current_slot.team
         action_type = current_slot.action_type
+
+        resolved_player = await self._get_current_player_from_persistence(
+            match_id,
+            action_index=draft.current_action_index,
+        )
         
-        # Pega jogador do time que deve agir
-        team_players = draft.blue_team if team == TeamSide.BLUE else draft.red_team
-        
-        # Para picks, pega o próximo jogador que não picou
-        if action_type == DraftActionType.PICK:
-            picks = draft.blue_picks if team == TeamSide.BLUE else draft.red_picks
-            summoner_name = None
-            for name in team_players.keys():
-                if name not in picks:
-                    summoner_name = name
-                    break
-            if not summoner_name:
-                # Fallback - primeiro jogador
-                summoner_name = list(team_players.keys())[0]
-        else:
-            # Para bans, qualquer um do time pode
-            summoner_name = list(team_players.keys())[0]
+        summoner_name = self._select_auto_player(
+            draft,
+            team,
+            action_type,
+            resolved_player,
+        )
         
         # Seleciona campeão aleatório
         champion = self._get_random_available_champion(draft)
@@ -437,6 +439,28 @@ class DraftService:
             champion_id=champion["id"],
             champion_name=champion.get("name"),
         )
+
+    def _select_auto_player(
+        self,
+        draft: DraftState,
+        team: TeamSide,
+        action_type: DraftActionType,
+        resolved_player: Optional[str],
+    ) -> str:
+        team_players = draft.blue_team if team == TeamSide.BLUE else draft.red_team
+
+        if resolved_player and resolved_player in team_players:
+            return resolved_player
+
+        if action_type == DraftActionType.BAN:
+            return list(team_players.keys())[0]
+
+        picks = draft.blue_picks if team == TeamSide.BLUE else draft.red_picks
+        for name in team_players.keys():
+            if name not in picks:
+                return name
+
+        return list(team_players.keys())[0]
     
     async def get_draft_state(self, match_id: int) -> Optional[DraftStateResponse]:
         """Retorna estado do draft formatado para API."""
@@ -654,7 +678,10 @@ class DraftService:
         if not draft or draft.is_complete:
             return
 
-        current_player = await self._get_current_player_from_persistence(match_id)
+        current_player = await self._get_current_player_from_persistence(
+            match_id,
+            action_index=draft.current_action_index,
+        )
         if not current_player or not self._is_bot_player(current_player):
             return
 
@@ -709,13 +736,20 @@ class DraftService:
         if draft.current_action_index != action_index:
             return False
 
-        latest_player = await self._get_current_player_from_persistence(match_id)
+        latest_player = await self._get_current_player_from_persistence(
+            match_id,
+            action_index=action_index,
+        )
         if latest_player and latest_player != summoner_name:
             return False
 
         return True
 
-    async def _get_current_player_from_persistence(self, match_id: int) -> Optional[str]:
+    async def _get_current_player_from_persistence(
+        self,
+        match_id: int,
+        action_index: Optional[int] = None,
+    ) -> Optional[str]:
         """Busca o jogador atual usando pick_ban_data persistido."""
         try:
             async with AsyncSessionLocal() as session:
@@ -723,9 +757,47 @@ class DraftService:
                 pick_ban_data = await persistence_service.get_pick_ban_data(match_id)
                 if not pick_ban_data:
                     return None
-                return pick_ban_data.get("currentPlayer")
+                current_player = pick_ban_data.get("currentPlayer")
+                if current_player:
+                    return current_player
+
+                if action_index is None:
+                    return None
+
+                return self._resolve_player_from_pick_ban_data(
+                    pick_ban_data,
+                    action_index,
+                )
         except Exception:
             return None
+
+    def _resolve_player_from_pick_ban_data(
+        self,
+        pick_ban_data: dict[str, Any],
+        action_index: int,
+    ) -> Optional[str]:
+        """Resolve o jogador esperado para uma ação com base no pick_ban_data."""
+        actions = pick_ban_data.get("actions") or []
+        for action in actions:
+            if action.get("index") == action_index:
+                player = action.get("byPlayer")
+                if player:
+                    return player
+
+        if action_index >= len(DRAFT_SEQUENCE):
+            return None
+
+        seq = DRAFT_SEQUENCE[action_index]
+        team_key = "blue" if seq.get("team") == 1 else "red"
+        team_players = (
+            pick_ban_data.get("teams", {})
+            .get(team_key, {})
+            .get("players", [])
+        )
+        lane_index = DRAFT_PLAYER_MAPPING[action_index]
+        if 0 <= lane_index < len(team_players):
+            return team_players[lane_index].get("summonerName")
+        return None
 
     def _is_bot_player(self, summoner_name: str) -> bool:
         """Detecta bot pelo nome do invocador."""

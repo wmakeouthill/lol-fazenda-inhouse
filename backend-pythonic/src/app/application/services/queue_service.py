@@ -83,61 +83,9 @@ class QueueService:
             PlayerAlreadyInQueueError: Já está na fila
         """
         async with self._lock:
-            # Busca jogador
-            player = await self._player_repo.get_by_summoner_name(
-                request.summoner_name
-            )
-            if not player:
-                # Auto-registra jogador mínimo para evitar 404 em /queue/join
-                try:
-                    player = Player(
-                        summoner_name=request.summoner_name,
-                        region=request.region,
-                        state=PlayerState.IDLE.value,
-                    )
-                    player = await self._player_repo.add(player)
-                except IntegrityError:
-                    # Em caso de concorrência/duplicidade, reconsulta
-                    player = await self._player_repo.get_by_summoner_name(
-                        request.summoner_name
-                    )
-                if not player:
-                    raise PlayerNotFoundError(request.summoner_name)
-            
-            # Verifica estado
-            if player.state not in (PlayerState.IDLE.value, PlayerState.DISCONNECTED.value):
-                is_in_queue = await self._queue_repo.is_in_queue(request.summoner_name)
-
-                if player.state == PlayerState.IN_QUEUE.value and not is_in_queue:
-                    # Estado inconsistente: marca como IDLE e segue
-                    await self._player_repo.update_state(
-                        request.summoner_name,
-                        PlayerState.IDLE,
-                    )
-                else:
-                    # Se o jogador está marcado em match/draft/game mas não há match ativa, resetar
-                    from app.infrastructure.database.session import AsyncSessionLocal
-                    from app.infrastructure.repositories.match_repository_impl import (
-                        SQLAlchemyMatchRepository,
-                    )
-
-                    async with AsyncSessionLocal() as session:
-                        match_repo = SQLAlchemyMatchRepository(session)
-                        current_match = await match_repo.get_current_match_for_player(
-                            request.summoner_name
-                        )
-
-                    if not current_match:
-                        await self._player_repo.update_state(
-                            request.summoner_name,
-                            PlayerState.IDLE,
-                        )
-                    else:
-                        raise PlayerBusyError(request.summoner_name, player.state)
-            
-            # Verifica se já está na fila
-            if await self._queue_repo.is_in_queue(request.summoner_name):
-                raise PlayerAlreadyInQueueError(request.summoner_name)
+            player = await self._get_or_create_player(request)
+            await self._ensure_player_available(player, request.summoner_name)
+            await self._ensure_not_in_queue(request.summoner_name)
 
             if require_discord:
                 await self._validate_discord_link(request.summoner_name)
@@ -166,6 +114,54 @@ class QueueService:
                 joined_at=saved.join_time,
                 wait_time_seconds=saved.wait_time_seconds,
             )
+
+    async def _get_or_create_player(self, request: JoinQueueRequest) -> Player:
+        player = await self._player_repo.get_by_summoner_name(request.summoner_name)
+        if player:
+            return player
+
+        try:
+            player = Player(
+                summoner_name=request.summoner_name,
+                region=request.region,
+                state=PlayerState.IDLE.value,
+            )
+            player = await self._player_repo.add(player)
+        except IntegrityError:
+            player = await self._player_repo.get_by_summoner_name(request.summoner_name)
+
+        if not player:
+            raise PlayerNotFoundError(request.summoner_name)
+
+        return player
+
+    async def _ensure_player_available(self, player: Player, summoner_name: str) -> None:
+        if player.state in (PlayerState.IDLE.value, PlayerState.DISCONNECTED.value):
+            return
+
+        is_in_queue = await self._queue_repo.is_in_queue(summoner_name)
+        if player.state == PlayerState.IN_QUEUE.value and not is_in_queue:
+            await self._player_repo.update_state(summoner_name, PlayerState.IDLE)
+            return
+
+        from app.infrastructure.database.session import AsyncSessionLocal
+        from app.infrastructure.repositories.match_repository_impl import (
+            SQLAlchemyMatchRepository,
+        )
+
+        async with AsyncSessionLocal() as session:
+            match_repo = SQLAlchemyMatchRepository(session)
+            current_match = await match_repo.get_current_match_for_player(summoner_name)
+
+        if not current_match:
+            await self._player_repo.update_state(summoner_name, PlayerState.IDLE)
+            return
+
+        raise PlayerBusyError(summoner_name, player.state)
+
+    async def _ensure_not_in_queue(self, summoner_name: str) -> None:
+        if await self._queue_repo.is_in_queue(summoner_name):
+            raise PlayerAlreadyInQueueError(summoner_name)
 
     async def _validate_discord_link(self, summoner_name: str) -> None:
         """

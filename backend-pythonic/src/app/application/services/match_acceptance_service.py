@@ -487,49 +487,39 @@ class MatchAcceptanceService:
         from app.domain.entities.queue_player import QueuePlayer
         from app.domain.enums.player_state import PlayerState
         
-        def _normalize_lane(value: object | None) -> str:
-            if not value:
-                return "fill"
-            lane = str(value).lower().strip()
-            return "adc" if lane == "bot" else lane
-
-        participant_map: dict[str, dict[str, object]] = {}
-        if participants_data:
-            for entry in participants_data:
-                name = str(entry.get("summonerName") or entry.get("summoner_name") or "").strip()
-                if name:
-                    participant_map[name.lower()] = entry
-
-        if not participant_map and pick_ban_data and isinstance(pick_ban_data, dict):
-            teams = pick_ban_data.get("teams") if isinstance(pick_ban_data.get("teams"), dict) else {}
-            for side in ("blue", "red"):
-                players = teams.get(side, {}).get("players") if isinstance(teams.get(side, {}), dict) else None
-                if isinstance(players, list):
-                    for entry in players:
-                        if not isinstance(entry, dict):
-                            continue
-                        name = str(entry.get("summonerName") or entry.get("summoner_name") or "").strip()
-                        if name:
-                            participant_map[name.lower()] = entry
+        participant_map = self._build_participant_map(
+            participants_data,
+            pick_ban_data,
+        )
 
         async with AsyncSessionLocal() as session:
             queue_repo = SQLAlchemyQueuePlayerRepository(session)
             player_repo = SQLAlchemyPlayerRepository(session)
             
             for name in summoner_names:
-                entry = participant_map.get(name.lower(), {})
-                primary_lane = _normalize_lane(entry.get("primaryLane") or entry.get("primary_lane"))
-                secondary_lane = _normalize_lane(entry.get("secondaryLane") or entry.get("secondary_lane"))
-                custom_lp = entry.get("customLp") or entry.get("custom_lp") or 0
-                custom_mmr = entry.get("mmr") or entry.get("customMmr") or entry.get("custom_mmr") or 1000
+                entry = participant_map.get(name.lower()) or {}
+                primary_lane = self._normalize_lane(
+                    entry.get("primaryLane") or entry.get("primary_lane")
+                )
+                secondary_lane = self._normalize_lane(
+                    entry.get("secondaryLane") or entry.get("secondary_lane")
+                )
+                custom_lp = self._coerce_int(
+                    entry.get("customLp") or entry.get("custom_lp"),
+                    0,
+                )
+                custom_mmr = self._coerce_int(
+                    entry.get("mmr") or entry.get("customMmr") or entry.get("custom_mmr"),
+                    1000,
+                )
 
                 # Cria entrada na fila novamente
                 queue_player = QueuePlayer(
                     summoner_name=name,
                     primary_lane=primary_lane,
                     secondary_lane=secondary_lane,
-                    custom_lp=int(custom_lp) if str(custom_lp).isdigit() else 0,
-                    custom_mmr=int(custom_mmr) if str(custom_mmr).isdigit() else 1000,
+                    custom_lp=custom_lp,
+                    custom_mmr=custom_mmr,
                 )
                 await queue_repo.add(queue_player)
                 
@@ -541,6 +531,76 @@ class MatchAcceptanceService:
             logger.info(
                 f"[Timeout] ✅ {len(summoner_names)} jogadores retornados à fila: {summoner_names}"
             )
+
+    @staticmethod
+    def _normalize_lane(value: object | None) -> str:
+        if not value:
+            return "fill"
+        lane = str(value).lower().strip()
+        return "adc" if lane == "bot" else lane
+
+    @staticmethod
+    def _coerce_int(value: object | None, default: int) -> int:
+        if value is None:
+            return default
+        if isinstance(value, bool):
+            return int(value)
+        if isinstance(value, (int, float)):
+            return int(value)
+        if isinstance(value, str):
+            try:
+                return int(float(value))
+            except ValueError:
+                return default
+        return default
+
+    @classmethod
+    def _build_participant_map(
+        cls,
+        participants_data: list[dict[str, object]] | None,
+        pick_ban_data: dict | None,
+    ) -> dict[str, dict[str, object]]:
+        participant_map: dict[str, dict[str, object]] = {}
+        if participants_data:
+            cls._add_participants(participant_map, participants_data)
+            return participant_map
+
+        if pick_ban_data and isinstance(pick_ban_data, dict):
+            cls._add_participants_from_pick_ban_data(participant_map, pick_ban_data)
+
+        return participant_map
+
+    @staticmethod
+    def _add_participants(
+        participant_map: dict[str, dict[str, object]],
+        participants_data: list[dict[str, object]],
+    ) -> None:
+        for entry in participants_data:
+            name = str(entry.get("summonerName") or entry.get("summoner_name") or "").strip()
+            if name:
+                participant_map[name.lower()] = entry
+
+    @staticmethod
+    def _add_participants_from_pick_ban_data(
+        participant_map: dict[str, dict[str, object]],
+        pick_ban_data: dict,
+    ) -> None:
+        teams = pick_ban_data.get("teams")
+        if not isinstance(teams, dict):
+            return
+
+        for side in ("blue", "red"):
+            team_entry = teams.get(side)
+            players = team_entry.get("players") if isinstance(team_entry, dict) else None
+            if not isinstance(players, list):
+                continue
+
+            for entry in players:
+                if not isinstance(entry, dict):
+                    continue
+                name = str(entry.get("summonerName") or entry.get("summoner_name") or "").strip()
+                if name:
+                    participant_map[name.lower()] = entry
     
     async def _apply_dodge_penalty(self, summoner_names: list[str]) -> None:
         """

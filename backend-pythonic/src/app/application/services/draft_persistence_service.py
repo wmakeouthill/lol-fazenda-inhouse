@@ -205,16 +205,19 @@ class DraftPersistenceService:
         )
         
         # Atualizar campos de estado
+        pick_ban_data["currentIndex"] = action_index + 1
+        pick_ban_data["currentAction"] = action_index + 1
+
         if action_index + 1 < len(DRAFT_SEQUENCE):
             next_action = DRAFT_SEQUENCE[action_index + 1]
             next_lane_index = DRAFT_PLAYER_MAPPING[action_index + 1]
-            
+
             # Determinar próximo jogador
             if next_action["team"] == 1:
                 next_players = [p["summonerName"] for p in pick_ban_data["teams"]["blue"]["players"]]
             else:
                 next_players = [p["summonerName"] for p in pick_ban_data["teams"]["red"]["players"]]
-            
+
             pick_ban_data["currentPlayer"] = next_players[next_lane_index] if next_lane_index < len(next_players) else None
             pick_ban_data["currentActionType"] = next_action["type"]
             pick_ban_data["currentPhase"] = next_action["phase"]
@@ -222,6 +225,7 @@ class DraftPersistenceService:
         else:
             # Draft completo
             pick_ban_data["phase"] = "draft_complete"
+            pick_ban_data["status"] = "draft_complete"
             pick_ban_data["currentPlayer"] = None
         
         # Salvar no banco
