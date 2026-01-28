@@ -210,6 +210,10 @@ class DraftPersistenceService:
         # Atualizar campos de estado
         pick_ban_data["currentIndex"] = action_index + 1
         pick_ban_data["currentAction"] = action_index + 1
+        
+        # CRÍTICO: Resetar timer para próxima ação
+        pick_ban_data["timeRemaining"] = 30
+        pick_ban_data["lastActionStartMs"] = int(time.time() * 1000)
 
         if action_index + 1 < len(DRAFT_SEQUENCE):
             next_action = DRAFT_SEQUENCE[action_index + 1]

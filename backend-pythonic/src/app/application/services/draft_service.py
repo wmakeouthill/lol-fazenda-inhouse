@@ -39,6 +39,11 @@ from app.infrastructure.config.settings import settings
 logger = logging.getLogger(__name__)
 
 
+def _utcnow() -> datetime:
+    """Retorna datetime atual em UTC."""
+    return datetime.now(timezone.utc)
+
+
 class DraftActionSlot(str, Enum):
     """Define cada slot do draft na ordem de execução."""
     
@@ -292,6 +297,7 @@ class DraftService:
                 # Atualiza fase e time atual
                 await self._update_draft_phase(match_id)
 
+            # CRÍTICO: Atualiza pick_ban_data PRIMEIRO (inclui reset do timer)
             await self._update_pick_ban_data_for_action(
                 match_id,
                 action_index,
@@ -300,16 +306,27 @@ class DraftService:
                 summoner_name,
             )
 
+            # CRÍTICO: Reinicia timer ANTES de notificar
+            # Isso garante que o timer comece imediatamente após a ação
             if not is_complete:
-                # Reinicia timer
+                # Cancela timer anterior e bot action pendente
+                await self._cancel_bot_action(match_id)
+                # Reinicia timer para próxima ação
                 await self._restart_timer(match_id)
 
             # Salva estado
             await state_manager.update_draft(match_id, lambda d: None)  # Trigger save
             
-            # Notifica
+            # CRÍTICO: Notifica atualização IMEDIATAMENTE após resetar timer
+            # Isso garante que frontend receba timer resetado e próxima ação
             event_type = "draft_completed" if is_complete else "draft_action"
             await self._broadcast_draft_update(match_id, event_type)
+            
+            logger.debug(
+                f"[Draft] Ação processada: match_id={match_id} "
+                f"action_index={action_index} champion_id={champion_id} "
+                f"next_action={draft.current_action_index} timer_reset=True"
+            )
             
             return DraftActionResult(
                 success=True,
@@ -626,41 +643,88 @@ class DraftService:
         })
     
     async def _start_timer(self, match_id: int) -> None:
-        """Inicia timer para ação atual."""
+        """
+        Inicia timer para ação atual.
+        
+        CRÍTICO: Atualiza timer_started_at e agenda bot action.
+        """
         draft = await state_manager.get_draft_state(match_id)
         if not draft:
             return
         
-        draft.timer_started_at = datetime.now(timezone.utc)
-        draft.current_action_started_at = draft.timer_started_at
+        # CRÍTICO: Atualiza timestamp do timer
+        now = _utcnow()
+        draft.timer_started_at = now
+        draft.current_action_started_at = now
 
         await self._cancel_bot_action(match_id)
         
-        # Cria task de timer
-        task = asyncio.create_task(self._timer_task(match_id))
-        self._active_timers[match_id] = task
+        # Cria task de timer (mantida pelo event loop)
+        timer_task = asyncio.create_task(self._timer_task(match_id))
+        self._active_timers[match_id] = timer_task
 
+        # Agenda bot action (se for bot)
         await self._schedule_bot_action(match_id)
     
     async def _restart_timer(self, match_id: int) -> None:
-        """Reinicia timer para próxima ação."""
+        """
+        Reinicia timer para próxima ação.
+        
+        CRÍTICO: Cancela timer anterior e bot action, depois inicia novo timer.
+        """
         # Cancela timer anterior
         if match_id in self._active_timers:
-            self._active_timers[match_id].cancel()
-            with suppress(asyncio.CancelledError):
-                await self._active_timers[match_id]
+            old_timer = self._active_timers.pop(match_id, None)
+            if old_timer:
+                old_timer.cancel()
+                with suppress(asyncio.CancelledError):
+                    await old_timer
         
+        # Cancela bot action pendente (se houver)
+        await self._cancel_bot_action(match_id)
+        
+        # CRÍTICO: Atualiza timer_started_at no draft state antes de iniciar
+        draft = await state_manager.get_draft_state(match_id)
+        if draft:
+            now = _utcnow()
+            draft.timer_started_at = now
+            draft.current_action_started_at = now
+        
+        # Inicia novo timer
         await self._start_timer(match_id)
+        
+        logger.debug(f"[Draft] Timer reiniciado para match {match_id}, action_index={draft.current_action_index if draft else 'N/A'}")
     
     async def _timer_task(self, match_id: int) -> None:
-        """Task que gerencia o timer do draft."""
+        """
+        Task que gerencia o timer do draft.
+        
+        CRÍTICO: Verifica se ainda é a mesma ação antes de cada broadcast
+        para evitar timer desincronizado após restart.
+        """
         try:
-            draft = await state_manager.get_draft_state(match_id)
-            if not draft:
-                return
+            initial_action_index = None
             
             # Broadcast a cada segundo
-            for remaining in range(draft.timer_seconds, -1, -1):
+            for remaining in range(30, -1, -1):  # Sempre começa com 30 segundos
+                # CRÍTICO: Verifica se ainda é a mesma ação (pode ter mudado após restart)
+                draft = await state_manager.get_draft_state(match_id)
+                if not draft:
+                    return
+                
+                # Se é a primeira iteração, salva action_index inicial
+                if initial_action_index is None:
+                    initial_action_index = draft.current_action_index
+                
+                # Se action_index mudou, cancela timer (foi resetado)
+                if draft.current_action_index != initial_action_index:
+                    logger.debug(
+                        f"[Draft] Timer cancelado: action_index mudou "
+                        f"{initial_action_index} -> {draft.current_action_index}"
+                    )
+                    return
+                
+                # Publica timer atualizado
                 await event_bus.publish("draft.timer", {
                     "match_id": match_id,
                     "seconds": remaining,
@@ -670,12 +734,16 @@ class DraftService:
                 if remaining > 0:
                     await asyncio.sleep(1)
             
-            # Timer expirou - auto-pick
-            await self.auto_pick_random(match_id)
+            # Timer expirou - verifica novamente se ainda é a mesma ação
+            draft = await state_manager.get_draft_state(match_id)
+            if draft and draft.current_action_index == initial_action_index:
+                # Auto-pick apenas se ainda for a mesma ação
+                await self.auto_pick_random(match_id)
             
         except asyncio.CancelledError:
             raise
         except Exception as e:
+            logger.error(f"[Draft] Erro no timer task: {e}", exc_info=True)
             await event_bus.publish("draft.error", {
                 "match_id": match_id,
                 "error": str(e),
@@ -751,18 +819,34 @@ class DraftService:
             # CRÍTICO: Busca draft atualizado do banco para garantir que unavailable_champions está correto
             draft = await state_manager.get_draft_state(match_id)
             if not draft:
+                logger.warning(f"[Draft] Draft state não encontrado para match {match_id}")
                 return
             
-            # CRÍTICO: Atualiza unavailable_champions do banco antes de escolher campeão
+            # CRÍTICO: Atualiza unavailable_champions do banco ANTES de escolher campeão
+            # Isso garante que temos a lista mais atualizada de campeões banidos/pickados
             await self._sync_unavailable_champions_from_db(match_id, draft)
+            
+            # Log para debug
+            logger.debug(
+                f"[Draft] Bot escolhendo campeão: match_id={match_id} "
+                f"action_index={action_index} unavailable={len(draft.unavailable_champions)}"
+            )
 
             current_slot = DRAFT_ORDER[action_index]
             champion = self._get_random_available_champion(draft)
             
-            # Se campeão escolhido não está disponível, sincroniza novamente e escolhe outro
-            if not champion or champion.get("id") in draft.unavailable_champions:
+            # CRÍTICO: Se campeão escolhido não está disponível, sincroniza novamente e escolhe outro
+            # Isso pode acontecer se houver race condition entre ações simultâneas
+            max_retries = 3
+            retry_count = 0
+            while (not champion or champion.get("id") in draft.unavailable_champions) and retry_count < max_retries:
+                logger.debug(
+                    f"[Draft] Campeão {champion.get('id') if champion else 'None'} não disponível, "
+                    f"tentando novamente ({retry_count + 1}/{max_retries})"
+                )
                 await self._sync_unavailable_champions_from_db(match_id, draft)
                 champion = self._get_random_available_champion(draft)
+                retry_count += 1
             
             if not champion:
                 logger.error(
@@ -879,7 +963,8 @@ class DraftService:
         """
         Sincroniza unavailable_champions do banco de dados.
         
-        CRÍTICO: Garante que a lista está atualizada antes de escolher campeão.
+        CRÍTICO: unavailable_champions é uma propriedade calculada (@property),
+        então precisamos atualizar blue_bans, red_bans, blue_picks e red_picks diretamente.
         """
         try:
             from app.infrastructure.database.session import AsyncSessionLocal
@@ -890,27 +975,47 @@ class DraftService:
                 pick_ban_data = await persistence_service.get_pick_ban_data(match_id)
                 
                 if pick_ban_data:
-                    # Atualiza unavailable_champions com bans e picks do banco
-                    unavailable = set(draft.unavailable_champions)
+                    # CRÍTICO: unavailable_champions é calculado de blue_bans + red_bans + picks
+                    # Então precisamos atualizar essas listas diretamente
                     
-                    # Adiciona bans
-                    blue_bans = pick_ban_data.get("teams", {}).get("blue", {}).get("bans", [])
-                    red_bans = pick_ban_data.get("teams", {}).get("red", {}).get("bans", [])
-                    for ban_id in blue_bans + red_bans:
-                        if ban_id:
-                            unavailable.add(ban_id)
+                    # CRÍTICO: Sincroniza bans do banco
+                    # Usa allBans que já contém todos os bans feitos até agora
+                    blue_bans_db = pick_ban_data.get("teams", {}).get("blue", {}).get("allBans", [])
+                    red_bans_db = pick_ban_data.get("teams", {}).get("red", {}).get("allBans", [])
                     
-                    # Adiciona picks
+                    # CRÍTICO: Limpa e atualiza bans (garante sincronização completa)
+                    draft.blue_bans.clear()
+                    draft.blue_bans.extend([b for b in blue_bans_db if b])
+                    draft.red_bans.clear()
+                    draft.red_bans.extend([b for b in red_bans_db if b])
+                    
+                    # CRÍTICO: Sincroniza picks do banco
+                    # Usa allPicks que já contém todos os picks feitos até agora
                     blue_players = pick_ban_data.get("teams", {}).get("blue", {}).get("players", [])
                     red_players = pick_ban_data.get("teams", {}).get("red", {}).get("players", [])
-                    for player in blue_players + red_players:
-                        champion_id = player.get("championId")
-                        if champion_id:
-                            unavailable.add(champion_id)
                     
-                    draft.unavailable_champions = list(unavailable)
+                    # CRÍTICO: Limpa picks e atualiza do banco
+                    draft.blue_picks.clear()
+                    for player in blue_players:
+                        champion_id = player.get("championId") or player.get("champion_id")
+                        summoner_name = player.get("summonerName") or player.get("summoner_name")
+                        if champion_id and summoner_name:
+                            draft.blue_picks[summoner_name] = champion_id
+                    
+                    draft.red_picks.clear()
+                    for player in red_players:
+                        champion_id = player.get("championId") or player.get("champion_id")
+                        summoner_name = player.get("summonerName") or player.get("summoner_name")
+                        if champion_id and summoner_name:
+                            draft.red_picks[summoner_name] = champion_id
+                    
+                    logger.debug(
+                        f"[Draft] Sincronizado unavailable_champions: "
+                        f"bans={len(draft.blue_bans + draft.red_bans)} "
+                        f"picks={len(draft.blue_picks) + len(draft.red_picks)}"
+                    )
         except Exception as e:
-            logger.warning(f"[Draft] Erro ao sincronizar unavailable_champions: {e}")
+            logger.warning(f"[Draft] Erro ao sincronizar unavailable_champions: {e}", exc_info=True)
     
     def _get_random_available_champion(self, draft: DraftState) -> dict:
         """Retorna um campeão aleatório disponível."""

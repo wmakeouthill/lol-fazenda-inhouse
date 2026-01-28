@@ -745,13 +745,21 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
               currentSession.currentAction;
 
           const newCurrentPlayer = updateData.currentPlayer !== undefined ? updateData.currentPlayer : currentSession.currentPlayer;
-          const newTimeRemaining = updateData.timeRemaining !== undefined ? updateData.timeRemaining : this.timeRemaining();
+          // ✅ CRÍTICO: Timer DEVE vir no draft_updated para resetar
+          // Prioridade: updateData.timeRemaining > event.detail.timeRemaining > current timer
+          const newTimeRemaining = updateData.timeRemaining !== undefined ?
+            updateData.timeRemaining :
+            (event.detail?.timeRemaining !== undefined ?
+              event.detail.timeRemaining :
+              this.timeRemaining());
 
           console.log('🔄 [draftUpdate] Valores extraídos:', {
             newPhases: newPhases?.length || 0,
             newCurrentAction,
             newCurrentPlayer,
-            newTimeRemaining
+            newTimeRemaining,
+            timeRemainingFromUpdateData: updateData.timeRemaining,
+            timeRemainingFromEvent: event.detail?.timeRemaining
           });
 
           console.log('🔄 [draftUpdate] Atualizando session:', {
@@ -761,6 +769,7 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
             newCurrentAction: newCurrentAction,
             oldCurrentPlayer: currentSession.currentPlayer,
             newCurrentPlayer: newCurrentPlayer,
+            oldTimeRemaining: this.timeRemaining(),
             newTimeRemaining: newTimeRemaining
           });
 
@@ -773,7 +782,9 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
             currentIndex: newCurrentAction,
             currentPlayer: newCurrentPlayer,
             // ✅ CRÍTICO: Usar teams do evento se disponível, senão preservar o existente
-            teams: updateData.teams || currentSession?.teams
+            teams: updateData.teams || currentSession?.teams,
+            // ✅ CRÍTICO: Incluir timeRemaining no session para sincronização
+            timeRemaining: newTimeRemaining
           };
 
           // ✅ SIGNALS: Aplicar mudanças
@@ -783,20 +794,18 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
           console.log('🔍 [draftUpdate] teams após atualização:', {
             hasTeams: !!updatedSession.teams,
             fromEvent: !!updateData.teams,
-            fromSession: !!currentSession?.teams
+            fromSession: !!currentSession?.teams,
+            timeRemaining: updatedSession.timeRemaining
           });
 
-          console.log(`⏰ [draftUpdate] Timer recebido: ${newTimeRemaining}s`);
+          console.log(`⏰ [draftUpdate] Timer recebido e resetado: ${newTimeRemaining}s (anterior: ${this.timeRemaining()})`);
 
-          // ✅ CORREÇÃO: Atualizar timer usando método dedicado (evita duplicação)
-          if (updateData.timeRemaining !== undefined) {
-            this.updateTimerFromBackend({ timeRemaining: newTimeRemaining });
-            // ✅ updateTimerFromBackend já chama markForCheck(), não precisa duplicar
-          } else {
-            // ✅ SIGNALS: Fallback se timeRemaining não vier no updateData
-            this.timeRemaining.set(newTimeRemaining);
-            this.cdr.markForCheck();
-          }
+          // ✅ CRÍTICO: Resetar timer SEMPRE quando draft_updated é recebido
+          // Isso garante que o timer seja resetado após cada ação
+          this.timeRemaining.set(newTimeRemaining);
+          this.cdr.markForCheck();
+
+          console.log(`✅ [draftUpdate] Timer resetado para ${newTimeRemaining}s após ação ${newCurrentAction}`);
 
           // ✅ Atualizar estado do draft
           this.updateDraftState();

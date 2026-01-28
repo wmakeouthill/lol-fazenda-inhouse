@@ -1578,10 +1578,19 @@ export class App implements OnInit, OnDestroy {
         this.handleMatchFound(message);
         break;
       case 'acceptance_progress':
-        console.log('📊 [App] Progresso de aceitação:', message);
-        // Atualizar dados do MatchFoundComponent se estiver visível
+        console.log('📊 [App] Progresso de aceitação recebido:', message);
+        // CRÍTICO: Atualizar dados do MatchFoundComponent em tempo real
         if (this._showMatchFoundSignal() && this.matchFoundData) {
           const progressData = message.data || message;
+
+          // ✅ CRÍTICO: Log detalhado para debug
+          console.log('📊 [App] Dados de aceitação:', {
+            acceptedPlayers: progressData.acceptedPlayers,
+            acceptedCount: progressData.acceptedCount,
+            totalPlayers: progressData.totalPlayers,
+            lastAccepted: progressData.lastAccepted,
+            allAccepted: progressData.allAccepted
+          });
 
           // ✅ CRÍTICO: Criar NOVA referência ao invés de mutar diretamente
           this.matchFoundData = {
@@ -1601,8 +1610,8 @@ export class App implements OnInit, OnDestroy {
                 (p.riotIdGameName && p.riotIdTagline && `${p.riotIdGameName}#${p.riotIdTagline}` === name)
               );
 
-              if (isAccepted) {
-                console.log(`📊 [App] Jogador ${p.summonerName} marcado como aceito`);
+              if (isAccepted && p.acceptanceStatus !== 'accepted') {
+                console.log(`✅ [App] Jogador ${p.summonerName} marcado como aceito (TEMPO REAL)`);
                 return { ...p, acceptanceStatus: 'accepted' as const, acceptedAt: new Date().toISOString() };
               }
               return p;
@@ -1614,8 +1623,8 @@ export class App implements OnInit, OnDestroy {
                 (p.riotIdGameName && p.riotIdTagline && `${p.riotIdGameName}#${p.riotIdTagline}` === name)
               );
 
-              if (isAccepted) {
-                console.log(`📊 [App] Jogador ${p.summonerName} marcado como aceito`);
+              if (isAccepted && p.acceptanceStatus !== 'accepted') {
+                console.log(`✅ [App] Jogador ${p.summonerName} marcado como aceito (TEMPO REAL)`);
                 return { ...p, acceptanceStatus: 'accepted' as const, acceptedAt: new Date().toISOString() };
               }
               return p;
@@ -1624,6 +1633,8 @@ export class App implements OnInit, OnDestroy {
             // ✅ CRÍTICO: Criar nova referência completa com teams atualizados
             this.matchFoundData = {
               ...this.matchFoundData,
+              acceptedCount: progressData.acceptedCount || 0,
+              totalPlayers: progressData.totalPlayers || 10,
               teams: {
                 ...this.matchFoundData.teams,
                 blue: {
@@ -1636,8 +1647,12 @@ export class App implements OnInit, OnDestroy {
                 }
               }
             };
+
+            console.log(`📊 [App] Aceitações atualizadas: ${progressData.acceptedCount}/${progressData.totalPlayers}`);
           }
 
+          // ✅ CRÍTICO: Forçar detecção de mudanças para OnPush
+          this.cdr.markForCheck();
           this.cdr.detectChanges();
         }
         break;
@@ -1904,6 +1919,11 @@ export class App implements OnInit, OnDestroy {
             } : undefined
           } : undefined);
 
+          // ✅ CRÍTICO: Timer DEVE vir no draft_updated para ser resetado
+          const timerFromUpdate = updateData.timeRemaining !== undefined ?
+            updateData.timeRemaining :
+            (this.draftData?.timeRemaining ?? 30);
+
           this.draftData = {
             ...this.draftData,
             matchId: effectiveMatchId, // ✅ CRÍTICO: Usar fallback consistente
@@ -1912,8 +1932,8 @@ export class App implements OnInit, OnDestroy {
             currentAction: newCurrentAction,
             currentIndex: newCurrentAction,
             currentPlayer: newCurrentPlayer,
-            // ❌ REMOVIDO: timeRemaining NÃO vem mais no draft_updated!
-            // timeRemaining: newTimeRemaining,
+            // ✅ CRÍTICO: Timer DEVE ser resetado quando vem no draft_updated
+            timeRemaining: timerFromUpdate,
 
             // ✅ NOVA ESTRUTURA HIERÁRQUICA com NOVAS referências
             teams: newTeams, // teams.blue/red com players e actions (DEEP CLONED)
@@ -1927,6 +1947,12 @@ export class App implements OnInit, OnDestroy {
 
             _updateTimestamp: Date.now() // ✅ FORÇA mudança de referência
           };
+
+          // ✅ CRÍTICO: Atualizar timer do draft quando draft_updated é recebido
+          if (timerFromUpdate !== undefined) {
+            this.draftTimer = timerFromUpdate;
+            console.log(`⏰ [App] Timer resetado via draft_updated: ${timerFromUpdate}s`);
+          }
 
           console.log(`✅ [App] Draft atualizado (AÇÕES): currentAction=${this.draftData.currentAction}, currentPlayer=${this.draftData.currentPlayer}, phases=${this.draftData.phases?.length}, teams=${!!this.draftData.teams}`);
           console.log(`🔍 [App] Referência mudou:`, {
@@ -1985,8 +2011,9 @@ export class App implements OnInit, OnDestroy {
           document.dispatchEvent(new CustomEvent('draftUpdate', {
             detail: {
               matchId: this.draftData.matchId,
-              ...updateData
-              // ❌ REMOVIDO: timeRemaining não vem mais no draft_updated!
+              ...updateData,
+              // ✅ CRÍTICO: Incluir timeRemaining para resetar timer no componente
+              timeRemaining: timerFromUpdate
             }
           }));
 
@@ -2246,7 +2273,7 @@ export class App implements OnInit, OnDestroy {
   }
 
   private handleMatchFound(message: any): void {
-    console.log('🎯 [App] Processando match found:', message);
+    console.log('🎯 [App] Processando match found IMEDIATAMENTE:', message);
 
     const data = message.data || message;
 
@@ -2262,49 +2289,56 @@ export class App implements OnInit, OnDestroy {
       return;
     }
 
-    console.log('✅ [App] Teams recebidos:', {
-      blue: data.teams.blue.players.length,
-      red: data.teams.red.players.length
-    });
-
-    // ✅ OTIMIZADO: Enriquecer pick_ban_data com campos UI (não duplica!)
+    // ✅ CRÍTICO: Processar IMEDIATAMENTE (sem delay)
     const currentPlayerName = this.currentPlayer?.displayName || this.currentPlayer?.summonerName || '';
     const isInBlue = data.teams.blue.players.some((p: any) => p.summonerName === currentPlayerName);
 
-    // Enriquecer players com dados UI-only (in-place)
-    const enrichPlayer = (p: any) => {
-      p.id = p.playerId || p.id;
-      p.acceptanceStatus = 'pending';
-      p.isCurrentUser = p.summonerName === currentPlayerName;
-      return p;
+    // ✅ CRÍTICO: Criar NOVA referência completa (não mutar)
+    const enrichedData = {
+      ...data,
+      teams: {
+        blue: {
+          ...data.teams.blue,
+          players: data.teams.blue.players.map((p: any) => ({
+            ...p,
+            id: p.playerId || p.id,
+            acceptanceStatus: 'pending' as const,
+            isCurrentUser: p.summonerName === currentPlayerName
+          }))
+        },
+        red: {
+          ...data.teams.red,
+          players: data.teams.red.players.map((p: any) => ({
+            ...p,
+            id: p.playerId || p.id,
+            acceptanceStatus: 'pending' as const,
+            isCurrentUser: p.summonerName === currentPlayerName
+          }))
+        }
+      },
+      playerSide: isInBlue ? 'blue' : 'red',
+      phase: data.phase || 'match_found',
+      acceptanceTimer: data.timeoutSeconds ?? data.timeout_seconds ?? data.acceptanceTimer ?? 30,
+      acceptedCount: 0,
+      totalPlayers: 10,
+      averageMMR: {
+        yourTeam: isInBlue ? (data.averageMmrTeam1 || 0) : (data.averageMmrTeam2 || 0),
+        enemyTeam: isInBlue ? (data.averageMmrTeam2 || 0) : (data.averageMmrTeam1 || 0)
+      }
     };
 
-    data.teams.blue.players.forEach(enrichPlayer);
-    data.teams.red.players.forEach(enrichPlayer);
-
-    // ✅ OTIMIZADO: Adicionar apenas campos auxiliares (não duplica dados!)
-    data.playerSide = isInBlue ? 'blue' : 'red';
-    data.phase = data.phase || 'match_found';
-    data.acceptanceTimer = data.timeoutSeconds ?? data.timeout_seconds ?? data.acceptanceTimer ?? 30;
-    data.acceptedCount = 0;
-    data.totalPlayers = 10;
-
-    // ✅ Estrutura legada averageMMR para componentes antigos
-    data.averageMMR = {
-      yourTeam: isInBlue ? (data.averageMmrTeam1 || 0) : (data.averageMmrTeam2 || 0),
-      enemyTeam: isInBlue ? (data.averageMmrTeam2 || 0) : (data.averageMmrTeam1 || 0)
-    };
-
-    // ✅ CRÍTICO: Usar pick_ban_data DIRETAMENTE (zero cópias!)
-    this.matchFoundData = data;
-
+    // ✅ CRÍTICO: Atualizar estado IMEDIATAMENTE (sem delay)
+    this.matchFoundData = enrichedData;
     this._showMatchFoundSignal.set(true);
+
+    // ✅ CRÍTICO: Forçar detecção de mudanças IMEDIATAMENTE
     this.cdr.markForCheck();
+    this.cdr.detectChanges();
 
-    console.log('✅ [App] Modal Match Found exibido');
+    console.log('✅ [App] Modal Match Found exibido IMEDIATAMENTE');
 
+    // ✅ CRÍTICO: Aplicar atualizações pendentes e enviar ACK
     this.applyPendingAcceptanceUpdates(data.matchId);
-
     this.sendMatchFoundAcknowledgment(data.matchId);
   }
 

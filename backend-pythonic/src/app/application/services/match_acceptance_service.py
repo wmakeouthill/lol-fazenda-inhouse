@@ -114,17 +114,19 @@ class MatchAcceptanceService:
             timeout_seconds=timeout,
         )
         
-        # Inicia timer
-        self._start_timer(match_id, timeout)
+        # CRÍTICO: Notifica match found IMEDIATAMENTE (antes de iniciar timer)
+        # Isso garante que os jogadores vejam o modal o mais rápido possível
+        await self._notify_match_found(match_id, player_names, timeout)
         
-        # Notifica match found
+        # Publica evento após notificar (para outros listeners)
         await event_bus.publish("match.found", {
             "match_id": match_id,
             "players": player_names,
             "timeout_seconds": timeout,
         })
-
-        await self._notify_match_found(match_id, player_names, timeout)
+        
+        # Inicia timer DEPOIS de notificar (para não bloquear)
+        self._start_timer(match_id, timeout)
 
         # Auto-accept bots (se habilitado)
         if self._auto_accept_bots:
@@ -194,7 +196,8 @@ class MatchAcceptanceService:
                 any_declined=state.any_declined,
             )
             
-            # Notifica atualização de aceitação (em tempo real)
+            # CRÍTICO: Notifica atualização de aceitação IMEDIATAMENTE (em tempo real)
+            # Isso garante que cada aceitação seja propagada individualmente
             await event_bus.publish("match.player_accepted", {
                 "match_id": match_id,
                 "summoner_name": summoner_name,
@@ -203,13 +206,17 @@ class MatchAcceptanceService:
                 "all_accepted": state.all_accepted,
             })
             
+            logger.info(
+                f"[Acceptance] ✅ {summoner_name} aceitou match {match_id} "
+                f"({accepted_count}/{total_count}) - propagando em tempo real"
+            )
+            
             # Se todos aceitaram, finaliza (FORA do lock para evitar deadlock)
             if state.all_accepted:
                 # IMPORTANTE: Aguarda sair do lock antes de completar
                 # para evitar deadlock com outros locks (banco, draft, etc)
-                # Salva task para evitar garbage collection prematuro
-                task = asyncio.create_task(self._complete_acceptance(match_id, success=True))
-                # Task será coletada quando completar, não precisa manter referência
+                # Task é mantida pelo event loop, não precisa de referência explícita
+                _ = asyncio.create_task(self._complete_acceptance(match_id, success=True))
             
             return result
     
@@ -642,24 +649,33 @@ class MatchAcceptanceService:
     ) -> None:
         """
         Auto-aceita jogadores identificados como bots.
+        
+        CRÍTICO: Cada bot aceita com delay escalonado para garantir
+        que cada aceitação seja propagada individualmente em tempo real.
         """
-        delay_seconds = max(0, int(getattr(settings, "MATCH_ACCEPTANCE_BOT_DELAY_SECONDS", 3)))
-
-        async def _delayed_accept(bot_name: str) -> None:
+        base_delay = max(0, int(getattr(settings, "MATCH_ACCEPTANCE_BOT_DELAY_SECONDS", 3)))
+        bot_names = [name for name in player_names if self._is_bot_player(name)]
+        
+        async def _delayed_accept(bot_name: str, delay: float) -> None:
             try:
-                await asyncio.sleep(delay_seconds)
+                # CRÍTICO: Delay escalonado para cada bot (0.5s entre cada)
+                await asyncio.sleep(delay)
                 await self.accept(match_id, bot_name)
+                logger.debug(f"[Acceptance] Bot {bot_name} aceitou após {delay:.1f}s")
             except Exception as e:
                 logger.warning(f"Erro ao auto-aceitar bot {bot_name}: {e}")
 
+        # CRÍTICO: Cria tasks com delays escalonados (não paralelo)
+        # Isso garante que cada aceitação seja propagada individualmente
         tasks = [
-            asyncio.create_task(_delayed_accept(name))
-            for name in player_names
-            if self._is_bot_player(name)
+            asyncio.create_task(_delayed_accept(name, base_delay + (i * 0.5)))
+            for i, name in enumerate(bot_names)
         ]
 
         if tasks:
-            await asyncio.gather(*tasks)
+            # Executa em paralelo mas com delays diferentes
+            # Cada aceitação será propagada individualmente via WebSocket
+            await asyncio.gather(*tasks, return_exceptions=True)
 
     def _is_bot_player(self, summoner_name: str) -> bool:
         """Detecta bot pelo nome do invocador."""
@@ -675,6 +691,9 @@ class MatchAcceptanceService:
     ) -> None:
         """
         Envia payload completo de match_found para os jogadores via WebSocket.
+        
+        CRÍTICO: Otimizado para ser o mais rápido possível.
+        Usa asyncio.gather com return_exceptions para não bloquear.
         """
         try:
             from app.infrastructure.database.session import AsyncSessionLocal
@@ -687,27 +706,35 @@ class MatchAcceptanceService:
                 ws_manager,
             )
 
+            # CRÍTICO: Busca match e prepara dados ANTES de enviar
             async with AsyncSessionLocal() as session:
                 match_repo = SQLAlchemyMatchRepository(session)
                 player_repo = SQLAlchemyPlayerRepository(session)
                 match = await match_repo.get_by_id(match_id)
                 if not match:
+                    logger.warning(f"[MatchFound] Match {match_id} não encontrada")
                     return
 
                 pick_ban_data = match.pick_ban_data
 
+                # Se não tem pick_ban_data, cria rapidamente
                 if not pick_ban_data:
-                    team1_entities = []
-                    for name in match.team1_players:
-                        player = await player_repo.get_by_summoner_name(name)
-                        if player:
-                            team1_entities.append(player)
-
-                    team2_entities = []
-                    for name in match.team2_players:
-                        player = await player_repo.get_by_summoner_name(name)
-                        if player:
-                            team2_entities.append(player)
+                    # CRÍTICO: Busca players em paralelo para otimizar
+                    team1_names = list(match.team1_players)
+                    team2_names = list(match.team2_players)
+                    
+                    # Busca players em paralelo
+                    team1_tasks = [
+                        player_repo.get_by_summoner_name(name) 
+                        for name in team1_names
+                    ]
+                    team2_tasks = [
+                        player_repo.get_by_summoner_name(name) 
+                        for name in team2_names
+                    ]
+                    
+                    team1_entities = [p for p in await asyncio.gather(*team1_tasks) if p]
+                    team2_entities = [p for p in await asyncio.gather(*team2_tasks) if p]
 
                     unified_match = UnifiedMatchDataMapper.to_unified_dto(
                         match,
@@ -729,6 +756,8 @@ class MatchAcceptanceService:
                     data=pick_ban_data,
                 )
 
+                # CRÍTICO: Envia para todos os jogadores em paralelo (não bloqueia)
+                # Usa return_exceptions=True para não falhar se um jogador não estiver conectado
                 await asyncio.gather(
                     *[
                         ws_manager.send_to_summoner(summoner_name, message)
@@ -736,8 +765,10 @@ class MatchAcceptanceService:
                     ],
                     return_exceptions=True,
                 )
+                
+                logger.info(f"[MatchFound] ✅ Notificação enviada para {len(player_names)} jogadores (match {match_id})")
         except Exception as e:
-            logger.warning(f"[MatchFound] Falha ao notificar jogadores: {e}")
+            logger.error(f"[MatchFound] ❌ Falha ao notificar jogadores: {e}", exc_info=True)
     
     async def _complete_acceptance(
         self,
