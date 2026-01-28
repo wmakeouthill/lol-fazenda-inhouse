@@ -5,6 +5,7 @@ Serviço para persistir e recuperar dados de draft usando a estrutura unificada.
 Atualiza pick_ban_data na tabela custom_matches.
 """
 
+import logging
 import time
 from typing import Any, Optional
 
@@ -23,6 +24,8 @@ from app.domain.schemas.unified_match_data import (
     UnifiedMatchData,
 )
 from app.domain.schemas.unified_match_data_mapper import UnifiedMatchDataMapper
+
+logger = logging.getLogger(__name__)
 
 
 def _parse_summoner_name(name: str) -> tuple[str, str]:
@@ -166,7 +169,7 @@ class DraftPersistenceService:
         
         # Salvar no banco
         await self._update_pick_ban_data(match_id, pick_ban_data)
-        
+
         return pick_ban_data
     
     async def update_draft_action(
@@ -230,6 +233,14 @@ class DraftPersistenceService:
         
         # Salvar no banco
         await self._update_pick_ban_data(match_id, pick_ban_data)
+
+        logger.info(
+            "[Draft] Persistência atualizada: match_id=%s action_index=%s currentAction=%s currentPlayer=%s",
+            match_id,
+            action_index,
+            pick_ban_data.get("currentAction"),
+            pick_ban_data.get("currentPlayer"),
+        )
         
         return pick_ban_data
     

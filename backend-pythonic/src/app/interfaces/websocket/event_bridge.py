@@ -6,6 +6,7 @@ Conecta eventos do event_bus com mensagens WebSocket para o frontend.
 
 from __future__ import annotations
 
+import logging
 from typing import Iterable
 
 from app.infrastructure.cache.concurrency import event_bus
@@ -18,6 +19,8 @@ from app.interfaces.websocket.connection_manager import (
     WebSocketMessageType,
     ws_manager,
 )
+
+logger = logging.getLogger(__name__)
 
 
 def register_realtime_event_bridges() -> None:
@@ -121,6 +124,12 @@ async def _publish_draft_updated(match_id: int) -> dict | None:
         pick_ban_data = await persistence_service.get_pick_ban_data(match_id)
         if not pick_ban_data:
             return None
+        logger.info(
+            "[Draft] Enviando draft_updated: match_id=%s currentAction=%s currentPlayer=%s",
+            match_id,
+            pick_ban_data.get("currentAction"),
+            pick_ban_data.get("currentPlayer"),
+        )
         message = WebSocketMessage(
             type=WebSocketMessageType.DRAFT_UPDATED,
             data=pick_ban_data,

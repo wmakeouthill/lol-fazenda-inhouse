@@ -639,7 +639,8 @@ class DraftService:
         # Cancela timer anterior
         if match_id in self._active_timers:
             self._active_timers[match_id].cancel()
-            await self._active_timers[match_id]
+            with suppress(asyncio.CancelledError):
+                await self._active_timers[match_id]
         
         await self._start_timer(match_id)
     
