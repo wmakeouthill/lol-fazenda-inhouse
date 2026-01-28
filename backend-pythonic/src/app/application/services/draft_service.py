@@ -432,6 +432,14 @@ class DraftService:
         # Seleciona campeão aleatório
         champion = self._get_random_available_champion(draft)
         
+        logger.info(
+            "[Draft] Auto-ação: match_id=%s action_index=%s action_type=%s player=%s",
+            match_id,
+            draft.current_action_index,
+            action_type.value,
+            summoner_name,
+        )
+
         return await self.process_action(
             match_id=match_id,
             summoner_name=summoner_name,
@@ -682,11 +690,31 @@ class DraftService:
             match_id,
             action_index=draft.current_action_index,
         )
-        if not current_player or not self._is_bot_player(current_player):
+        if not current_player:
+            logger.info(
+                "[Draft] Bot auto-ação ignorada: sem currentPlayer. match_id=%s action_index=%s",
+                match_id,
+                draft.current_action_index,
+            )
+            return
+
+        if not self._is_bot_player(current_player):
+            logger.info(
+                "[Draft] Bot auto-ação ignorada: jogador humano. match_id=%s player=%s",
+                match_id,
+                current_player,
+            )
             return
 
         delay_seconds = max(0, int(getattr(settings, "DRAFT_BOT_ACTION_DELAY_SECONDS", 3)))
         action_index = draft.current_action_index
+        logger.info(
+            "[Draft] Bot auto-ação agendada. match_id=%s action_index=%s player=%s delay=%ss",
+            match_id,
+            action_index,
+            current_player,
+            delay_seconds,
+        )
         self._active_bot_actions[match_id] = asyncio.create_task(
             self._delayed_bot_action(match_id, action_index, current_player, delay_seconds)
         )
@@ -703,6 +731,12 @@ class DraftService:
             await asyncio.sleep(delay_seconds)
 
             if not await self._should_execute_bot_action(match_id, action_index, summoner_name):
+                logger.info(
+                    "[Draft] Bot auto-ação cancelada: turno mudou. match_id=%s action_index=%s player=%s",
+                    match_id,
+                    action_index,
+                    summoner_name,
+                )
                 return
 
             draft = await state_manager.get_draft_state(match_id)
@@ -711,6 +745,13 @@ class DraftService:
 
             current_slot = DRAFT_ORDER[action_index]
             champion = self._get_random_available_champion(draft)
+            logger.info(
+                "[Draft] Bot auto-ação executando. match_id=%s action_index=%s player=%s champion_id=%s",
+                match_id,
+                action_index,
+                summoner_name,
+                champion.get("id"),
+            )
             await self.process_action(
                 match_id=match_id,
                 summoner_name=summoner_name,
