@@ -8,7 +8,7 @@ import { Injectable } from '@angular/core';
  *
  * FLUXO:
  * 1. Frontend chama método do serviço
- * 2. Serviço chama window.electronAPI.gameActionXXX()
+ * 2. Serviço chama globalThis.window.electronAPI.gameActionXXX()
  * 3. Electron valida via LCU se é realmente você
  * 4. Electron envia ação validada para backend
  * 5. Backend processa com confiança total
@@ -34,12 +34,12 @@ export class ElectronGameActionsService {
     try {
       console.log('🎯 [ElectronGameActions] Aceitando partida:', matchData);
 
-      if (!this.isElectron() || !window.electronAPI?.gameActionAcceptMatch) {
+      if (!this.isElectron() || !globalThis.window.electronAPI?.gameActionAcceptMatch) {
         console.warn('⚠️ [ElectronGameActions] ElectronAPI não disponível');
         return false;
       }
 
-      const result = await window.electronAPI.gameActionAcceptMatch(matchData);
+      const result = await globalThis.window.electronAPI.gameActionAcceptMatch(matchData);
       console.log('🎯 [ElectronGameActions] Resultado aceitar partida:', result);
       return result;
     } catch (error) {
@@ -59,12 +59,12 @@ export class ElectronGameActionsService {
     try {
       console.log('🎯 [ElectronGameActions] Recusando partida:', matchData);
 
-      if (!this.isElectron() || !window.electronAPI?.gameActionDeclineMatch) {
+      if (!this.isElectron() || !globalThis.window.electronAPI?.gameActionDeclineMatch) {
         console.warn('⚠️ [ElectronGameActions] ElectronAPI não disponível');
         return false;
       }
 
-      const result = await window.electronAPI.gameActionDeclineMatch(matchData);
+      const result = await globalThis.window.electronAPI.gameActionDeclineMatch(matchData);
       console.log('🎯 [ElectronGameActions] Resultado recusar partida:', result);
       return result;
     } catch (error) {
@@ -84,12 +84,12 @@ export class ElectronGameActionsService {
     try {
       console.log('🎯 [ElectronGameActions] Cancelando partida:', matchData);
 
-      if (!this.isElectron() || !window.electronAPI?.gameActionCancelMatch) {
+      if (!this.isElectron() || !globalThis.window.electronAPI?.gameActionCancelMatch) {
         console.warn('⚠️ [ElectronGameActions] ElectronAPI não disponível');
         return false;
       }
 
-      const result = await window.electronAPI.gameActionCancelMatch(matchData);
+      const result = await globalThis.window.electronAPI.gameActionCancelMatch(matchData);
       console.log('🎯 [ElectronGameActions] Resultado cancelar partida:', result);
       return result;
     } catch (error) {
@@ -114,12 +114,12 @@ export class ElectronGameActionsService {
     try {
       console.log('🎯 [ElectronGameActions] Entrando na fila:', queueData);
 
-      if (!this.isElectron() || !window.electronAPI?.gameActionJoinQueue) {
+      if (!this.isElectron() || !globalThis.window.electronAPI?.gameActionJoinQueue) {
         console.warn('⚠️ [ElectronGameActions] ElectronAPI não disponível');
         return false;
       }
 
-      const result = await window.electronAPI.gameActionJoinQueue(queueData);
+      const result = await globalThis.window.electronAPI.gameActionJoinQueue(queueData);
       console.log('🎯 [ElectronGameActions] Resultado entrar na fila:', result);
       return result;
     } catch (error) {
@@ -138,12 +138,12 @@ export class ElectronGameActionsService {
     try {
       console.log('🎯 [ElectronGameActions] Saindo da fila:', queueData);
 
-      if (!this.isElectron() || !window.electronAPI?.gameActionLeaveQueue) {
+      if (!this.isElectron() || !globalThis.window.electronAPI?.gameActionLeaveQueue) {
         console.warn('⚠️ [ElectronGameActions] ElectronAPI não disponível');
         return false;
       }
 
-      const result = await window.electronAPI.gameActionLeaveQueue(queueData);
+      const result = await globalThis.window.electronAPI.gameActionLeaveQueue(queueData);
       console.log('🎯 [ElectronGameActions] Resultado sair da fila:', result);
       return result;
     } catch (error) {
@@ -166,12 +166,12 @@ export class ElectronGameActionsService {
     try {
       console.log('🎯 [ElectronGameActions] Escolhendo campeão:', pickData);
 
-      if (!this.isElectron() || !window.electronAPI?.gameActionPickChampion) {
+      if (!this.isElectron() || !globalThis.window.electronAPI?.gameActionPickChampion) {
         console.warn('⚠️ [ElectronGameActions] ElectronAPI não disponível');
         return false;
       }
 
-      const result = await window.electronAPI.gameActionPickChampion(pickData);
+      const result = await globalThis.window.electronAPI.gameActionPickChampion(pickData);
       console.log('🎯 [ElectronGameActions] Resultado escolher campeão:', result);
       return result;
     } catch (error) {
@@ -192,12 +192,12 @@ export class ElectronGameActionsService {
     try {
       console.log('🎯 [ElectronGameActions] Banindo campeão:', banData);
 
-      if (!this.isElectron() || !window.electronAPI?.gameActionBanChampion) {
+      if (!this.isElectron() || !globalThis.window.electronAPI?.gameActionBanChampion) {
         console.warn('⚠️ [ElectronGameActions] ElectronAPI não disponível');
         return false;
       }
 
-      const result = await window.electronAPI.gameActionBanChampion(banData);
+      const result = await globalThis.window.electronAPI.gameActionBanChampion(banData);
       console.log('🎯 [ElectronGameActions] Resultado banir campeão:', result);
       return result;
     } catch (error) {
@@ -218,12 +218,12 @@ export class ElectronGameActionsService {
     try {
       console.log('🎯 [ElectronGameActions] Selecionando lane:', laneData);
 
-      if (!this.isElectron() || !window.electronAPI?.gameActionSelectLane) {
+      if (!this.isElectron() || !globalThis.window.electronAPI?.gameActionSelectLane) {
         console.warn('⚠️ [ElectronGameActions] ElectronAPI não disponível');
         return false;
       }
 
-      const result = await window.electronAPI.gameActionSelectLane(laneData);
+      const result = await globalThis.window.electronAPI.gameActionSelectLane(laneData);
       console.log('🎯 [ElectronGameActions] Resultado selecionar lane:', result);
       return result;
     } catch (error) {
@@ -243,12 +243,12 @@ export class ElectronGameActionsService {
     try {
       console.log('🎯 [ElectronGameActions] Confirmando draft:', draftData);
 
-      if (!this.isElectron() || !window.electronAPI?.gameActionConfirmDraft) {
+      if (!this.isElectron() || !globalThis.window.electronAPI?.gameActionConfirmDraft) {
         console.warn('⚠️ [ElectronGameActions] ElectronAPI não disponível');
         return false;
       }
 
-      const result = await window.electronAPI.gameActionConfirmDraft(draftData);
+      const result = await globalThis.window.electronAPI.gameActionConfirmDraft(draftData);
       console.log('🎯 [ElectronGameActions] Resultado confirmar draft:', result);
       return result;
     } catch (error) {
@@ -271,12 +271,12 @@ export class ElectronGameActionsService {
     try {
       console.log('🎯 [ElectronGameActions] Votando vencedor:', voteData);
 
-      if (!this.isElectron() || !window.electronAPI?.gameActionVoteWinner) {
+      if (!this.isElectron() || !globalThis.window.electronAPI?.gameActionVoteWinner) {
         console.warn('⚠️ [ElectronGameActions] ElectronAPI não disponível');
         return false;
       }
 
-      const result = await window.electronAPI.gameActionVoteWinner(voteData);
+      const result = await globalThis.window.electronAPI.gameActionVoteWinner(voteData);
       console.log('🎯 [ElectronGameActions] Resultado votar vencedor:', result);
       return result;
     } catch (error) {
@@ -297,12 +297,12 @@ export class ElectronGameActionsService {
     try {
       console.log('🎯 [ElectronGameActions] Reportando resultado:', resultData);
 
-      if (!this.isElectron() || !window.electronAPI?.gameActionReportResult) {
+      if (!this.isElectron() || !globalThis.window.electronAPI?.gameActionReportResult) {
         console.warn('⚠️ [ElectronGameActions] ElectronAPI não disponível');
         return false;
       }
 
-      const result = await window.electronAPI.gameActionReportResult(resultData);
+      const result = await globalThis.window.electronAPI.gameActionReportResult(resultData);
       console.log('🎯 [ElectronGameActions] Resultado reportar resultado:', result);
       return result;
     } catch (error) {
@@ -322,12 +322,12 @@ export class ElectronGameActionsService {
     try {
       console.log('🎯 [ElectronGameActions] Rendendo-se:', surrenderData);
 
-      if (!this.isElectron() || !window.electronAPI?.gameActionSurrender) {
+      if (!this.isElectron() || !globalThis.window.electronAPI?.gameActionSurrender) {
         console.warn('⚠️ [ElectronGameActions] ElectronAPI não disponível');
         return false;
       }
 
-      const result = await window.electronAPI.gameActionSurrender(surrenderData);
+      const result = await globalThis.window.electronAPI.gameActionSurrender(surrenderData);
       console.log('🎯 [ElectronGameActions] Resultado render-se:', result);
       return result;
     } catch (error) {
@@ -350,12 +350,12 @@ export class ElectronGameActionsService {
     try {
       console.log('🎯 [ElectronGameActions] Mutando espectador:', muteData);
 
-      if (!this.isElectron() || !window.electronAPI?.gameActionMuteSpectator) {
+      if (!this.isElectron() || !globalThis.window.electronAPI?.gameActionMuteSpectator) {
         console.warn('⚠️ [ElectronGameActions] ElectronAPI não disponível');
         return false;
       }
 
-      const result = await window.electronAPI.gameActionMuteSpectator(muteData);
+      const result = await globalThis.window.electronAPI.gameActionMuteSpectator(muteData);
       console.log('🎯 [ElectronGameActions] Resultado mutar espectador:', result);
       return result;
     } catch (error) {
@@ -376,12 +376,12 @@ export class ElectronGameActionsService {
     try {
       console.log('🎯 [ElectronGameActions] Desmutando espectador:', unmuteData);
 
-      if (!this.isElectron() || !window.electronAPI?.gameActionUnmuteSpectator) {
+      if (!this.isElectron() || !globalThis.window.electronAPI?.gameActionUnmuteSpectator) {
         console.warn('⚠️ [ElectronGameActions] ElectronAPI não disponível');
         return false;
       }
 
-      const result = await window.electronAPI.gameActionUnmuteSpectator(unmuteData);
+      const result = await globalThis.window.electronAPI.gameActionUnmuteSpectator(unmuteData);
       console.log('🎯 [ElectronGameActions] Resultado desmutar espectador:', result);
       return result;
     } catch (error) {
@@ -400,11 +400,11 @@ export class ElectronGameActionsService {
     [key: string]: any;
   }): Promise<boolean> {
     try {
-      if (!this.isElectron() || !window.electronAPI?.gameActionPing) {
+      if (!this.isElectron() || !globalThis.window.electronAPI?.gameActionPing) {
         return false;
       }
 
-      const result = await window.electronAPI.gameActionPing(pingData);
+      const result = await globalThis.window.electronAPI.gameActionPing(pingData);
       return result;
     } catch (error) {
       console.error('❌ [ElectronGameActions] Erro no ping:', error);
@@ -420,11 +420,11 @@ export class ElectronGameActionsService {
     [key: string]: any;
   }): Promise<boolean> {
     try {
-      if (!this.isElectron() || !window.electronAPI?.gameActionHeartbeat) {
+      if (!this.isElectron() || !globalThis.window.electronAPI?.gameActionHeartbeat) {
         return false;
       }
 
-      const result = await window.electronAPI.gameActionHeartbeat(heartbeatData);
+      const result = await globalThis.window.electronAPI.gameActionHeartbeat(heartbeatData);
       return result;
     } catch (error) {
       console.error('❌ [ElectronGameActions] Erro no heartbeat:', error);
@@ -438,7 +438,7 @@ export class ElectronGameActionsService {
    * ✅ Verificar se está rodando no Electron
    */
   isElectron(): boolean {
-    return !!window.electronAPI?.isElectron();
+    return !!globalThis.window.electronAPI?.isElectron();
   }
 
   /**
@@ -446,8 +446,8 @@ export class ElectronGameActionsService {
    */
   areGameActionsAvailable(): boolean {
     return this.isElectron() &&
-      !!window.electronAPI?.gameActionAcceptMatch &&
-      !!window.electronAPI?.gameActionDeclineMatch &&
-      !!window.electronAPI?.gameActionPickChampion;
+      !!globalThis.window.electronAPI?.gameActionAcceptMatch &&
+      !!globalThis.window.electronAPI?.gameActionDeclineMatch &&
+      !!globalThis.window.electronAPI?.gameActionPickChampion;
   }
 }

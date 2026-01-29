@@ -245,7 +245,7 @@ export class DiscordIntegrationService {
   private startAutoUpdate() {
     this.stopAutoUpdate();
 
-    this.autoUpdateInterval = window.setInterval(() => {
+    this.autoUpdateInterval = globalThis.window.setInterval(() => {
       if (this.apiService.isWebSocketConnected()) {
         const now = Date.now();
         const timeSinceLastUpdate = now - this.lastAutoUpdate;

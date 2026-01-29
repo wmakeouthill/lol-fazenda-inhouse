@@ -69,6 +69,8 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
   confirmationData = signal<any>(null);
   isMyTurn = signal<boolean>(false);
   isWaitingBackend = signal<boolean>(false);
+  // ✅ PROTEÇÃO: Flag para bloquear duplo clique/envio
+  private isActionInProgress = false;
   // ✅ CORRIGIDO: Timer interno que decrementa automaticamente
   private _timeRemaining = signal<number>(30);
   timeRemaining = computed(() => this._timeRemaining());
@@ -349,7 +351,7 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
     if (this.ngOnChangesDebounceTimer) {
       clearTimeout(this.ngOnChangesDebounceTimer);
     }
-    this.ngOnChangesDebounceTimer = window.setTimeout(() => {
+    this.ngOnChangesDebounceTimer = globalThis.window.setTimeout(() => {
       this.processNgOnChanges(changes);
     }, 50);
     */
@@ -1148,7 +1150,7 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
     // this.syncSessionWithBackend();
 
     // ✅ CRÍTICO: DESABILITADO - Polling HTTP estava causando conflitos com WebSocket
-    // this.realTimeSyncTimer = window.setInterval(...);
+    // this.realTimeSyncTimer = globalThis.window.setInterval(...);
 
     logDraft('[startSessionSync] ✅ Modo reativo configurado - aguardando ngOnChanges');
   }
@@ -2435,6 +2437,13 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
 
   // ✅ MÉTODOS DE AÇÃO
   async onanySelected(champion: any): Promise<void> {
+    // ✅ PROTEÇÃO: Bloquear duplo clique/envio
+    if (this.isActionInProgress) {
+      logDraft('⚠️ [onanySelected] Ação já em progresso - ignorando duplo clique');
+      saveLogToRoot(`⚠️ [onanySelected] Ação já em progresso - ignorando duplo clique`);
+      return;
+    }
+
     console.log('�🔴🔴 [CHAMPION-SELECTED] === EVENTO RECEBIDO ===');
     console.log('🔴 [CHAMPION-SELECTED] Champion:', champion);
     console.log('🔴 [CHAMPION-SELECTED] Champion.name:', champion?.name);
@@ -2453,6 +2462,9 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
 
     logDraft('🎯 [onanySelected] === CAMPEÃO SELECIONADO ===');
     logDraft('🎯 [onanySelected] Campeão selecionado:', champion.name);
+
+    // ✅ PROTEÇÃO: Marcar ação como em progresso
+    this.isActionInProgress = true;
 
     // ✅ SIGNALS: Obter valores atuais
     const currentSession = this.session();
@@ -2476,6 +2488,7 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
     if (!currentSession) {
       logDraft('❌ [onanySelected] Session não existe');
       saveLogToRoot(`❌ [onanySelected] Session não existe`);
+      this.isActionInProgress = false;
       return;
     }
 
@@ -2509,6 +2522,7 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
       logDraft('🔄 [onanySelected] Draft completado - editando pick via botão');
       saveLogToRoot(`🔄 [onanySelected] Draft completado - editando pick para campeão ${champion.name}`);
       await this.changePlayerPick(Number(champion.id));
+      this.isActionInProgress = false;
       return;
     }
 
@@ -2516,6 +2530,7 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
     if (!currentPhase) {
       logDraft('❌ [onanySelected] Fase atual não existe');
       saveLogToRoot(`❌ [onanySelected] Fase atual não existe para currentAction=${currentSession.currentAction}`);
+      this.isActionInProgress = false;
       return;
     }
 
@@ -2530,6 +2545,7 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
       logDraft(`❌ [onanySelected] Fase atual não tem tipo de ação válido: ${JSON.stringify(currentPhase)}`);
       saveLogToRoot(`❌ [onanySelected] Fase atual não tem tipo de ação válido. action=${currentPhase.action}, type=${currentPhase.type}`);
       this.isWaitingBackend.set(false);
+      this.isActionInProgress = false;
       return;
     }
 
@@ -2559,8 +2575,8 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
 
         try {
           // ✅ PRIORIDADE 1: Buscar do LCU via Electron (mais confiável)
-          if ((window as any).electronAPI?.lcu?.getCurrentSummoner) {
-            const lcuSummoner = await (window as any).electronAPI.lcu.getCurrentSummoner();
+          if ((globalThis.window as any).electronAPI?.lcu?.getCurrentSummoner) {
+            const lcuSummoner = await (globalThis.window as any).electronAPI.lcu.getCurrentSummoner();
             if (lcuSummoner?.gameName && lcuSummoner?.tagLine) {
               playerIdentifier = `${lcuSummoner.gameName}#${lcuSummoner.tagLine}`;
               saveLogToRoot(`🎯 [onanySelected] Usando LCU gameName#tagLine: ${playerIdentifier}`);
@@ -2606,6 +2622,7 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
           logDraft('❌ [onanySelected] Não foi possível identificar o jogador');
           saveLogToRoot(`❌ [onanySelected] Não foi possível identificar o jogador - abortando`);
           this.isWaitingBackend.set(false);
+          this.isActionInProgress = false;
           return;
         }
 
@@ -2618,6 +2635,7 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
           logDraft(`❌ [onanySelected] Champion ID inválido: ${champion.key || champion.id}`);
           saveLogToRoot(`❌ [onanySelected] Champion ID inválido: ${champion.key || champion.id} - abortando`);
           this.isWaitingBackend.set(false);
+          this.isActionInProgress = false;
           return;
         }
 
@@ -2628,6 +2646,7 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
           logDraft(`❌ [onanySelected] Tipo de ação inválido ou ausente: ${actionType}`);
           saveLogToRoot(`❌ [onanySelected] Tipo de ação inválido ou ausente: ${actionType} - abortando`);
           this.isWaitingBackend.set(false);
+          this.isActionInProgress = false;
           return;
         }
 
@@ -2685,6 +2704,7 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
           // ✅ MELHORADO: Encerrar loading assim que o backend confirmar
           // (sem atraso artificial para deixar o feedback visual mais rápido)
           this.isWaitingBackend.set(false);
+          this.isActionInProgress = false;
           logDraft('✅ [onanySelected] Loading finalizado');
           saveLogToRoot(`✅ [onanySelected] Loading finalizado`);
         } catch (httpError: any) {
@@ -2702,55 +2722,32 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
         saveLogToRoot(`❌ [onanySelected] Error message: ${error?.message}`);
         saveLogToRoot(`❌ [onanySelected] Error error: ${JSON.stringify(error?.error, null, 2)}`);
 
-        // ✅ NOVO: Fallback para erro de autorização
-        if (error?.error?.error?.includes('não autorizado') || error?.status === 400 || error?.status === 422) {
-          saveLogToRoot(`🔄 [onanySelected] Erro de autorização detectado - tentando com playerId da fase`);
+        // ✅ PROTEÇÃO: Tratar erros HTTP 400/422 como soft errors (só logar, não quebrar UX)
+        // Esses erros geralmente indicam que a ação já foi processada ou não é mais válida
+        // (ex: turno mudou, ação já executada, etc.)
+        if (error?.status === 400 || error?.status === 422) {
+          const errorMessage = error?.error?.error || error?.error?.message || error?.message || 'Erro desconhecido';
+          logDraft(`⚠️ [onanySelected] Soft error (${error.status}): ${errorMessage} - ação pode já ter sido processada`);
+          saveLogToRoot(`⚠️ [onanySelected] Soft error detectado (${error.status}): ${errorMessage}`);
+          saveLogToRoot(`⚠️ [onanySelected] Isso geralmente indica que a ação já foi processada ou o turno mudou`);
+          saveLogToRoot(`⚠️ [onanySelected] Sincronizando com backend para atualizar estado...`);
 
-          // CRÍTICO: Recalcular championIdNumber no fallback também
-          const fallbackChampionIdNumber = parseInt(champion.key || champion.id, 10);
-
-          // Reconstruir URL e requestData no escopo correto
-          // ✅ CRÍTICO: Garantir que o campo 'action' seja sempre preenchido no fallback também
-          const fallbackActionType = currentPhase.action || currentPhase.type;
-          if (!fallbackActionType || (fallbackActionType !== 'ban' && fallbackActionType !== 'pick')) {
-            saveLogToRoot(`❌ [onanySelected] Fallback: Tipo de ação inválido ou ausente: ${fallbackActionType}`);
-            this.isWaitingBackend.set(false);
-            return;
-          }
-
-          const fallbackUrl = `${this.baseUrl}/match/draft-action`;
-          const fallbackRequestData = {
-            matchId: effectiveMatchId,
-            playerId: currentPhase.playerName || currentPhase.playerId,
-            championId: fallbackChampionIdNumber,  // ✅ Usando ID numérico do campeão (champion.key convertido para int)
-            action: fallbackActionType,  // ✅ Garantido que seja 'ban' ou 'pick'
-            actionIndex: currentSession.currentAction
-          };
-
-          try {
-            saveLogToRoot(`🔄 [onanySelected] Tentativa fallback: ${JSON.stringify(fallbackRequestData)}`);
-            const fallbackResponse = await firstValueFrom(this.http.post(fallbackUrl, fallbackRequestData, {
-              headers: this.apiService.getAuthenticatedHeaders()
-            }));
-            saveLogToRoot(`✅ [onanySelected] Fallback bem-sucedido: ${JSON.stringify(fallbackResponse)}`);
-
-            // Se o fallback funcionar, seguir o fluxo normal
-            this.syncSessionWithRetry();
-            this.isWaitingBackend.set(false);
-            logDraft('✅ [onanySelected] Loading finalizado (fallback)');
-            saveLogToRoot(`✅ [onanySelected] Loading finalizado (fallback)`);
-            return;
-          } catch (fallbackError) {
-            saveLogToRoot(`❌ [onanySelected] Fallback também falhou: ${fallbackError}`);
-          }
+          // Sincronizar com backend para atualizar estado (pode ter mudado)
+          this.syncSessionWithRetry();
+          this.isWaitingBackend.set(false);
+          this.isActionInProgress = false;
+          return;
         }
 
+        // Para outros erros, também liberar o bloqueio mas logar como erro crítico
         this.isWaitingBackend.set(false);
+        this.isActionInProgress = false;
       }
     } else {
       logDraft('❌ [onanySelected] Nenhum matchId disponível');
       saveLogToRoot(`❌ [onanySelected] Nenhum matchId disponível`);
       this.isWaitingBackend.set(false);
+      this.isActionInProgress = false;
     }
   }
 
@@ -4011,7 +4008,7 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
     }
 
     // Iniciar novo timer que decrementa a cada segundo
-    this.draftCountdownTimer = window.setInterval(() => {
+    this.draftCountdownTimer = globalThis.window.setInterval(() => {
       const current = this._timeRemaining();
       if (current > 0) {
         this._timeRemaining.set(current - 1);

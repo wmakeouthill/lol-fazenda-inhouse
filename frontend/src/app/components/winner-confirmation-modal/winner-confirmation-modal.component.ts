@@ -114,8 +114,8 @@ export class WinnerConfirmationModalComponent implements OnInit, OnDestroy {
   private async checkSpecialUserStatus(): Promise<void> {
     try {
       // Obter nome do summoner atual via LCU
-      if (window.electronAPI?.lcu?.getCurrentSummoner) {
-        const currentSummoner = await window.electronAPI.lcu.getCurrentSummoner();
+      if (globalThis.window.electronAPI?.lcu?.getCurrentSummoner) {
+        const currentSummoner = await globalThis.window.electronAPI.lcu.getCurrentSummoner();
         if (currentSummoner) {
           // ✅ SIGNALS: Usar set() para atualizar signal
           this.currentSummonerName.set(currentSummoner.displayName || currentSummoner.summonerName || '');

@@ -53,9 +53,9 @@ export class ProfileIconService {
 
     private fetchProfileIcon(summonerIdentifier: string): Observable<number | null> {
         // Tentar buscar via LCU primeiro (para o jogador atual)
-        if (this.apiService.isElectron() && (window as any).electronAPI?.lcu?.request) {
+        if (this.apiService.isElectron() && (globalThis.window as any).electronAPI?.lcu?.request) {
             return new Observable<number | null>(observer => {
-                (window as any).electronAPI.lcu.request('/lol-summoner/v1/current-summoner', 'GET')
+                (globalThis.window as any).electronAPI.lcu.request('/lol-summoner/v1/current-summoner', 'GET')
                     .then((lcuData: any) => {
                         if (lcuData && lcuData.profileIconId) {
                             // Verificar se é o jogador correto

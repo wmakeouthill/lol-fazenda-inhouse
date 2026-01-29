@@ -19,14 +19,14 @@ interface UseElectronReturn {
     setupListeners: () => void;
     cleanup: () => void;
     // Game Actions
-    acceptMatch: (matchData: any) => Promise<boolean>;
-    declineMatch: (matchData: any) => Promise<boolean>;
-    joinQueue: (queueData: any) => Promise<boolean>;
-    leaveQueue: (queueData: any) => Promise<boolean>;
-    pickChampion: (pickData: any) => Promise<boolean>;
-    banChampion: (banData: any) => Promise<boolean>;
-    confirmDraft: (draftData: any) => Promise<boolean>;
-    voteWinner: (voteData: any) => Promise<boolean>;
+    acceptMatch: (matchData: unknown) => Promise<boolean>;
+    declineMatch: (matchData: unknown) => Promise<boolean>;
+    joinQueue: (queueData: unknown) => Promise<boolean>;
+    leaveQueue: (queueData: unknown) => Promise<boolean>;
+    pickChampion: (pickData: unknown) => Promise<boolean>;
+    banChampion: (banData: unknown) => Promise<boolean>;
+    confirmDraft: (draftData: unknown) => Promise<boolean>;
+    voteWinner: (voteData: unknown) => Promise<boolean>;
 }
 
 export function useElectron(): UseElectronReturn {
@@ -58,17 +58,17 @@ export function useElectron(): UseElectronReturn {
     const { success, warning, info } = useNotificationStore();
 
     const setupListeners = useCallback(() => {
-        if (!isElectronEnv || !window.electronAPI || listenersSetup.current) {
+        if (!isElectronEnv || !globalThis.window.electronAPI || listenersSetup.current) {
             return;
         }
 
         listenersSetup.current = true;
         console.log('[useElectron] Setting up Electron event listeners');
 
-        const api = window.electronAPI;
+        const api = globalThis.window.electronAPI;
 
         // LCU Status Events
-        api.onLCUStatus((event: any, data: any) => {
+        api.onLCUStatus((data) => {
             console.log('[useElectron] LCU Status:', data);
             setConnected(data.isConnected);
             setLCUStatus({
@@ -78,7 +78,7 @@ export function useElectron(): UseElectronReturn {
             });
         });
 
-        api.onLCUConnected((event: any, summoner: any) => {
+        api.onLCUConnected((summoner) => {
             console.log('[useElectron] LCU Connected:', summoner);
             setConnected(true);
             setSummonerName(summoner.displayName || summoner.gameName);
@@ -102,7 +102,7 @@ export function useElectron(): UseElectronReturn {
             success('LCU Conectado', `Bem-vindo, ${summoner.gameName}!`);
         });
 
-        api.onLCUDisconnected((event: any) => {
+        api.onLCUDisconnected(() => {
             console.log('[useElectron] LCU Disconnected');
             setConnected(false);
             setCurrentPlayer(null);
@@ -110,99 +110,98 @@ export function useElectron(): UseElectronReturn {
         });
 
         // Queue Events
-        api.onQueueUpdate((event: any, data: any) => {
+        api.onQueueUpdate((data) => {
             console.log('[useElectron] Queue Update:', data);
             setQueueStatus(data as QueueStatus);
         });
 
-        api.onQueueJoined((event: any) => {
+        api.onQueueJoined(() => {
             console.log('[useElectron] Queue Joined');
             setInQueue(true);
             info('Fila', 'Você entrou na fila!');
         });
 
-        api.onQueueLeft((event: any) => {
+        api.onQueueLeft(() => {
             console.log('[useElectron] Queue Left');
             setInQueue(false);
             info('Fila', 'Você saiu da fila');
         });
 
         // Match Events
-        api.onMatchFound((event: any, data: any) => {
+        api.onMatchFound((data) => {
             console.log('[useElectron] Match Found:', data);
             setMatchFound(data as MatchFound);
             success('Partida Encontrada!', 'Aceite para confirmar');
         });
 
-        api.onMatchAccepted((event: any, data: any) => {
+        api.onMatchAccepted((data) => {
             console.log('[useElectron] Match Accepted:', data);
             playerAccepted(data.playerId);
         });
 
-        api.onMatchDeclined((event: any, data: any) => {
+        api.onMatchDeclined((data) => {
             console.log('[useElectron] Match Declined:', data);
             playerDeclined(data.playerId);
         });
 
-        api.onMatchCancelled((event: any) => {
+        api.onMatchCancelled(() => {
             console.log('[useElectron] Match Cancelled');
             resetMatch();
             warning('Partida Cancelada', 'Alguém recusou ou não aceitou a tempo');
         });
 
         // Acceptance Timer
-        api.onAcceptanceTimer((event: any, data: any) => {
+        api.onAcceptanceTimer((data) => {
             updateAcceptanceTimer(data.timeRemaining);
         });
 
-        api.onAcceptanceProgress((event: any, data: any) => {
+        api.onAcceptanceProgress((data) => {
             console.log('[useElectron] Acceptance Progress:', data);
             // O progresso é atualizado pelos eventos de accept/decline individuais
         });
 
         // Draft Events
-        api.onDraftStarted((event: any, data: any) => {
+        api.onDraftStarted((data) => {
             console.log('[useElectron] Draft Started:', data);
             info('Draft', 'O draft começou!');
         });
 
-        api.onDraftUpdate((event: any, data: any) => {
+        api.onDraftUpdate((data) => {
             console.log('[useElectron] Draft Update:', data);
             setDraftState(data as unknown as DraftState);
         });
 
-        api.onDraftTimer((event: any, data: any) => {
+        api.onDraftTimer((data) => {
             updateDraftTimer(data.timeRemaining);
         });
 
-        api.onDraftConfirmed((event: any, data: any) => {
+        api.onDraftConfirmed((data) => {
             console.log('[useElectron] Draft Confirmed:', data);
             openGameInProgress();
             success('Draft Finalizado', 'A partida vai começar!');
         });
 
         // Game Events
-        api.onGameStarted((event: any, data: any) => {
+        api.onGameStarted((data) => {
             console.log('[useElectron] Game Started:', data);
             openGameInProgress();
         });
 
-        // Game ended event - usar onWinnerModal (mesmo evento que Angular usa)
-        api.onWinnerModal((event: any, data: any) => {
-            console.log('[useElectron] Game Ended / Winner Modal:', data);
+        // Game ended - abre modal de votação de vencedor
+        api.onGameEnded((data) => {
+            console.log('[useElectron] Game Ended:', data);
             openWinnerVote();
             info('Partida Finalizada', 'Vote no time vencedor');
         });
 
         // Winner Vote Events
-        api.onVoteWinner((event: any, data: any) => {
-            console.log('[useElectron] Vote Winner:', data);
-            // Progresso da votação é atualizado automaticamente
+        api.onWinnerVoteStarted((data) => {
+            console.log('[useElectron] Winner Vote Started:', data);
         });
 
-        api.onMatchVoteProgress((event: any, data: any) => {
-            console.log('[useElectron] Match Vote Progress:', data);
-            // TODO: Atualizar UI com progresso da votação
+        api.onWinnerVoteProgress((data) => {
+            console.log('[useElectron] Winner Vote Progress:', data);
+            // Progresso da votação pode ser usado pela UI quando necessário
         });
 
     }, [
@@ -240,37 +239,37 @@ export function useElectron(): UseElectronReturn {
 
     // Game Actions
     const gameActions = {
-        acceptMatch: async (matchData: any) => {
-            if (!isElectronEnv || !window.electronAPI?.gameActionAcceptMatch) return false;
-            return window.electronAPI.gameActionAcceptMatch(matchData);
+        acceptMatch: async (matchData: unknown) => {
+            if (!isElectronEnv || !globalThis.window.electronAPI?.gameActionAcceptMatch) return false;
+            return globalThis.window.electronAPI.gameActionAcceptMatch(matchData);
         },
-        declineMatch: async (matchData: any) => {
-            if (!isElectronEnv || !window.electronAPI?.gameActionDeclineMatch) return false;
-            return window.electronAPI.gameActionDeclineMatch(matchData);
+        declineMatch: async (matchData: unknown) => {
+            if (!isElectronEnv || !globalThis.window.electronAPI?.gameActionDeclineMatch) return false;
+            return globalThis.window.electronAPI.gameActionDeclineMatch(matchData);
         },
-        joinQueue: async (queueData: any) => {
-            if (!isElectronEnv || !window.electronAPI?.gameActionJoinQueue) return false;
-            return window.electronAPI.gameActionJoinQueue(queueData);
+        joinQueue: async (queueData: unknown) => {
+            if (!isElectronEnv || !globalThis.window.electronAPI?.gameActionJoinQueue) return false;
+            return globalThis.window.electronAPI.gameActionJoinQueue(queueData);
         },
-        leaveQueue: async (queueData: any) => {
-            if (!isElectronEnv || !window.electronAPI?.gameActionLeaveQueue) return false;
-            return window.electronAPI.gameActionLeaveQueue(queueData);
+        leaveQueue: async (queueData: unknown) => {
+            if (!isElectronEnv || !globalThis.window.electronAPI?.gameActionLeaveQueue) return false;
+            return globalThis.window.electronAPI.gameActionLeaveQueue(queueData);
         },
-        pickChampion: async (pickData: any) => {
-            if (!isElectronEnv || !window.electronAPI?.gameActionPickChampion) return false;
-            return window.electronAPI.gameActionPickChampion(pickData);
+        pickChampion: async (pickData: unknown) => {
+            if (!isElectronEnv || !globalThis.window.electronAPI?.gameActionPickChampion) return false;
+            return globalThis.window.electronAPI.gameActionPickChampion(pickData);
         },
-        banChampion: async (banData: any) => {
-            if (!isElectronEnv || !window.electronAPI?.gameActionBanChampion) return false;
-            return window.electronAPI.gameActionBanChampion(banData);
+        banChampion: async (banData: unknown) => {
+            if (!isElectronEnv || !globalThis.window.electronAPI?.gameActionBanChampion) return false;
+            return globalThis.window.electronAPI.gameActionBanChampion(banData);
         },
-        confirmDraft: async (draftData: any) => {
-            if (!isElectronEnv || !window.electronAPI?.gameActionConfirmDraft) return false;
-            return window.electronAPI.gameActionConfirmDraft(draftData);
+        confirmDraft: async (draftData: unknown) => {
+            if (!isElectronEnv || !globalThis.window.electronAPI?.gameActionConfirmDraft) return false;
+            return globalThis.window.electronAPI.gameActionConfirmDraft(draftData);
         },
-        voteWinner: async (voteData: any) => {
-            if (!isElectronEnv || !window.electronAPI?.gameActionVoteWinner) return false;
-            return window.electronAPI.gameActionVoteWinner(voteData);
+        voteWinner: async (voteData: unknown) => {
+            if (!isElectronEnv || !globalThis.window.electronAPI?.gameActionVoteWinner) return false;
+            return globalThis.window.electronAPI.gameActionVoteWinner(voteData);
         }
     };
 

@@ -208,7 +208,7 @@ export class MatchFoundComponent implements OnInit, OnDestroy {
     }
 
     // Iniciar novo timer que decrementa a cada segundo
-    this.countdownTimer = window.setInterval(() => {
+    this.countdownTimer = globalThis.window.setInterval(() => {
       const current = this._acceptTimeLeft();
       if (current > 0) {
         this._acceptTimeLeft.set(current - 1);

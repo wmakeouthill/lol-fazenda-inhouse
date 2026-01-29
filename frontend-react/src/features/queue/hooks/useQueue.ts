@@ -52,10 +52,10 @@ export function useQueue() {
                 };
 
                 updateTimer(); // Initial update
-                interval = window.setInterval(updateTimer, 1000);
+                interval = globalThis.window.setInterval(updateTimer, 1000);
             } else {
                 // Fallback local timer if not found yet (should happen rarely)
-                interval = window.setInterval(() => {
+                interval = globalThis.window.setInterval(() => {
                     setQueueTimer(t => t + 1);
                 }, 1000);
             }
@@ -217,7 +217,7 @@ export function useQueue() {
             // Trigger refresh in store
             await useQueueStore.getState().refresh?.();
             // Also reload page data if needed
-            window.location.reload();
+            globalThis.window.location.reload();
         } catch (error) {
             console.error('Failed to refresh queue data', error);
         } finally {

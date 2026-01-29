@@ -202,7 +202,7 @@ export class App implements OnInit, OnDestroy {
     // ✅ REMOVIDO: Não criar interval duplicado aqui (será criado em ngOnInit)
     // this.lcuCheckInterval = setInterval(() => this.startLCUStatusCheck(), this.LCU_CHECK_INTERVAL);
 
-    this.isElectron = !!(window as any).electronAPI;
+    this.isElectron = !!(globalThis.window as any).electronAPI;
 
     // ✅ NOVO: Configurar listeners de eventos do Electron
     this.setupElectronEventListeners();
@@ -900,8 +900,8 @@ export class App implements OnInit, OnDestroy {
   }
 
   ngOnInit(): void {
-    // ✅ EXPOR appComponent no window para componentes filhos acessarem
-    (window as any).appComponent = this;
+    // ✅ EXPOR appComponent no globalThis.window para componentes filhos acessarem
+    (globalThis.window as any).appComponent = this;
 
     // ✅ NOVO: Sincronizar versão do Data Dragon com o formulário
     this.dataDragon.version$.pipe(takeUntil(this.destroy$)).subscribe(version => {
@@ -936,16 +936,16 @@ export class App implements OnInit, OnDestroy {
     logApp('🚀 [App] === INICIALIZAÇÃO DO APP ===');
     logApp('🚀 [App] Verificando se logApp está funcionando...');
     logApp('🚀 [App] Timestamp:', new Date().toISOString());
-    logApp('🚀 [App] Electron API disponível:', !!(window as any).electronAPI);
-    logApp('🚀 [App] FS disponível:', !!(window as any).electronAPI?.fs);
-    logApp('🚀 [App] Path disponível:', !!(window as any).electronAPI?.path);
-    logApp('🚀 [App] Process disponível:', !!(window as any).electronAPI?.process);
+    logApp('🚀 [App] Electron API disponível:', !!(globalThis.window as any).electronAPI);
+    logApp('🚀 [App] FS disponível:', !!(globalThis.window as any).electronAPI?.fs);
+    logApp('🚀 [App] Path disponível:', !!(globalThis.window as any).electronAPI?.path);
+    logApp('🚀 [App] Process disponível:', !!(globalThis.window as any).electronAPI?.process);
 
     // ✅ NOVO: Configurar handlers globais de erro
-    window.onerror = function (message, source, lineno, colno, error) {
+    globalThis.window.onerror = function (message, source, lineno, colno, error) {
       logApp('❌ [GLOBAL ERROR]', message, source, lineno, colno, error);
     };
-    window.onunhandledrejection = function (event) {
+    globalThis.window.onunhandledrejection = function (event) {
       logApp('❌ [UNHANDLED PROMISE REJECTION]', event.reason);
     };
 
@@ -1133,7 +1133,7 @@ export class App implements OnInit, OnDestroy {
   }
 
   private startLcuTelemetry(): void {
-    const electronAPI = (window as any).electronAPI;
+    const electronAPI = (globalThis.window as any).electronAPI;
     if (!this.isElectron || !electronAPI?.lcu) {
       console.log('ℹ️ [App] Telemetria LCU desabilitada (não-Electron ou sem conector)');
       return;
@@ -2427,9 +2427,9 @@ export class App implements OnInit, OnDestroy {
     // causando conflito: sessão WebSocket de UserB registrada como UserA no Redis!
     //
     // SOLUÇÃO: SOMENTE LCU é fonte da verdade. Electron storage OK (por summonerName).
-    if (this.isElectron && (window as any).electronAPI?.storage && summonerName) {
+    if (this.isElectron && (globalThis.window as any).electronAPI?.storage && summonerName) {
       try {
-        const result = await (window as any).electronAPI.storage.savePlayerData(summonerName, player);
+        const result = await (globalThis.window as any).electronAPI.storage.savePlayerData(summonerName, player);
         console.log(`💾 [Electron] Dados salvos para: ${summonerName}`, result);
       } catch (error) {
         console.error('❌ [Electron] Erro ao salvar via Electron storage:', error);
@@ -3510,9 +3510,9 @@ export class App implements OnInit, OnDestroy {
     console.log('🔍 [App] Tentando carregar dados do jogador...', summonerName ? `para: ${summonerName}` : 'sem summonerName');
 
     // Se estamos no Electron e temos um summonerName, tentar carregar do Electron storage
-    if (this.isElectron && (window as any).electronAPI?.storage && summonerName) {
+    if (this.isElectron && (globalThis.window as any).electronAPI?.storage && summonerName) {
       try {
-        const result = await (window as any).electronAPI.storage.loadPlayerData(summonerName);
+        const result = await (globalThis.window as any).electronAPI.storage.loadPlayerData(summonerName);
         if (result.success && result.data) {
           // ✅ CORREÇÃO: Criar cópia do player para garantir nova referência
           const loadedPlayer = { ...result.data };
@@ -5208,9 +5208,9 @@ export class App implements OnInit, OnDestroy {
 }
 
 // Handler global para erros e rejeições não tratadas
-window.onerror = function (message, source, lineno, colno, error) {
+globalThis.window.onerror = function (message, source, lineno, colno, error) {
   logApp('❌ [GLOBAL ERROR]', message, source, lineno, colno, error);
 };
-window.onunhandledrejection = function (event) {
+globalThis.window.onunhandledrejection = function (event) {
   logApp('❌ [UNHANDLED PROMISE REJECTION]', event.reason);
 };

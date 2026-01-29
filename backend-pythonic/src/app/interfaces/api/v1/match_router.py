@@ -720,6 +720,23 @@ async def get_draft_session(match_id: int):
             else:
                 pick_ban_data["actions"] = []
 
+    def _sync_current_action_fields(action_index: int | None) -> None:
+        if action_index is None:
+            return
+        actions = pick_ban_data.get("actions") or pick_ban_data.get("phases") or []
+        current_action = next((a for a in actions if a.get("index") == action_index), None)
+        if current_action:
+            pick_ban_data["currentPlayer"] = current_action.get("byPlayer")
+            pick_ban_data["currentActionType"] = current_action.get("type")
+            pick_ban_data["currentPhase"] = current_action.get("phase")
+            team_value = current_action.get("team")
+            if team_value == 1:
+                pick_ban_data["currentTeam"] = "blue"
+            elif team_value == 2:
+                pick_ban_data["currentTeam"] = "red"
+        elif action_index >= len(actions):
+            pick_ban_data["currentPlayer"] = None
+
     # Enriquecer com estado volátil do draft (timer, ação atual)
     draft_state = await state_manager.get_draft_state(match_id)
     if draft_state:
@@ -727,6 +744,7 @@ async def get_draft_session(match_id: int):
         pick_ban_data["timerSeconds"] = draft_state.timer_seconds
         pick_ban_data["currentAction"] = draft_state.current_action_index
         pick_ban_data["currentIndex"] = draft_state.current_action_index
+        _sync_current_action_fields(draft_state.current_action_index)
 
     # #region agent log
     try:

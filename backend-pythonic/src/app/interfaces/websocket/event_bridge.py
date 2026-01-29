@@ -231,6 +231,23 @@ async def _publish_draft_updated(match_id: int) -> dict | None:
         pick_ban_data = await persistence_service.get_pick_ban_data(match_id)
         if not pick_ban_data:
             return None
+
+        def _sync_current_action_fields(action_index: int | None) -> None:
+            if action_index is None:
+                return
+            actions = pick_ban_data.get("actions") or pick_ban_data.get("phases") or []
+            current_action = next((a for a in actions if a.get("index") == action_index), None)
+            if current_action:
+                pick_ban_data["currentPlayer"] = current_action.get("byPlayer")
+                pick_ban_data["currentActionType"] = current_action.get("type")
+                pick_ban_data["currentPhase"] = current_action.get("phase")
+                team_value = current_action.get("team")
+                if team_value == 1:
+                    pick_ban_data["currentTeam"] = "blue"
+                elif team_value == 2:
+                    pick_ban_data["currentTeam"] = "red"
+            elif action_index >= len(actions):
+                pick_ban_data["currentPlayer"] = None
         
         # CRÍTICO: Garantir que 'phases' existe (frontend espera 'phases', não apenas 'actions')
         # Se não existir 'phases', usar 'actions' como fallback
@@ -258,6 +275,7 @@ async def _publish_draft_updated(match_id: int) -> dict | None:
             # Atualiza também campos de estado
             pick_ban_data["currentAction"] = draft_state.current_action_index
             pick_ban_data["currentIndex"] = draft_state.current_action_index
+            _sync_current_action_fields(draft_state.current_action_index)
         
         
         logger.info(

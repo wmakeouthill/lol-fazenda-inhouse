@@ -1,24 +1,24 @@
 const electron = require("electron");
-const { spawn } = require("child_process");
+const { spawn } = require("node:child_process");
 const app = electron?.app || electron?.default?.app;
 const BrowserWindow =
   electron?.BrowserWindow || electron?.default?.BrowserWindow;
 const Menu = electron?.Menu || electron?.default?.Menu;
 const dialog = electron?.dialog || electron?.default?.dialog;
-const http = require("http");
-const https = require("https");
-const fs = require("fs");
-const path = require("path");
+const http = require("node:http");
+const https = require("node:https");
+const fs = require("node:fs");
+const path = require("node:path");
 const WebSocket = require("ws");
 const ipcMain = electron?.ipcMain || electron?.default?.ipcMain;
 
 if (!app || !BrowserWindow) {
-  const electronPath =
-    typeof electron === "string"
-      ? electron
-      : typeof electron?.default === "string"
-        ? electron.default
-        : null;
+  let electronPath = null;
+  if (typeof electron === "string") {
+    electronPath = electron;
+  } else if (typeof electron?.default === "string") {
+    electronPath = electron.default;
+  }
 
   if (electronPath) {
     console.error(
@@ -69,6 +69,14 @@ const IDENTIFICATION_COOLDOWN = 5000; // 5 segundos de cooldown
 let LOG_FILE = path.join(__dirname, "..", "electron.log");
 let FRONTEND_LOG_FILE = path.join(__dirname, "..", "frontend.log");
 
+function logInternalError(context, error) {
+  try {
+    console.warn(`[electron] ${context}`, error);
+  } catch (_error) {
+    // ignore console errors
+  }
+}
+
 function sanitizeForLog(value) {
   try {
     if (value === null || value === undefined) return value;
@@ -83,17 +91,17 @@ function sanitizeForLog(value) {
     if (value instanceof Error)
       return { message: value.message, stack: value.stack };
     // Clone objects/arrays and redact sensitive keys
-    const redactKeys = [
+    const redactKeys = new Set([
       "password",
       "auth",
       "token",
       "authorization",
       "Authorization",
-    ];
+    ]);
     const clone = Array.isArray(value) ? [] : {};
     for (const k in value) {
       try {
-        if (redactKeys.includes(k)) clone[k] = "<redacted>";
+        if (redactKeys.has(k)) clone[k] = "<redacted>";
         else clone[k] = sanitizeForLog(value[k]);
       } catch (e) {
         clone[k] = String(value[k]);
@@ -114,7 +122,7 @@ function appendLogLine(line, logFile = LOG_FILE) {
     const logLine = `[${timestamp}] ${line}\n`;
     fs.appendFileSync(logFile, logLine, "utf8");
   } catch (e) {
-    // Silenciar erros de escrita de log
+    logInternalError("appendLogLine failed", e);
   }
 }
 
@@ -129,7 +137,7 @@ function appendFrontendLog(...args) {
     });
     appendLogLine("[frontend] " + parts.join(" "), FRONTEND_LOG_FILE);
   } catch (e) {
-    /* ignore logging errors */
+    logInternalError("appendFrontendLog failed", e);
   }
 }
 
@@ -138,7 +146,7 @@ function safeLog(...args) {
     // Keep normal console output for dev
     console.log("[electron]", ...args);
   } catch (e) {
-    // ignore
+    logInternalError("safeLog console output failed", e);
   }
   try {
     const parts = args.map((a) => {
@@ -150,7 +158,7 @@ function safeLog(...args) {
     });
     appendLogLine("[main] " + parts.join(" "));
   } catch (e) {
-    /* ignore logging errors */
+    logInternalError("safeLog file output failed", e);
   }
 }
 
@@ -165,230 +173,433 @@ function normalizeFrontendUrl(raw) {
   return trimmed.replace(/\/+$/, "");
 }
 
-function getFrontendUrl() {
-  const fromEnv =
-    normalizeFrontendUrl(process.env.ELECTRON_FRONTEND_URL) ||
-    normalizeFrontendUrl(process.env.FRONTEND_URL);
-  return fromEnv || "http://localhost:3000";
+function normalizeSummonerName(value) {
+  if (!value) return null;
+  return String(value).toLowerCase().trim();
 }
 
-function checkReachable(u, timeout = 2000) {
-  return new Promise((resolve) => {
-    let parsed;
-    try {
-      parsed = new URL(u);
-    } catch (err) {
-      safeLog("checkReachable invalid URL", u, String(err));
-      return resolve(false);
-    }
-
-    const lib = parsed.protocol === "https:" ? https : http;
-    const options = {
-      method: "HEAD",
-      hostname: parsed.hostname,
-      port: parsed.port || (parsed.protocol === "https:" ? 443 : 80),
-      path: (parsed.pathname || "/") + (parsed.search || ""),
-      timeout,
-    };
-
-    const req = lib.request(options, (res) => {
-      // consider reachable for 2xx/3xx/4xx, fail only on server error or close
-      resolve(res.statusCode < 500);
-    });
-    req.on("timeout", () => {
-      req.destroy();
-      resolve(false);
-    });
-    req.on("error", () => resolve(false));
-    req.end();
-  });
+function buildCustomSessionId(fullName) {
+  if (!fullName) return null;
+  return `player_${String(fullName)
+    .replaceAll("#", "_")
+    .replaceAll(/\W/g, "_")
+    .toLowerCase()}`;
 }
 
-async function pickBackendUrl() {
-  // CONFIGURAÇÃO DE REDE: Altere esta URL para o IP do servidor na rede
-  // Para testes locais: 'http://localhost:8080/'
-  // Para rede local: 'http://192.168.1.15:8080/' (seu IP)
-  // Para cloud: 'https://lol-matchmaking-368951732227.southamerica-east1.run.app/'
-  // ✅ CORREÇÃO: URL correta do Cloud Run (nome do serviço é 'lol-matchmaking')
-  const HARDCODED_BACKEND_URL = "http://localhost:8080/";
-  const env = process.env.BACKEND_URL || "";
-  const defaultBase = env || HARDCODED_BACKEND_URL;
-  const baseNoSlash = defaultBase.replace(/\/+$/, "");
+function getPlayerName(player) {
+  if (!player || typeof player !== "object") return null;
+  return player.summonerName || player.gameName || player.name || null;
+}
 
-  const candidates = [
-    ensureTrailingSlash(baseNoSlash),
-    ensureTrailingSlash(baseNoSlash.replace("localhost", "127.0.0.1")),
-    ensureTrailingSlash(baseNoSlash.replace("127.0.0.1", "localhost")),
-  ];
-
-  // dedupe while preserving order
-  const seen = new Set();
-  const uniq = [];
-  for (const c of candidates) {
-    if (!seen.has(c)) {
-      seen.add(c);
-      uniq.push(c);
-    }
-  }
-
-  for (const c of uniq) {
-    safeLog("probing", c);
-    try {
-      // short timeout probe
-      // eslint-disable-next-line no-await-in-loop
-      if (await checkReachable(c, 2000)) {
-        safeLog("reachable", c);
-        return c;
+function isPlayerInList(players, currentNormalized, logPrefix) {
+  if (!Array.isArray(players)) return false;
+  for (const player of players) {
+    const playerName = getPlayerName(player);
+    if (playerName && normalizeSummonerName(playerName) === currentNormalized) {
+      if (logPrefix) {
+        safeLog(`${logPrefix} ${playerName}`);
       }
-    } catch (err) {
-      safeLog("probe error", String(err));
+      return true;
     }
   }
+  return false;
+}
 
+function logTeamPlayers(label, players) {
+  if (!Array.isArray(players) || players.length === 0) return;
+  safeLog(label);
+  players.forEach((player, index) => {
+    safeLog(
+      `🎯 [session-match-found]   [${index}] ${getPlayerName(player) || "UNKNOWN"}`
+    );
+  });
+}
+
+function sendToRenderer(channel, payload, logMessage) {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send(channel, payload);
+    if (logMessage) {
+      safeLog(logMessage);
+    }
+    return true;
+  }
+  return false;
+}
+
+function buildMatchFoundFrontendData(eventPayload) {
+  const frontendData = { ...(eventPayload.data || eventPayload) };
+
+  if (!frontendData.matchId && eventPayload.data?.matchId) {
+    frontendData.matchId = eventPayload.data.matchId;
+  }
+  if (!frontendData.matchId && eventPayload.matchId) {
+    frontendData.matchId = eventPayload.matchId;
+  }
+
+  if (frontendData.teams && (frontendData.teams.blue || frontendData.teams.red)) {
+    frontendData.team1 =
+      frontendData.team1 || frontendData.teams.blue?.players || [];
+    frontendData.team2 =
+      frontendData.team2 || frontendData.teams.red?.players || [];
+  }
+
+  return frontendData;
+}
+
+function findPlayerInTeams(teams, currentNormalized, logPrefix) {
+  if (!teams) return false;
+
+  const bluePlayers = teams.blue?.players || [];
+  const redPlayers = teams.red?.players || [];
+
+  if (logPrefix) {
+    safeLog(`${logPrefix} Teams structure:`, Object.keys(teams));
+    safeLog(`${logPrefix} Blue players count:`, bluePlayers.length);
+    safeLog(`${logPrefix} Red players count:`, redPlayers.length);
+  }
+
+  return (
+    isPlayerInList(bluePlayers, currentNormalized, "🎮 [draft-started] ✅ Jogador encontrado em teams.blue:") ||
+    isPlayerInList(redPlayers, currentNormalized, "🎮 [draft-started] ✅ Jogador encontrado em teams.red:")
+  );
+}
+
+function resolveGameTeamsPayload(json) {
+  if (json.gameData && (json.gameData.team1 || json.gameData.team2)) {
+    return {
+      team1: json.gameData.team1,
+      team2: json.gameData.team2,
+      source: "gameData.team1/team2",
+    };
+  }
+  if (json.data && json.data.gameData) {
+    return {
+      team1: json.data.gameData.team1,
+      team2: json.data.gameData.team2,
+      source: "data.gameData.team1/team2",
+    };
+  }
+  if (json.team1 || json.team2) {
+    return {
+      team1: json.team1,
+      team2: json.team2,
+      source: "direct team1/team2",
+    };
+  }
+  if (json.teams && json.teams.blue && json.teams.red) {
+    return {
+      team1: json.teams.blue.players || [],
+      team2: json.teams.red.players || [],
+      source: "teams.blue/red.players",
+    };
+  }
+
+  return { team1: null, team2: null, source: "unknown" };
+}
+
+async function closeExistingWebSocket() {
+  if (!wsClient) return;
+  const previousState = wsClient.readyState;
+  console.log(
+    `[electron] ⚠️ Fechando conexão WebSocket anterior (state: ${previousState})`
+  );
   safeLog(
-    "no backend reachable, returning primary candidate",
-    uniq[0] || ensureTrailingSlash(defaultBase)
+    `⚠️ [ELECTRON MAIN] Fechando conexão WebSocket anterior antes de criar nova (state: ${previousState})`
   );
-  return uniq[0] || ensureTrailingSlash(defaultBase);
+
+  isIntentionalDisconnect = true;
+
+  try {
+    wsClient.removeAllListeners();
+    if (previousState !== WebSocket.CLOSED && previousState !== WebSocket.CLOSING) {
+      wsClient.close(1000, "new-connection");
+    }
+  } catch (closeError) {
+    console.error("[electron] ❌ Erro ao fechar conexão anterior:", closeError);
+  }
+
+  wsClient = null;
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  isIntentionalDisconnect = false;
 }
 
-function createWindow(frontendUrl, isDev) {
-  safeLog("creating window for", frontendUrl, "dev=", !!isDev);
+async function getPreGeneratedSessionInfo() {
+  try {
+    const summonerData = await performLcuRequest(
+      "GET",
+      "/lol-summoner/v1/current-summoner"
+    );
+    if (summonerData && summonerData.gameName && summonerData.tagLine) {
+      const fullName = `${summonerData.gameName}#${summonerData.tagLine}`;
+      return {
+        customSessionId: buildCustomSessionId(fullName),
+        summonerName: fullName,
+      };
+    }
+  } catch (err) {
+    safeLog(
+      "⚠️ [ELECTRON] Não foi possível pré-gerar customSessionId (LCU pode estar desconectado)",
+      err
+    );
+  }
 
-  const win = new BrowserWindow({
-    width: 1200,
-    height: 800,
-    webPreferences: {
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: false,
-      webSecurity: true,
-      // preload exposes a safe electronAPI to the renderer (lockfile helpers, lcu helpers)
-      preload: path.join(__dirname, "preload.js"),
-    },
-  });
-
-  // ✅ NOVO: Criar menu em português
-  createMenu(win);
-
-  win.webContents.on("did-finish-load", () =>
-    safeLog("did-finish-load ->", win.webContents.getURL())
-  );
-  win.webContents.on(
-    "did-fail-load",
-    (_e, errorCode, errorDesc, validatedURL) =>
-      safeLog("did-fail-load", errorCode, errorDesc, validatedURL)
-  );
-  win.webContents.on("render-process-gone", (_e, details) =>
-    safeLog("render-process-gone", details)
-  );
-  
-  // ✅ Capturar logs do console e salvar em frontend.log
-  win.webContents.on("console-message", (_e, level, message, line, sourceId) => {
-    const logLevels = ["verbose", "info", "warning", "error"];
-    const levelName = logLevels[level] || "unknown";
-    const logMessage = `[${levelName}] ${message} (${sourceId}:${line})`;
-    
-    // Log no console normal
-    safeLog("console-message", level, message, sourceId + ":" + line);
-    
-    // ✅ NOVO: Salvar em frontend.log
-    appendFrontendLog(logMessage);
-  });
-
-  if (isDev) win.webContents.openDevTools({ mode: "right" });
-
-  // Try to load the URL. If it fails we'll show a helpful error page.
-  win
-    .loadURL(frontendUrl, { userAgent: "Mozilla/5.0 (Electron App)" })
-    .catch((err) => {
-      safeLog("loadURL threw", String(err));
-      const html = `<!doctype html><html><body><h2>Application could not reach frontend</h2><p>Attempted: ${frontendUrl}</p><p>Open devtools for details.</p></body></html>`;
-      win.loadURL("data:text/html;charset=utf-8," + encodeURIComponent(html));
-    });
-
-  return win;
+  return { customSessionId: null, summonerName: null };
 }
 
-// ✅ NOVO: Menu em português com funcionalidades avançadas
-function createMenu(mainWindow) {
-  const template = [
-    {
-      label: "Arquivo",
-      submenu: [
-        {
-          label: "Sair",
-          accelerator: "CmdOrCtrl+Q",
-          click: () => {
-            app.quit();
-          },
-        },
-      ],
-    },
-    {
-      label: "Ações",
-      submenu: [
-        {
-          label: "Atualizar",
-          accelerator: "CmdOrCtrl+R",
-          click: () => {
-            mainWindow.reload();
-          },
-        },
-        {
-          label: "Limpar Cache Local",
-          accelerator: "CmdOrCtrl+Shift+L",
-          click: () => {
-            performLocalCacheCleanup(mainWindow);
-          },
-        },
-        {
-          label: "Atualizar + Limpeza Completa",
-          accelerator: "CmdOrCtrl+Shift+R",
-          click: () => {
-            performCompleteRefresh(mainWindow);
-          },
-        },
-        {
-          type: "separator",
-        },
-        {
-          label: "Configurar Pasta do League of Legends",
-          click: () => {
-            selectLeagueInstallationPath(mainWindow);
-          },
-        },
-        {
-          label: "Mostrar Sessões Ativas",
-          click: () => {
-            requestActiveSessionsList();
-          },
-        },
-      ],
-    },
-    {
-      label: "Desenvolvedor",
-      submenu: [
-        {
-          label: "Ferramentas de Desenvolvedor",
-          accelerator: "F12",
-          click: () => {
-            mainWindow.webContents.openDevTools();
-          },
-        },
-        {
-          label: "Recarregar",
-          accelerator: "CmdOrCtrl+Shift+R",
-          click: () => {
-            mainWindow.reload();
-          },
-        },
-      ],
-    },
-  ];
+function buildGatewayWebSocketUrl(parsed, sessionInfo) {
+  const wsProtocol = parsed.protocol === "https:" ? "wss:" : "ws:";
+  let wsUrl =
+    wsProtocol +
+    "//" +
+    parsed.hostname +
+    (parsed.port ? ":" + parsed.port : "") +
+    "/api/ws";
 
-  const menu = Menu.buildFromTemplate(template);
-  Menu.setApplicationMenu(menu);
+  const wsParams = [];
+  if (sessionInfo.customSessionId) {
+    wsParams.push(
+      `customSessionId=${encodeURIComponent(sessionInfo.customSessionId)}`
+    );
+  }
+  if (sessionInfo.summonerName) {
+    wsParams.push(`summonerName=${encodeURIComponent(sessionInfo.summonerName)}`);
+  }
+  if (wsParams.length > 0) {
+    wsUrl += `?${wsParams.join("&")}`;
+    safeLog("🔗 [ELECTRON] WebSocket URL com params:", wsUrl);
+  }
+
+  return wsUrl;
+}
+
+function createGatewayWebSocket(wsUrl, sessionInfo) {
+  return new WebSocket(wsUrl, {
+    headers: {
+      "User-Agent": "LoL-Matchmaking-Electron/1.0.0",
+      ...(sessionInfo.customSessionId
+        ? { "X-Custom-Session-Id": sessionInfo.customSessionId }
+        : {}),
+      ...(process.env.BACKEND_GATEWAY_TOKEN
+        ? { Authorization: "Bearer " + process.env.BACKEND_GATEWAY_TOKEN }
+        : {}),
+    },
+  });
+}
+
+function attachGatewayEventHandlers(backendBase, wsUrl) {
+  wsClient.on("open", () => {
+    safeLog("✅ [ELECTRON MAIN] WebSocket gateway conectado:", wsUrl);
+    resetWebSocketReconnect();
+    startWebSocketHeartbeat();
+    startSessionSyncMonitor();
+    startHeartbeat();
+
+    const info = readLockfileInfo();
+    const register = {
+      type: "identify",
+      playerId: process.env.ELECTRON_CLIENT_ID || "electron-client",
+      data: { lockfile: info },
+    };
+    try {
+      wsClient.send(JSON.stringify(register));
+    } catch (e) {
+      safeLog("ws send register error", String(e));
+    }
+
+    setTimeout(() => {
+      (async () => {
+        try {
+          if (info) {
+            try {
+              const result = await performLcuRequest(
+                "GET",
+                "/lol-summoner/v1/current-summoner"
+              );
+              if (
+                result &&
+                typeof result === "object" &&
+                result.gameName &&
+                result.tagLine
+              ) {
+                const fullName = `${result.gameName}#${result.tagLine}`;
+                if (!result.displayName || result.displayName === "") {
+                  result.displayName = fullName;
+                }
+                if (!result.summonerName || result.summonerName === "") {
+                  result.summonerName = fullName;
+                }
+              }
+
+              safeLog("proactive lcu current-summoner ->", result);
+
+              if (
+                result &&
+                typeof result === "object" &&
+                result.gameName &&
+                result.tagLine
+              ) {
+                const summonerName =
+                  result.displayName || `${result.gameName}#${result.tagLine}`;
+                const identifyWithSummoner = {
+                  type: "identify",
+                  playerId: process.env.ELECTRON_CLIENT_ID || "electron-client",
+                  summonerName: summonerName,
+                  data: {
+                    lockfile: info,
+                    gameName: result.gameName,
+                    tagLine: result.tagLine,
+                  },
+                };
+                try {
+                  wsClient.send(JSON.stringify(identifyWithSummoner));
+                  safeLog(`✅ Identify com summonerName enviado: ${summonerName}`);
+                } catch (e) {
+                  safeLog("❌ Erro ao enviar identify com summonerName", String(e));
+                }
+
+                const registerLcuConnection = {
+                  type: "register_lcu_connection",
+                  summonerName: summonerName,
+                  port: info.port,
+                  authToken: info.password,
+                  protocol: info.protocol || "https",
+                  profileIconId: result.profileIconId || null,
+                  puuid: result.puuid || null,
+                  summonerId: result.summonerId || null,
+                };
+                try {
+                  wsClient.send(JSON.stringify(registerLcuConnection));
+                  safeLog(
+                    `🎯 LCU connection registrada para ${summonerName} (profileIcon: ${
+                      result.profileIconId || "N/A"
+                    })`
+                  );
+                } catch (e) {
+                  safeLog("❌ Erro ao registrar LCU connection", String(e));
+                }
+              }
+
+              let summonerId = null;
+              try {
+                if (result) {
+                  if (typeof result === "object") {
+                    summonerId =
+                      result.summonerId ||
+                      result.id ||
+                      result.puuid ||
+                      result.accountId ||
+                      result.displayName ||
+                      null;
+                  } else if (typeof result === "string") {
+                    try {
+                      const parsed = JSON.parse(result);
+                      if (parsed && typeof parsed === "object") {
+                        summonerId =
+                          parsed.summonerId ||
+                          parsed.id ||
+                          parsed.puuid ||
+                          parsed.accountId ||
+                          parsed.displayName ||
+                          null;
+                      }
+                    } catch (e) {
+                      logInternalError("summonerId parse failed", e);
+                    }
+                  }
+                }
+              } catch (e) {
+                safeLog("extract summoner id failed", String(e));
+              }
+
+              const bodyForBackend =
+                result && typeof result === "object" ? { ...result } : { raw: result };
+              if (summonerId) bodyForBackend.summonerId = summonerId;
+              const statusMsg = {
+                type: "lcu_status",
+                data: {
+                  status: 200,
+                  body: bodyForBackend,
+                  summonerId: summonerId,
+                },
+              };
+              wsClient.send(JSON.stringify(statusMsg));
+            } catch (err) {
+              const statusMsg = {
+                type: "lcu_status",
+                data: { status: 500, error: String(err), summonerId: null },
+              };
+              try {
+                wsClient.send(JSON.stringify(statusMsg));
+              } catch (e) {
+                safeLog("failed to send lcu_status", String(e));
+              }
+            }
+          }
+        } catch (e) {
+          safeLog("proactive lcu check failed", String(e));
+        }
+      })();
+    }, 250);
+
+    if (lastRendererIdentify) {
+      try {
+        wsClient.send(
+          JSON.stringify({ type: "identify", data: lastRendererIdentify })
+        );
+      } catch (e) {
+        safeLog("ws send renderer identify error", String(e));
+      }
+    }
+
+    initializeDiscordOnConnect();
+  });
+
+  wsClient.on("message", async (msg) => {
+    console.log(
+      "[electron] 📨 [MAIN] Mensagem WebSocket recebida (raw):",
+      msg.toString().substring(0, 200)
+    );
+    try {
+      const json = JSON.parse(msg.toString());
+      console.log(
+        "[electron] 📨 [MAIN] Mensagem WebSocket parsed, type:",
+        json.type
+      );
+      await handleWebSocketMessage(json);
+    } catch (e) {
+      safeLog("ws gateway message error", String(e));
+    }
+  });
+
+  wsClient.on("close", (code, reason) => {
+    safeLog(
+      "⚠️ [ELECTRON MAIN] WebSocket gateway fechado - code:",
+      code,
+      "reason:",
+      reason && reason.toString()
+    );
+    stopWebSocketHeartbeat();
+    stopIdentityMonitor();
+    stopSessionSyncMonitor();
+    stopHeartbeat();
+    wsClient = null;
+
+    if (isIntentionalDisconnect) {
+      safeLog(
+        "⏭️ [ELECTRON MAIN] Desconexão intencional, não agendando reconexão"
+      );
+    } else {
+      scheduleWebSocketReconnect(backendBase);
+    }
+  });
+
+  wsClient.on("error", (err) => {
+    safeLog("❌ [ELECTRON MAIN] Erro no WebSocket gateway:", String(err));
+    safeLog(
+      "❌ [ELECTRON MAIN] Detalhes do erro:",
+      JSON.stringify(err, null, 2)
+    );
+  });
 }
 
 // ✅ NOVO: Seleção manual da pasta do League of Legends
@@ -405,13 +616,10 @@ async function selectLeagueInstallationPath(mainWindow) {
       const selectedPath = result.filePaths[0];
       const lockfilePath = path.join(selectedPath, "lockfile");
 
-      // Verificar se o lockfile existe
       if (fs.existsSync(lockfilePath)) {
-        // ✅ SALVAR no diretório do usuário (mais apropriado)
         const userDataPath = app.getPath("userData");
         const configDir = path.join(userDataPath, "lol-config");
 
-        // Criar diretório se não existir
         if (!fs.existsSync(configDir)) {
           fs.mkdirSync(configDir, { recursive: true });
         }
@@ -425,13 +633,10 @@ async function selectLeagueInstallationPath(mainWindow) {
         };
 
         fs.writeFileSync(configPath, JSON.stringify(config, null, 2));
-
-        // Atualizar lista de candidatos
         updateLockfileCandidates(selectedPath);
 
         safeLog("✅ [Electron] Pasta do League configurada:", selectedPath);
 
-        // Mostrar confirmação
         dialog.showMessageBox(mainWindow, {
           type: "info",
           title: "Configuração Salva",
@@ -439,7 +644,6 @@ async function selectLeagueInstallationPath(mainWindow) {
           detail: `Caminho: ${selectedPath}\nLockfile: ${lockfilePath}`,
         });
 
-        // Tentar reconectar se LCU estiver ativo
         if (wsClient && wsClient.readyState === WebSocket.OPEN) {
           safeLog("🔄 [Electron] Tentando reconectar com novo caminho...");
           setTimeout(() => {
@@ -502,7 +706,7 @@ async function performLocalCacheCleanup(mainWindow) {
       sessionStorage.clear();
       
       // Limpar cache do navegador
-      if ('caches' in window) {
+      if ('caches' in globalThis) {
         caches.keys().then(names => {
           names.forEach(name => {
             caches.delete(name);
@@ -644,9 +848,9 @@ function checkLockfileAndConnect() {
   }
 }
 
-app
-  .whenReady()
-  .then(async () => {
+async function startApp() {
+  try {
+    await app.whenReady();
     console.log("[electron] ========== APP READY ==========");
     const isDev =
       process.argv.includes("--dev") || process.env.ELECTRON_DEV === "1";
@@ -678,11 +882,13 @@ app
       console.error("[electron] ❌ ERRO no lockfile watcher:", err);
       safeLog("lockfile watcher failed to start", err);
     }
-  })
-  .catch((err) => {
+  } catch (err) {
     safeLog("app.whenReady error", err);
     app.quit();
-  });
+  }
+}
+
+void startApp();
 
 app.on("window-all-closed", () => {
   stopWebSocketHeartbeat(); // Parar heartbeat
@@ -702,7 +908,7 @@ function parseLockfileContent(content) {
     return {
       name: parts[0],
       pid: parts[1],
-      port: parseInt(parts[2], 10) || 0,
+      port: Number.parseInt(parts[2], 10) || 0,
       password: parts[3],
       protocol: parts[4],
     };
@@ -904,16 +1110,19 @@ async function startWebSocketGateway(backendBase) {
     let preGeneratedCustomSessionId = null;
     let preGeneratedSummonerName = null;
     try {
-      const summonerData = await performLcuRequest("GET", "/lol-summoner/v1/current-summoner");
+      const summonerData = await performLcuRequest(
+        "GET",
+        "/lol-summoner/v1/current-summoner"
+      );
       if (summonerData && summonerData.gameName && summonerData.tagLine) {
         const fullName = `${summonerData.gameName}#${summonerData.tagLine}`;
-        preGeneratedCustomSessionId = `player_${fullName
-          .replace("#", "_")
-          .replace(/[^a-zA-Z0-9_]/g, "_")
-          .toLowerCase()}`;
+        preGeneratedCustomSessionId = buildCustomSessionId(fullName);
         preGeneratedSummonerName = fullName;
-        
-        safeLog("🎯 [ELECTRON] CustomSessionId PRÉ-GERADO:", preGeneratedCustomSessionId);
+
+        safeLog(
+          "🎯 [ELECTRON] CustomSessionId PRÉ-GERADO:",
+          preGeneratedCustomSessionId
+        );
         safeLog("   Summoner:", fullName);
       }
     } catch (err) {
@@ -1093,7 +1302,7 @@ async function startWebSocketGateway(backendBase) {
                             parsed.displayName ||
                             null;
                       } catch (e) {
-                        /* ignore */
+                        logInternalError("summonerId parse failed", e);
                       }
                     }
                   }
@@ -1104,7 +1313,7 @@ async function startWebSocketGateway(backendBase) {
                 // ensure body contains a stable summonerId field at top-level so backend can extract it
                 const bodyForBackend =
                   result && typeof result === "object"
-                    ? Object.assign({}, result)
+                    ? { ...result }
                     : { raw: result };
                 if (summonerId) bodyForBackend.summonerId = summonerId;
                 const statusMsg = {
@@ -1160,595 +1369,7 @@ async function startWebSocketGateway(backendBase) {
           json.type
         );
 
-        // Handle LCU requests
-        if (json.type === "lcu_request") {
-          console.log(
-            "[electron] 🎯 [MAIN] LCU REQUEST recebido!",
-            json.id,
-            json.method,
-            json.path
-          );
-          safeLog(
-            "ws gateway received lcu_request",
-            json.id,
-            json.method,
-            json.path
-          );
-          try {
-            safeLog("ws gateway calling performLcuRequest for", json.path);
-            const result = await performLcuRequest(
-              json.method || "GET",
-              json.path,
-              json.body
-            );
-            safeLog(
-              "ws gateway performLcuRequest success for",
-              json.path,
-              "result type:",
-              typeof result
-            );
-            const resp = {
-              type: "lcu_response",
-              id: json.id,
-              status: 200,
-              body: result,
-            };
-            wsClient.send(JSON.stringify(resp));
-            safeLog("ws gateway sent lcu_response for", json.id);
-          } catch (err) {
-            safeLog("lcu_request handler error", String(err));
-            const resp = {
-              type: "lcu_response",
-              id: json.id,
-              status: 500,
-              error: String(err),
-            };
-            wsClient.send(JSON.stringify(resp));
-            safeLog("ws gateway sent lcu_response error for", json.id);
-          }
-        }
-        // Handle Discord requests
-        else if (json.type === "discord_request") {
-          safeLog(
-            "ws gateway received discord_request",
-            json.id,
-            json.method,
-            json.path
-          );
-          try {
-            const result = await performDiscordRequest(
-              json.method || "GET",
-              json.path,
-              json.body
-            );
-            safeLog(
-              "ws gateway performDiscordRequest success for",
-              json.path,
-              "result type:",
-              typeof result
-            );
-            const resp = {
-              type: "discord_response",
-              id: json.id,
-              status: 200,
-              body: result,
-            };
-            wsClient.send(JSON.stringify(resp));
-            safeLog("ws gateway sent discord_response for", json.id);
-          } catch (err) {
-            safeLog("discord_request handler error", String(err));
-            const resp = {
-              type: "discord_response",
-              id: json.id,
-              status: 500,
-              error: String(err),
-            };
-            wsClient.send(JSON.stringify(resp));
-            safeLog("ws gateway sent discord_response error for", json.id);
-          }
-        }
-        // Handle Discord status requests
-        else if (json.type === "get_discord_status") {
-          safeLog("ws gateway received get_discord_status");
-          try {
-            const status = await getDiscordStatus();
-            const resp = { type: "discord_status", data: status };
-            wsClient.send(JSON.stringify(resp));
-            safeLog("ws gateway sent discord_status");
-          } catch (err) {
-            safeLog("get_discord_status error", String(err));
-            const resp = {
-              type: "discord_status",
-              data: { isConnected: false, error: String(err) },
-            };
-            wsClient.send(JSON.stringify(resp));
-          }
-        }
-        // Handle Discord users online requests
-        else if (json.type === "get_discord_users_online") {
-          safeLog("ws gateway received get_discord_users_online");
-          try {
-            const users = await getDiscordUsersOnline();
-            const resp = { type: "discord_users_online", users: users };
-            wsClient.send(JSON.stringify(resp));
-            safeLog(
-              "ws gateway sent discord_users_online",
-              users.length,
-              "users"
-            );
-          } catch (err) {
-            safeLog("get_discord_users_online error", String(err));
-            const resp = {
-              type: "discord_users_online",
-              users: [],
-              error: String(err),
-            };
-            wsClient.send(JSON.stringify(resp));
-          }
-        }
-        // ✅ NOVO: Handle identity confirmation requests
-        else if (json.type === "confirm_identity") {
-          safeLog("ws gateway received confirm_identity");
-          try {
-            // ✅ Buscar summoner ATUAL do LCU
-            const summoner = await performLcuRequest(
-              "GET",
-              "/lol-summoner/v1/current-summoner"
-            );
-
-            const response = {
-              type: "identity_confirmed",
-              requestId: json.id,
-              summonerName: `${summoner.gameName}#${summoner.tagLine}`,
-              puuid: summoner.puuid,
-              summonerId: summoner.summonerId,
-              timestamp: Date.now(),
-            };
-
-            wsClient.send(JSON.stringify(response));
-            safeLog(
-              "✅ [Electron] Identidade confirmada:",
-              response.summonerName
-            );
-          } catch (err) {
-            safeLog("❌ [Electron] Erro ao confirmar identidade:", err);
-
-            // ✅ Enviar erro ao backend (LCU desconectado)
-            wsClient.send(
-              JSON.stringify({
-                type: "identity_confirmation_failed",
-                requestId: json.id,
-                error: "LCU_DISCONNECTED",
-              })
-            );
-          }
-        } else if (json.type === "confirm_identity_critical") {
-          safeLog(
-            "ws gateway received confirm_identity_critical - ação crítica:",
-            json.actionType
-          );
-          try {
-            // ✅ Buscar summoner ATUAL do LCU
-            const summoner = await performLcuRequest(
-              "GET",
-              "/lol-summoner/v1/current-summoner"
-            );
-
-            const response = {
-              type: "identity_confirmed_critical",
-              requestId: json.id,
-              summonerName: `${summoner.gameName}#${summoner.tagLine}`,
-              puuid: summoner.puuid,
-              summonerId: summoner.summonerId,
-              actionType: json.actionType,
-              timestamp: Date.now(),
-            };
-
-            wsClient.send(JSON.stringify(response));
-            safeLog(
-              "✅ [Electron] Identidade CRÍTICA confirmada:",
-              response.summonerName,
-              "para ação:",
-              json.actionType
-            );
-          } catch (err) {
-            safeLog("❌ [Electron] Erro ao confirmar identidade CRÍTICA:", err);
-
-            // ✅ Enviar erro ao backend (LCU desconectado)
-            wsClient.send(
-              JSON.stringify({
-                type: "identity_confirmation_failed",
-                requestId: json.id,
-                error: "LCU_DISCONNECTED",
-              })
-            );
-          }
-        }
-        // ✅ NOVO: Handler para confirmação de migração de sessão
-        else if (json.type === "session_migrated") {
-          safeLog(
-            `✅ [Electron] Backend confirmou migração de sessão: ${json.oldSessionId} → ${json.newSessionId}`
-          );
-          // Atualizar referência local se necessário
-          if (lastKnownCustomSessionId) {
-            safeLog(
-              `✅ [Electron] Sessão customizada ativa: ${lastKnownCustomSessionId}`
-            );
-          }
-        } else if (json.type === "session_migration_failed") {
-          safeLog(`❌ [Electron] Falha na migração de sessão: ${json.error}`);
-        }
-        // ✅ NOVO: Handler para lista de sessões ativas
-        else if (json.type === "active_sessions_list") {
-          safeLog("📋 [Player-Sessions] ===== LISTA DE SESSÕES ATIVAS =====");
-          safeLog("📋 [Player-Sessions] Total de sessões:", json.totalSessions);
-          safeLog(
-            "📋 [Player-Sessions] Sessões identificadas:",
-            json.identifiedSessions
-          );
-          safeLog("📋 [Player-Sessions] Sessões locais:", json.localSessions);
-
-          if (json.sessions && json.sessions.length > 0) {
-            safeLog("📋 [Player-Sessions] === DETALHES DAS SESSÕES ===");
-            json.sessions.forEach((session, index) => {
-              safeLog(`📋 [Player-Sessions] Sessão ${index + 1}:`);
-              safeLog(
-                `📋 [Player-Sessions]   - Session ID: ${session.sessionId}`
-              );
-              safeLog(
-                `📋 [Player-Sessions]   - Summoner: ${
-                  session.summonerName || "N/A"
-                }`
-              );
-              safeLog(
-                `📋 [Player-Sessions]   - PUUID: ${session.puuid || "N/A"}`
-              );
-              safeLog(
-                `📋 [Player-Sessions]   - Conectado em: ${
-                  session.connectedAt || "N/A"
-                }`
-              );
-              safeLog(
-                `📋 [Player-Sessions]   - Última atividade: ${
-                  session.lastActivity || "N/A"
-                }`
-              );
-              safeLog(`📋 [Player-Sessions]   - IP: ${session.ip || "N/A"}`);
-              safeLog(
-                `📋 [Player-Sessions]   - User Agent: ${
-                  session.userAgent || "N/A"
-                }`
-              );
-            });
-          } else {
-            safeLog(
-              "📋 [Player-Sessions] Nenhuma sessão identificada encontrada"
-            );
-          }
-          safeLog("📋 [Player-Sessions] ===================================");
-        }
-        // ✅ NOVO: Handler para logs unificados [Player-Sessions]
-        else if (json.type === "player_session_log") {
-          displayUnifiedLog(json);
-        }
-        // ✅ NOVO: Handler para confirmação de logs habilitados
-        else if (json.type === "player_session_logs_enabled") {
-          safeLog(
-            "✅ [Player-Sessions] [UNIFIED-LOGS] Logs [Player-Sessions] habilitados com sucesso!"
-          );
-          safeLog(
-            `✅ [Player-Sessions] [UNIFIED-LOGS] SessionId: ${json.sessionId}`
-          );
-        }
-        // ✅ NOVO: Handler para erro nos logs unificados
-        else if (json.type === "player_session_logs_error") {
-          safeLog(
-            "❌ [Player-Sessions] [UNIFIED-LOGS] Erro ao habilitar logs unificados:",
-            json.error
-          );
-        }
-        // ❌ REMOVIDO: Backend/Frontend NÃO DEVEM forçar identificação
-        // Electron se identifica PROATIVAMENTE apenas quando necessário:
-        // 1. Conexão inicial com WebSocket
-        // 2. Reconexão após desconexão
-        // 3. Mudança detectada no customSessionId (summoner name mudou)
-        else if (json.type === "request_identity_confirmation") {
-          safeLog(
-            "⚠️ [Player-Sessions] [ELECTRON] Evento IGNORADO: request_identity_confirmation"
-          );
-          safeLog(
-            "   Motivo: Electron gerencia identificação PROATIVAMENTE (não aceita solicitações forçadas)"
-          );
-        }
-        else if (json.type === "queue_entry_requested") {
-          safeLog(
-            "⚠️ [Player-Sessions] [ELECTRON] Evento IGNORADO: queue_entry_requested"
-          );
-          safeLog(
-            "   Motivo: Sessão já está ativa - backend tem customSessionId vinculado"
-          );
-        }
-        else if (json.type === "request_identity_verification") {
-          safeLog(
-            "⚠️ [Player-Sessions] [ELECTRON] Evento IGNORADO: request_identity_verification"
-          );
-          safeLog(
-            "   Motivo: Backend NÃO DEVE solicitar identificação - Electron gerencia proativamente"
-          );
-        }
-        // ✅ NOVO: Handler para match_found (CRÍTICO PARA DEBUG)
-        else if (json.type === "match_found") {
-          await handleMatchFoundEvent(json);
-        }
-        // ✅ NOVO: Handler para draft_started
-        else if (json.type === "draft_started") {
-          safeLog("🎮 [ELECTRON MAIN] draft_started recebido no wsClient.on('message') - chamando handleDraftStartedEvent");
-          await handleDraftStartedEvent(json);
-        }
-        // ✅ NOVO: Handler para draft_starting (evento de transição)
-        else if (json.type === "draft_starting") {
-          await handleDraftStartedEvent(json);
-        }
-        // ✅ NOVO: Handler para game_in_progress
-        else if (json.type === "game_in_progress") {
-          await handleGameInProgressEvent(json);
-        }
-        // ✅ NOVO: Handler para match_cancelled
-        else if (json.type === "match_cancelled") {
-          await handleMatchCancelledEvent(json);
-        }
-        // ✅ NOVO: Handler para acceptance_timer
-        else if (json.type === "acceptance_timer") {
-          await handleAcceptanceTimerEvent(json);
-        }
-        // ✅ NOVO: Handler para acceptance_progress
-        else if (json.type === "acceptance_progress") {
-          await handleAcceptanceProgressEvent(json);
-        }
-        // ✅ NOVO: Handler para reconnect_check (verificar partida ativa)
-        else if (json.type === "reconnect_check") {
-          await handleReconnectCheckEvent(json);
-        }
-        // ✅ NOVO: Handler para restore_active_match (restaurar estado da partida)
-        else if (json.type === "restore_active_match") {
-          await handleRestoreActiveMatchEvent(json);
-        }
-        // ✅ DRAFT EVENTS
-        else if (json.type === "draft_started") {
-          safeLog("🎮 [ELECTRON MAIN] draft_started recebido no bloco DRAFT EVENTS - chamando handleDraftStartedEvent");
-          await handleDraftStartedEvent(json);
-        } else if (json.type === "draft_timer") {
-          await handleDraftTimerEvent(json);
-        } else if (json.type === "draft_update") {
-          await handleDraftUpdateEvent(json);
-        } else if (json.type === "draft_updated") {
-          await handleDraftUpdatedEvent(json);
-        } else if (json.type === "pick_champion") {
-          await handlePickChampionEvent(json);
-        } else if (json.type === "ban_champion") {
-          await handleBanChampionEvent(json);
-        } else if (json.type === "draft_confirmed") {
-          await handleDraftConfirmedEvent(json);
-        } else if (json.type === "draft_confirmation_update") {
-          await handleDraftConfirmationUpdateEvent(json);
-        }
-        // ✅ GAME EVENTS
-        else if (json.type === "game_started") {
-          await handleGameStartedEvent(json);
-        } else if (json.type === "winner_modal") {
-          await handleWinnerModalEvent(json);
-        } else if (json.type === "vote_winner") {
-          await handleVoteWinnerEvent(json);
-        } else if (json.type === "match_vote_progress") {
-          await handleMatchVoteProgressEvent(json);
-        } else if (json.type === "match_vote_update") {
-          await handleMatchVoteUpdateEvent(json);
-        }
-        // ✅ SPECTATOR EVENTS
-        else if (json.type === "spectator_muted") {
-          await handleSpectatorMutedEvent(json);
-        } else if (json.type === "spectator_unmuted") {
-          await handleSpectatorUnmutedEvent(json);
-        }
-        // ✅ CANCELLATION EVENTS
-        else if (json.type === "match_cancelled") {
-          await handleMatchCancelledEvent(json);
-        } else if (json.type === "draft_cancelled") {
-          await handleDraftCancelledEvent(json);
-        } else if (json.type === "game_cancelled") {
-          await handleGameCancelledEvent(json);
-        }
-        // ✅ QUEUE EVENTS
-        else if (json.type === "queue_status") {
-          safeLog("📊 [Queue] queue_status recebido:", json);
-          if (mainWindow && mainWindow.webContents) {
-            mainWindow.webContents.send("queue-status", json);
-            safeLog("✅ [Queue] queue_status enviado para frontend via IPC");
-          }
-        } else if (json.type === "queue_update") {
-          safeLog("📊 [Queue] queue_update recebido:", json);
-          if (mainWindow && mainWindow.webContents) {
-            mainWindow.webContents.send("queue-update", json);
-            safeLog("✅ [Queue] queue_update enviado para frontend via IPC");
-          }
-        }
-        // ✅ CONNECTION EVENTS
-        else if (json.type === "backend_connection_success") {
-          safeLog("🔌 [Connection] backend_connection_success recebido:", json);
-          if (mainWindow && mainWindow.webContents) {
-            mainWindow.webContents.send("backend-connection", json);
-            safeLog("✅ [Connection] backend-connection enviado para frontend via IPC");
-          }
-        } else if (json.type === "player_session_updated") {
-          safeLog("🔔 [Session] player_session_updated recebido:", json);
-          if (mainWindow && mainWindow.webContents) {
-            mainWindow.webContents.send("player-session-update", json);
-            safeLog("✅ [Session] player-session-update enviado para frontend via IPC");
-          }
-        }
-        // ✅ LCU EVENTS
-        else if (json.type === "lcu_status_ack") {
-          safeLog("🔌 [LCU] lcu_status_ack recebido:", json);
-          if (mainWindow && mainWindow.webContents) {
-            mainWindow.webContents.send("lcu-status", json.data || json);
-          }
-        } else if (json.type === "lcu_connected") {
-          safeLog("🔌 [LCU] lcu_connected recebido:", json);
-          if (mainWindow && mainWindow.webContents) {
-            mainWindow.webContents.send(
-              "lcu-connected",
-              json.summoner || json.data || json
-            );
-            mainWindow.webContents.send("lcu-status", {
-              isConnected: true,
-              summoner: json.summoner || json.data || json,
-              gameflowPhase: json.gameflowPhase || json.phase,
-            });
-          }
-        } else if (json.type === "lcu_disconnected") {
-          safeLog("🔌 [LCU] lcu_disconnected recebido:", json);
-          if (mainWindow && mainWindow.webContents) {
-            mainWindow.webContents.send("lcu-disconnected");
-            mainWindow.webContents.send("lcu-status", {
-              isConnected: false,
-              summoner: null,
-            });
-          }
-        } else if (json.type === "lcu_summoner_updated") {
-          safeLog("🔌 [LCU] lcu_summoner_updated recebido:", json);
-          if (mainWindow && mainWindow.webContents) {
-            mainWindow.webContents.send("lcu-status", {
-              isConnected: true,
-              summoner: json.summoner || json.data || json,
-              gameflowPhase: json.gameflowPhase || json.phase,
-            });
-          }
-        }
-        // ✅ NOVO: Session sync status response
-        else if (json.type === "session_sync_status") {
-          handleSessionSyncStatus(json);
-        }
-        // ✅ NOVO: Session sync confirmed
-        else if (json.type === "session_sync_confirmed") {
-          safeLog(
-            "✅ [Session Sync] Backend confirmou sincronização:",
-            json.data
-          );
-        }
-        // ❌ REMOVIDO: queue_entry_request (lógica incorreta)
-        else if (json.type === "queue_entry_request") {
-          safeLog(
-            "⚠️ [Player-Sessions] [ELECTRON] Evento DEPRECIADO: queue_entry_request - IGNORANDO"
-          );
-        }
-        // ✅ NOVO: Monitoramento proativo - qualquer mensagem que mencione summoner atual
-        else {
-          // ✅ POLÍTICA DE REIDENTIFICAÇÃO:
-          // Electron se identifica PROATIVAMENTE apenas quando:
-          // 1. Conexão inicial com WebSocket (ao abrir app)
-          // 2. Reconexão após desconexão (WebSocket close → open)
-          // 3. Mudança no customSessionId (summoner name mudou no LCU)
-          //
-          // ❌ ELECTRON NÃO reidentifica em resposta a eventos do backend/frontend
-          // para evitar loops infinitos e reidentificações desnecessárias
-          const skipReidentificationEvents = [
-            // === EVENTOS DE CONFIRMAÇÃO (causam loops) ===
-            "electron_identified",
-            "player_identified",
-            "player_session_updated",
-            "session_sync_confirmed",
-            "session_sync_status",
-            
-            // === EVENTOS DE FILA ===
-            "queue_status",
-            "queue_update",
-            "queue_timer_update",
-            "queue_entry_requested",
-            "queue_entry_request",
-            "player_joined_queue",
-            "player_left_queue",
-            
-            // === EVENTOS DE MATCH FOUND ===
-            "match_found",
-            "match_ready",
-            "acceptance_progress",
-            "acceptance_timer",
-            "all_players_accepted",
-            "player_accepted",
-            "player_declined",
-            
-            // === EVENTOS DE DRAFT ===
-            "draft_starting",
-            "draft_started",
-            "draft_update",
-            "draft_updated",
-            "draft_cancelled",
-            "pick_completed",
-            "ban_completed",
-            "draft_timer_update",
-            "draft_phase_changed",
-            "draft_confirmation_updated",
-            "final_draft_confirmed",
-            
-            // === EVENTOS DE JOGO ===
-            "game_starting",
-            "game_started",
-            "game_in_progress",
-            "game_update",
-            "game_cancelled",
-            "game_ended",
-            
-            // === EVENTOS DE RESULTADO ===
-            "winner_modal",
-            "vote_winner",
-            "match_result",
-            "match_ended",
-            
-            // === EVENTOS DE CANCELAMENTO ===
-            "match_cancelled",
-            "queue_cancelled",
-            
-            // === EVENTOS DE DISCORD ===
-            "discord_users",
-            "discord_status",
-            "discord_channel_change",
-            "discord_connected",
-            "discord_disconnected",
-            
-            // === EVENTOS DE LCU ===
-            "lcu_status_ack",
-            "lcu_connected",
-            "lcu_disconnected",
-            "lcu_summoner_updated",
-            
-            // === EVENTOS DE SOLICITAÇÃO (backend/frontend tentando forçar) ===
-            "request_identity_confirmation",
-            "request_identity_verification",
-            "request_lcu_identification",
-            
-            // === EVENTOS DE ESPECTADOR ===
-            "spectator_mode_enabled",
-            "spectator_mode_disabled",
-            "spectator_data",
-            
-            // === OUTROS ===
-            "unknown",
-            "error",
-            "ping",
-            "pong",
-            "heartbeat",
-            "connection_status",
-          ];
-
-          if (!skipReidentificationEvents.includes(json.type)) {
-            // ⚠️ CRÍTICO: Este bloco SÓ deve executar para eventos MUITO específicos
-            // que genuinamente necessitam reidentificação (ex: sessão expirada no backend)
-            safeLog(
-              `⚠️ [Player-Sessions] Evento '${json.type}' NÃO está na lista de skip - verificando se requer reidentificação...`
-            );
-            checkAndRebindOnSummonerEvent(json.type || "unknown", json);
-          }
-        }
+        await handleWebSocketMessage(json);
       } catch (e) {
         safeLog("ws gateway message error", String(e));
       }
@@ -1768,12 +1389,12 @@ async function startWebSocketGateway(backendBase) {
       wsClient = null;
 
       // ✅ CRÍTICO: Só agendar reconexão se NÃO for uma desconexão intencional
-      if (!isIntentionalDisconnect) {
-        scheduleWebSocketReconnect(backendBase);
-      } else {
+      if (isIntentionalDisconnect) {
         safeLog(
           "⏭️ [ELECTRON MAIN] Desconexão intencional, não agendando reconexão"
         );
+      } else {
+        scheduleWebSocketReconnect(backendBase);
       }
     });
     wsClient.on("error", (err) => {
@@ -1787,6 +1408,468 @@ async function startWebSocketGateway(backendBase) {
     safeLog("startWebSocketGateway error", String(err));
   }
 }
+
+const SKIP_REIDENTIFICATION_EVENTS = new Set([
+  "electron_identified",
+  "player_identified",
+  "player_session_updated",
+  "session_sync_confirmed",
+  "session_sync_status",
+  "queue_status",
+  "queue_update",
+  "queue_timer_update",
+  "queue_entry_requested",
+  "queue_entry_request",
+  "player_joined_queue",
+  "player_left_queue",
+  "match_found",
+  "match_ready",
+  "acceptance_progress",
+  "acceptance_timer",
+  "all_players_accepted",
+  "player_accepted",
+  "player_declined",
+  "draft_starting",
+  "draft_started",
+  "draft_update",
+  "draft_updated",
+  "draft_cancelled",
+  "pick_completed",
+  "ban_completed",
+  "draft_timer_update",
+  "draft_phase_changed",
+  "draft_confirmation_updated",
+  "final_draft_confirmed",
+  "game_starting",
+  "game_started",
+  "game_in_progress",
+  "game_update",
+  "game_cancelled",
+  "game_ended",
+  "winner_modal",
+  "vote_winner",
+  "match_result",
+  "match_ended",
+  "match_cancelled",
+  "queue_cancelled",
+  "discord_users",
+  "discord_status",
+  "discord_channel_change",
+  "discord_connected",
+  "discord_disconnected",
+  "lcu_status_ack",
+  "lcu_connected",
+  "lcu_disconnected",
+  "lcu_summoner_updated",
+  "request_identity_confirmation",
+  "request_identity_verification",
+  "request_lcu_identification",
+  "spectator_mode_enabled",
+  "spectator_mode_disabled",
+  "spectator_data",
+  "unknown",
+  "error",
+  "ping",
+  "pong",
+  "heartbeat",
+  "connection_status",
+]);
+
+const IGNORED_IDENTITY_EVENTS = {
+  request_identity_confirmation:
+    "   Motivo: Electron gerencia identificação PROATIVAMENTE (não aceita solicitações forçadas)",
+  queue_entry_requested:
+    "   Motivo: Sessão já está ativa - backend tem customSessionId vinculado",
+  request_identity_verification:
+    "   Motivo: Backend NÃO DEVE solicitar identificação - Electron gerencia proativamente",
+};
+
+async function handleWebSocketMessage(json) {
+  const handler = WEB_SOCKET_HANDLERS.get(json.type);
+  if (handler) {
+    await handler(json);
+    return;
+  }
+  handleUnclassifiedWebSocketMessage(json);
+}
+
+function handleUnclassifiedWebSocketMessage(json) {
+  if (SKIP_REIDENTIFICATION_EVENTS.has(json.type)) {
+    return;
+  }
+
+  safeLog(
+    `⚠️ [Player-Sessions] Evento '${json.type}' NÃO está na lista de skip - verificando se requer reidentificação...`
+  );
+  checkAndRebindOnSummonerEvent(json.type || "unknown", json);
+}
+
+async function handleLcuRequestMessage(json) {
+  console.log(
+    "[electron] 🎯 [MAIN] LCU REQUEST recebido!",
+    json.id,
+    json.method,
+    json.path
+  );
+  safeLog("ws gateway received lcu_request", json.id, json.method, json.path);
+  try {
+    safeLog("ws gateway calling performLcuRequest for", json.path);
+    const result = await performLcuRequest(
+      json.method || "GET",
+      json.path,
+      json.body
+    );
+    safeLog(
+      "ws gateway performLcuRequest success for",
+      json.path,
+      "result type:",
+      typeof result
+    );
+    const resp = { type: "lcu_response", id: json.id, status: 200, body: result };
+    wsClient.send(JSON.stringify(resp));
+    safeLog("ws gateway sent lcu_response for", json.id);
+  } catch (err) {
+    safeLog("lcu_request handler error", String(err));
+    const resp = { type: "lcu_response", id: json.id, status: 500, error: String(err) };
+    wsClient.send(JSON.stringify(resp));
+    safeLog("ws gateway sent lcu_response error for", json.id);
+  }
+}
+
+async function handleDiscordRequestMessage(json) {
+  safeLog("ws gateway received discord_request", json.id, json.method, json.path);
+  try {
+    const result = await performDiscordRequest(
+      json.method || "GET",
+      json.path,
+      json.body
+    );
+    safeLog(
+      "ws gateway performDiscordRequest success for",
+      json.path,
+      "result type:",
+      typeof result
+    );
+    const resp = {
+      type: "discord_response",
+      id: json.id,
+      status: 200,
+      body: result,
+    };
+    wsClient.send(JSON.stringify(resp));
+    safeLog("ws gateway sent discord_response for", json.id);
+  } catch (err) {
+    safeLog("discord_request handler error", String(err));
+    const resp = {
+      type: "discord_response",
+      id: json.id,
+      status: 500,
+      error: String(err),
+    };
+    wsClient.send(JSON.stringify(resp));
+    safeLog("ws gateway sent discord_response error for", json.id);
+  }
+}
+
+async function handleDiscordStatusMessage() {
+  safeLog("ws gateway received get_discord_status");
+  try {
+    const status = await getDiscordStatus();
+    wsClient.send(JSON.stringify({ type: "discord_status", data: status }));
+    safeLog("ws gateway sent discord_status");
+  } catch (err) {
+    safeLog("get_discord_status error", String(err));
+    wsClient.send(
+      JSON.stringify({
+        type: "discord_status",
+        data: { isConnected: false, error: String(err) },
+      })
+    );
+  }
+}
+
+async function handleDiscordUsersOnlineMessage() {
+  safeLog("ws gateway received get_discord_users_online");
+  try {
+    const users = await getDiscordUsersOnline();
+    wsClient.send(JSON.stringify({ type: "discord_users_online", users }));
+    safeLog("ws gateway sent discord_users_online", users.length, "users");
+  } catch (err) {
+    safeLog("get_discord_users_online error", String(err));
+    wsClient.send(
+      JSON.stringify({
+        type: "discord_users_online",
+        users: [],
+        error: String(err),
+      })
+    );
+  }
+}
+
+async function handleConfirmIdentityMessage(json, isCritical) {
+  const logPrefix = isCritical
+    ? "ws gateway received confirm_identity_critical - ação crítica:"
+    : "ws gateway received confirm_identity";
+  if (isCritical) {
+    safeLog(logPrefix, json.actionType);
+  } else {
+    safeLog(logPrefix);
+  }
+
+  try {
+    const summoner = await performLcuRequest(
+      "GET",
+      "/lol-summoner/v1/current-summoner"
+    );
+    const response = {
+      type: isCritical ? "identity_confirmed_critical" : "identity_confirmed",
+      requestId: json.id,
+      summonerName: `${summoner.gameName}#${summoner.tagLine}`,
+      puuid: summoner.puuid,
+      summonerId: summoner.summonerId,
+      timestamp: Date.now(),
+      ...(isCritical ? { actionType: json.actionType } : {}),
+    };
+    wsClient.send(JSON.stringify(response));
+    safeLog(
+      isCritical
+        ? "✅ [Electron] Identidade CRÍTICA confirmada:"
+        : "✅ [Electron] Identidade confirmada:",
+      response.summonerName,
+      isCritical ? "para ação:" : "",
+      isCritical ? json.actionType : ""
+    );
+  } catch (err) {
+    safeLog(
+      isCritical
+        ? "❌ [Electron] Erro ao confirmar identidade CRÍTICA:"
+        : "❌ [Electron] Erro ao confirmar identidade:",
+      err
+    );
+    wsClient.send(
+      JSON.stringify({
+        type: "identity_confirmation_failed",
+        requestId: json.id,
+        error: "LCU_DISCONNECTED",
+      })
+    );
+  }
+}
+
+function handleSessionMigratedMessage(json) {
+  safeLog(
+    `✅ [Electron] Backend confirmou migração de sessão: ${json.oldSessionId} → ${json.newSessionId}`
+  );
+  if (lastKnownCustomSessionId) {
+    safeLog(`✅ [Electron] Sessão customizada ativa: ${lastKnownCustomSessionId}`);
+  }
+}
+
+function handleSessionMigrationFailedMessage(json) {
+  safeLog(`❌ [Electron] Falha na migração de sessão: ${json.error}`);
+}
+
+function handleActiveSessionsListMessage(json) {
+  safeLog("📋 [Player-Sessions] ===== LISTA DE SESSÕES ATIVAS =====");
+  safeLog("📋 [Player-Sessions] Total de sessões:", json.totalSessions);
+  safeLog("📋 [Player-Sessions] Sessões identificadas:", json.identifiedSessions);
+  safeLog("📋 [Player-Sessions] Sessões locais:", json.localSessions);
+
+  if (json.sessions && json.sessions.length > 0) {
+    safeLog("📋 [Player-Sessions] === DETALHES DAS SESSÕES ===");
+    json.sessions.forEach((session, index) => {
+      safeLog(`📋 [Player-Sessions] Sessão ${index + 1}:`);
+      safeLog(`📋 [Player-Sessions]   - Session ID: ${session.sessionId}`);
+      safeLog(
+        `📋 [Player-Sessions]   - Summoner: ${session.summonerName || "N/A"}`
+      );
+      safeLog(`📋 [Player-Sessions]   - PUUID: ${session.puuid || "N/A"}`);
+      safeLog(
+        `📋 [Player-Sessions]   - Conectado em: ${session.connectedAt || "N/A"}`
+      );
+      safeLog(
+        `📋 [Player-Sessions]   - Última atividade: ${session.lastActivity || "N/A"}`
+      );
+      safeLog(`📋 [Player-Sessions]   - IP: ${session.ip || "N/A"}`);
+      safeLog(
+        `📋 [Player-Sessions]   - User Agent: ${session.userAgent || "N/A"}`
+      );
+    });
+  } else {
+    safeLog("📋 [Player-Sessions] Nenhuma sessão identificada encontrada");
+  }
+  safeLog("📋 [Player-Sessions] ===================================");
+}
+
+function handlePlayerSessionLogsEnabledMessage(json) {
+  safeLog(
+    "✅ [Player-Sessions] [UNIFIED-LOGS] Logs [Player-Sessions] habilitados com sucesso!"
+  );
+  safeLog(`✅ [Player-Sessions] [UNIFIED-LOGS] SessionId: ${json.sessionId}`);
+}
+
+function handlePlayerSessionLogsErrorMessage(json) {
+  safeLog(
+    "❌ [Player-Sessions] [UNIFIED-LOGS] Erro ao habilitar logs unificados:",
+    json.error
+  );
+}
+
+function handleIgnoredIdentityEvent(json) {
+  safeLog(`⚠️ [Player-Sessions] [ELECTRON] Evento IGNORADO: ${json.type}`);
+  const reason = IGNORED_IDENTITY_EVENTS[json.type];
+  if (reason) {
+    safeLog(reason);
+  }
+}
+
+async function handleDraftStartedMessage(json) {
+  safeLog(
+    "🎮 [ELECTRON MAIN] draft_started recebido no wsClient.on('message') - chamando handleDraftStartedEvent"
+  );
+  await handleDraftStartedEvent(json);
+}
+
+function handleQueueStatusMessage(json) {
+  safeLog("📊 [Queue] queue_status recebido:", json);
+  if (mainWindow && mainWindow.webContents) {
+    mainWindow.webContents.send("queue-status", json);
+    safeLog("✅ [Queue] queue_status enviado para frontend via IPC");
+  }
+}
+
+function handleQueueUpdateMessage(json) {
+  safeLog("📊 [Queue] queue_update recebido:", json);
+  if (mainWindow && mainWindow.webContents) {
+    mainWindow.webContents.send("queue-update", json);
+    safeLog("✅ [Queue] queue_update enviado para frontend via IPC");
+  }
+}
+
+function handleBackendConnectionSuccessMessage(json) {
+  safeLog("🔌 [Connection] backend_connection_success recebido:", json);
+  if (mainWindow && mainWindow.webContents) {
+    mainWindow.webContents.send("backend-connection", json);
+    safeLog("✅ [Connection] backend-connection enviado para frontend via IPC");
+  }
+}
+
+function handlePlayerSessionUpdatedMessage(json) {
+  safeLog("🔔 [Session] player_session_updated recebido:", json);
+  if (mainWindow && mainWindow.webContents) {
+    mainWindow.webContents.send("player-session-update", json);
+    safeLog("✅ [Session] player-session-update enviado para frontend via IPC");
+  }
+}
+
+function handleLcuStatusAckMessage(json) {
+  safeLog("🔌 [LCU] lcu_status_ack recebido:", json);
+  if (mainWindow && mainWindow.webContents) {
+    mainWindow.webContents.send("lcu-status", json.data || json);
+  }
+}
+
+function handleLcuConnectedMessage(json) {
+  safeLog("🔌 [LCU] lcu_connected recebido:", json);
+  if (mainWindow && mainWindow.webContents) {
+    mainWindow.webContents.send("lcu-connected", json.summoner || json.data || json);
+    mainWindow.webContents.send("lcu-status", {
+      isConnected: true,
+      summoner: json.summoner || json.data || json,
+      gameflowPhase: json.gameflowPhase || json.phase,
+    });
+  }
+}
+
+function handleLcuDisconnectedMessage(json) {
+  safeLog("🔌 [LCU] lcu_disconnected recebido:", json);
+  if (mainWindow && mainWindow.webContents) {
+    mainWindow.webContents.send("lcu-disconnected");
+    mainWindow.webContents.send("lcu-status", {
+      isConnected: false,
+      summoner: null,
+    });
+  }
+}
+
+function handleLcuSummonerUpdatedMessage(json) {
+  safeLog("🔌 [LCU] lcu_summoner_updated recebido:", json);
+  if (mainWindow && mainWindow.webContents) {
+    mainWindow.webContents.send("lcu-status", {
+      isConnected: true,
+      summoner: json.summoner || json.data || json,
+      gameflowPhase: json.gameflowPhase || json.phase,
+    });
+  }
+}
+
+function handleSessionSyncStatusMessage(json) {
+  handleSessionSyncStatus(json);
+}
+
+function handleSessionSyncConfirmedMessage(json) {
+  safeLog("✅ [Session Sync] Backend confirmou sincronização:", json.data);
+}
+
+function handleDeprecatedQueueEntryRequestMessage() {
+  safeLog(
+    "⚠️ [Player-Sessions] [ELECTRON] Evento DEPRECIADO: queue_entry_request - IGNORANDO"
+  );
+}
+
+const WEB_SOCKET_HANDLERS = new Map([
+  ["lcu_request", handleLcuRequestMessage],
+  ["discord_request", handleDiscordRequestMessage],
+  ["get_discord_status", handleDiscordStatusMessage],
+  ["get_discord_users_online", handleDiscordUsersOnlineMessage],
+  ["confirm_identity", (json) => handleConfirmIdentityMessage(json, false)],
+  ["confirm_identity_critical", (json) => handleConfirmIdentityMessage(json, true)],
+  ["session_migrated", handleSessionMigratedMessage],
+  ["session_migration_failed", handleSessionMigrationFailedMessage],
+  ["active_sessions_list", handleActiveSessionsListMessage],
+  ["player_session_log", (json) => displayUnifiedLog(json)],
+  ["player_session_logs_enabled", handlePlayerSessionLogsEnabledMessage],
+  ["player_session_logs_error", handlePlayerSessionLogsErrorMessage],
+  ["request_identity_confirmation", handleIgnoredIdentityEvent],
+  ["queue_entry_requested", handleIgnoredIdentityEvent],
+  ["request_identity_verification", handleIgnoredIdentityEvent],
+  ["match_found", handleMatchFoundEvent],
+  ["draft_started", handleDraftStartedMessage],
+  ["draft_starting", handleDraftStartedEvent],
+  ["game_in_progress", handleGameInProgressEvent],
+  ["match_cancelled", handleMatchCancelledEvent],
+  ["acceptance_timer", handleAcceptanceTimerEvent],
+  ["acceptance_progress", handleAcceptanceProgressEvent],
+  ["reconnect_check", handleReconnectCheckEvent],
+  ["restore_active_match", handleRestoreActiveMatchEvent],
+  ["draft_timer", handleDraftTimerEvent],
+  ["draft_update", handleDraftUpdateEvent],
+  ["draft_updated", handleDraftUpdatedEvent],
+  ["pick_champion", handlePickChampionEvent],
+  ["ban_champion", handleBanChampionEvent],
+  ["draft_confirmed", handleDraftConfirmedEvent],
+  ["draft_confirmation_update", handleDraftConfirmationUpdateEvent],
+  ["game_started", handleGameStartedEvent],
+  ["winner_modal", handleWinnerModalEvent],
+  ["vote_winner", handleVoteWinnerEvent],
+  ["match_vote_progress", handleMatchVoteProgressEvent],
+  ["match_vote_update", handleMatchVoteUpdateEvent],
+  ["spectator_muted", handleSpectatorMutedEvent],
+  ["spectator_unmuted", handleSpectatorUnmutedEvent],
+  ["draft_cancelled", handleDraftCancelledEvent],
+  ["game_cancelled", handleGameCancelledEvent],
+  ["queue_status", handleQueueStatusMessage],
+  ["queue_update", handleQueueUpdateMessage],
+  ["backend_connection_success", handleBackendConnectionSuccessMessage],
+  ["player_session_updated", handlePlayerSessionUpdatedMessage],
+  ["lcu_status_ack", handleLcuStatusAckMessage],
+  ["lcu_connected", handleLcuConnectedMessage],
+  ["lcu_disconnected", handleLcuDisconnectedMessage],
+  ["lcu_summoner_updated", handleLcuSummonerUpdatedMessage],
+  ["session_sync_status", handleSessionSyncStatusMessage],
+  ["session_sync_confirmed", handleSessionSyncConfirmedMessage],
+  ["queue_entry_request", handleDeprecatedQueueEntryRequestMessage],
+]);
 
 // shared ws client reference and last identify from renderer
 let wsClient = null;
@@ -1980,7 +2063,7 @@ function checkSummonerMention(data) {
 
   try {
     // ✅ CORREÇÃO: Verificar campos ESPECÍFICOS que indicam que o evento é para este jogador
-    // NÃO fazer busca genérica em todo o JSON (causa falsos positivos)
+    // NÃO fazer busca genérica no JSON inteiro (causa falsos positivos)
     
     // 1. Verificar se há campo "summonerName" ou "playerId" no nível raiz
     if (data.summonerName || data.playerId || data.targetPlayer) {
@@ -2000,6 +2083,7 @@ function checkSummonerMention(data) {
     // (evita falsos positivos em listas de jogadores)
     return false;
   } catch (error) {
+    logInternalError("checkSummonerMention failed", error);
     return false;
   }
 }
@@ -2095,27 +2179,8 @@ async function handleMatchFoundEvent(json) {
 
     // ✅ LOG detalhado dos jogadores na partida
     const data = json.data || json;
-    if (data.team1 && Array.isArray(data.team1)) {
-      safeLog("🎯 [session-match-found] Team 1:");
-      data.team1.forEach((player, index) => {
-        safeLog(
-          `🎯 [session-match-found]   [${index}] ${
-            player.summonerName || player.name || "UNKNOWN"
-          }`
-        );
-      });
-    }
-
-    if (data.team2 && Array.isArray(data.team2)) {
-      safeLog("🎯 [session-match-found] Team 2:");
-      data.team2.forEach((player, index) => {
-        safeLog(
-          `🎯 [session-match-found]   [${index}] ${
-            player.summonerName || player.name || "UNKNOWN"
-          }`
-        );
-      });
-    }
+    logTeamPlayers("🎯 [session-match-found] Team 1:", data.team1);
+    logTeamPlayers("🎯 [session-match-found] Team 2:", data.team2);
 
     safeLog(
       "🎯 [session-match-found] ================================================"
@@ -2123,26 +2188,10 @@ async function handleMatchFoundEvent(json) {
 
     // ✅ ENVIAR para o frontend via IPC
     if (mainWindow && !mainWindow.isDestroyed()) {
-      let frontendData = { ...(json.data || json) };
-
-      // Garantir matchId
-      if (!frontendData.matchId && json.data?.matchId) {
-        frontendData.matchId = json.data.matchId;
-      }
-      if (!frontendData.matchId && json.matchId) {
-        frontendData.matchId = json.matchId;
-      }
-
-      // Garantir team1/team2 com base em teams
-      if (frontendData.teams && (frontendData.teams.blue || frontendData.teams.red)) {
-        frontendData.team1 =
-          frontendData.team1 || frontendData.teams.blue?.players || [];
-        frontendData.team2 =
-          frontendData.team2 || frontendData.teams.red?.players || [];
-      }
-
-      mainWindow.webContents.send("match-found", frontendData);
-      safeLog(
+      const frontendData = buildMatchFoundFrontendData(json);
+      sendToRenderer(
+        "match-found",
+        frontendData,
         "🎯 [session-match-found] ✅ Match_found enviado para o frontend via IPC"
       );
     } else {
@@ -2182,39 +2231,13 @@ async function isMatchFoundForThisPlayer(json, currentSummoner) {
     return false;
   }
 
-  const currentNormalized = currentSummoner.toLowerCase().trim();
+  const currentNormalized = normalizeSummonerName(currentSummoner);
 
-  // Verificar em team1
-  if (json.team1 && Array.isArray(json.team1)) {
-    for (const player of json.team1) {
-      const playerName = player.summonerName || player.name;
-      if (playerName && playerName.toLowerCase().trim() === currentNormalized) {
-        return true;
-      }
-    }
-  }
-
-  // Verificar em team2
-  if (json.team2 && Array.isArray(json.team2)) {
-    for (const player of json.team2) {
-      const playerName = player.summonerName || player.name;
-      if (playerName && playerName.toLowerCase().trim() === currentNormalized) {
-        return true;
-      }
-    }
-  }
-
-  // Verificar em players (fallback)
-  if (json.players && Array.isArray(json.players)) {
-    for (const player of json.players) {
-      const playerName = player.summonerName || player.name;
-      if (playerName && playerName.toLowerCase().trim() === currentNormalized) {
-        return true;
-      }
-    }
-  }
-
-  return false;
+  return (
+    isPlayerInList(json.team1, currentNormalized) ||
+    isPlayerInList(json.team2, currentNormalized) ||
+    isPlayerInList(json.players, currentNormalized)
+  );
 }
 
 // ✅ NOVO: Verificar se draft_starting é para este jogador (estrutura específica)
@@ -2224,81 +2247,31 @@ async function isDraftForThisPlayer(json, currentSummoner) {
     return false;
   }
 
-  const currentNormalized = currentSummoner.toLowerCase().trim();
+  const currentNormalized = normalizeSummonerName(currentSummoner);
   safeLog(`🎮 [isDraftForThisPlayer] Buscando jogador: ${currentNormalized}`);
   safeLog(`🎮 [isDraftForThisPlayer] JSON tem teams:`, !!json.teams);
   safeLog(`🎮 [isDraftForThisPlayer] JSON tem team1:`, !!json.team1);
   safeLog(`🎮 [isDraftForThisPlayer] JSON tem team2:`, !!json.team2);
 
   // ✅ PRIORIDADE 1: Verificar em teams.blue.players e teams.red.players
-  if (json.teams) {
-    safeLog(
-      `🎮 [isDraftForThisPlayer] Teams structure:`,
-      Object.keys(json.teams)
-    );
-    if (json.teams.blue && json.teams.blue.players) {
-      safeLog(
-        `🎮 [isDraftForThisPlayer] Blue players count:`,
-        json.teams.blue.players.length
-      );
-      for (const player of json.teams.blue.players) {
-        const playerName = player.summonerName || player.gameName;
-        safeLog(`🎮 [isDraftForThisPlayer] Checking player: ${playerName}`);
-        if (
-          playerName &&
-          playerName.toLowerCase().trim() === currentNormalized
-        ) {
-          safeLog(
-            `🎮 [draft-started] ✅ Jogador encontrado em teams.blue: ${playerName}`
-          );
-          return true;
-        }
-      }
-    }
-    if (json.teams.red && json.teams.red.players) {
-      safeLog(
-        `🎮 [isDraftForThisPlayer] Red players count:`,
-        json.teams.red.players.length
-      );
-      for (const player of json.teams.red.players) {
-        const playerName = player.summonerName || player.gameName;
-        safeLog(`🎮 [isDraftForThisPlayer] Checking player: ${playerName}`);
-        if (
-          playerName &&
-          playerName.toLowerCase().trim() === currentNormalized
-        ) {
-          safeLog(
-            `🎮 [draft-started] ✅ Jogador encontrado em teams.red: ${playerName}`
-          );
-          return true;
-        }
-      }
-    }
+  if (findPlayerInTeams(json.teams, currentNormalized, "🎮 [isDraftForThisPlayer]")) {
+    return true;
   }
 
   // ✅ PRIORIDADE 2: Verificar em team1 e team2 (compatibilidade)
-  if (json.team1 && Array.isArray(json.team1)) {
-    for (const player of json.team1) {
-      const playerName = player.summonerName || player.gameName || player.name;
-      if (playerName && playerName.toLowerCase().trim() === currentNormalized) {
-        safeLog(
-          `🎮 [draft-started] ✅ Jogador encontrado em team1: ${playerName}`
-        );
-        return true;
-      }
-    }
-  }
-
-  if (json.team2 && Array.isArray(json.team2)) {
-    for (const player of json.team2) {
-      const playerName = player.summonerName || player.gameName || player.name;
-      if (playerName && playerName.toLowerCase().trim() === currentNormalized) {
-        safeLog(
-          `🎮 [draft-started] ✅ Jogador encontrado em team2: ${playerName}`
-        );
-        return true;
-      }
-    }
+  if (
+    isPlayerInList(
+      json.team1,
+      currentNormalized,
+      "🎮 [draft-started] ✅ Jogador encontrado em team1:"
+    ) ||
+    isPlayerInList(
+      json.team2,
+      currentNormalized,
+      "🎮 [draft-started] ✅ Jogador encontrado em team2:"
+    )
+  ) {
+    return true;
   }
 
   safeLog(
@@ -2337,54 +2310,14 @@ async function handleDraftStartedEvent(json) {
       json.data ? Object.keys(json.data) : "NO DATA"
     );
 
-    let draftData = json.data || json;
+    const draftData = getDraftDataFromEvent(json);
     safeLog("🎮 [draft-started] draftData type:", typeof draftData);
     safeLog("🎮 [draft-started] draftData tem teams:", !!draftData.teams);
     safeLog("🎮 [draft-started] draftData.matchId:", draftData.matchId);
     safeLog("🎮 [draft-started] json.matchId:", json.matchId);
 
-    // ✅ CORREÇÃO: Se matchId não está em draftData, buscar em json
-    if (!draftData.matchId && json.matchId) {
-      // Fazer cópia para não modificar json.data diretamente
-      draftData = { ...draftData, matchId: json.matchId };
-      safeLog("🎮 [draft-started] matchId adicionado do json:", json.matchId);
-    }
-
     // ✅ DIAGNÓSTICO: Verificar se há dados de times no JSON
-    if (draftData.team1) {
-      safeLog(
-        "🎮 [draft-started] Team1 players:",
-        draftData.team1.map((p) => p.summonerName || p.gameName || p).join(", ")
-      );
-    }
-    if (draftData.team2) {
-      safeLog(
-        "🎮 [draft-started] Team2 players:",
-        draftData.team2.map((p) => p.summonerName || p.gameName || p).join(", ")
-      );
-    }
-    if (draftData.teams) {
-      safeLog(
-        "🎮 [draft-started] Teams structure:",
-        Object.keys(draftData.teams)
-      );
-      if (draftData.teams.blue && draftData.teams.blue.players) {
-        safeLog(
-          "🎮 [draft-started] Blue players:",
-          draftData.teams.blue.players
-            .map((p) => p.summonerName || p.gameName)
-            .join(", ")
-        );
-      }
-      if (draftData.teams.red && draftData.teams.red.players) {
-        safeLog(
-          "🎮 [draft-started] Red players:",
-          draftData.teams.red.players
-            .map((p) => p.summonerName || p.gameName)
-            .join(", ")
-        );
-      }
-    }
+    logDraftTeams(draftData);
 
     // ✅ DIAGNÓSTICO CRÍTICO: Ver exatamente o que será passado para validação
     safeLog(
@@ -2418,48 +2351,15 @@ async function handleDraftStartedEvent(json) {
 
     if (mainWindow && !mainWindow.isDestroyed()) {
       // ✅ CORREÇÃO CRÍTICA: Converter teams.blue/teams.red para team1/team2
-      let frontendData = { ...draftData };
-
-      // Se o backend enviou teams.blue e teams.red, converter para team1 e team2
-      if (
-        frontendData.teams &&
-        (frontendData.teams.blue || frontendData.teams.red)
-      ) {
-        safeLog(
-          "🔄 [draft-started] Convertendo teams.blue/red para team1/team2"
-        );
-
-        frontendData.team1 =
-          frontendData.team1 || frontendData.teams.blue.players || [];
-        frontendData.team2 =
-          frontendData.team2 || frontendData.teams.red.players || [];
-
-        safeLog(
-          `🔄 [draft-started] Team1 length: ${frontendData.team1.length}`
-        );
-        safeLog(
-          `🔄 [draft-started] Team2 length: ${frontendData.team2.length}`
-        );
-
-        // ✅ CRÍTICO: Também passar a estrutura teams para compatibilidade
-        if (
-          !frontendData.teams ||
-          !frontendData.teams.blue ||
-          !frontendData.teams.red
-        ) {
-          frontendData.teams = {
-            blue: { players: frontendData.team1 },
-            red: { players: frontendData.team2 },
-          };
-        }
-      }
+      const frontendData = normalizeDraftFrontendData(draftData);
 
       // ✅ CORREÇÃO: Detectar tipo de evento e enviar o correto
       const eventType =
         json.type === "draft_starting" ? "draft-starting" : "draft-started";
       // ✅ CORREÇÃO: Enviar draftData completo (já com matchId)
-      mainWindow.webContents.send(eventType, frontendData);
-      safeLog(
+      sendToRenderer(
+        eventType,
+        frontendData,
         `🎮 [draft-started] ✅ ${eventType} enviado para o frontend via IPC`
       );
       safeLog(
@@ -2484,76 +2384,37 @@ async function isGameInProgressForThisPlayer(json, currentSummoner) {
     return false;
   }
 
-  const currentNormalized = currentSummoner.toLowerCase().trim();
+  const currentNormalized = normalizeSummonerName(currentSummoner);
+  const { team1, team2, source } = resolveGameTeamsPayload(json);
 
-  // ✅ CORREÇÃO: Verificar diferentes estruturas de dados
-  let team1, team2;
-
-  // Estrutura 1: json.gameData.team1/team2 (enviado pelo backend dentro de data)
-  if (json.gameData && (json.gameData.team1 || json.gameData.team2)) {
-    team1 = json.gameData.team1;
-    team2 = json.gameData.team2;
-    safeLog("🔍 [game-in-progress] Usando estrutura gameData.team1/team2");
-  }
-  // Estrutura 2: json.data.gameData.team1/team2 (camada extra de data)
-  else if (json.data && json.data.gameData) {
-    team1 = json.data.gameData.team1;
-    team2 = json.data.gameData.team2;
-    safeLog("🔍 [game-in-progress] Usando estrutura data.gameData.team1/team2");
-  }
-  // Estrutura 3: json.team1/team2 (direta)
-  else if (json.team1 || json.team2) {
-    team1 = json.team1;
-    team2 = json.team2;
-    safeLog("🔍 [game-in-progress] Usando estrutura direta team1/team2");
-  }
-  // Estrutura 4: json.teams.blue/red.players
-  else if (json.teams && json.teams.blue && json.teams.red) {
-    // Converter teams para team1/team2
-    team1 = json.teams.blue.players || [];
-    team2 = json.teams.red.players || [];
-    safeLog("🔍 [game-in-progress] Usando estrutura teams.blue/red.players");
-  } else {
+  if (source === "unknown") {
     safeLog("⚠️ [game-in-progress] Nenhuma estrutura de times encontrada");
-    safeLog("🔍 [game-in-progress] DEBUG - Estrutura do JSON:", JSON.stringify(Object.keys(json)));
+    safeLog(
+      "🔍 [game-in-progress] DEBUG - Estrutura do JSON:",
+      JSON.stringify(Object.keys(json))
+    );
+  } else {
+    safeLog(`🔍 [game-in-progress] Usando estrutura ${source}`);
   }
 
-  // ✅ PRIORIDADE 1: Verificar em team1 e team2
-  if (team1 && Array.isArray(team1)) {
-    for (const player of team1) {
-      const playerName = player.summonerName || player.gameName || player.name;
-      if (playerName && playerName.toLowerCase().trim() === currentNormalized) {
-        safeLog(
-          `🏁 [game-in-progress] ✅ Jogador encontrado em team1: ${playerName}`
-        );
-        return true;
-      }
-    }
-  }
-
-  if (team2 && Array.isArray(team2)) {
-    for (const player of team2) {
-      const playerName = player.summonerName || player.gameName || player.name;
-      if (playerName && playerName.toLowerCase().trim() === currentNormalized) {
-        safeLog(
-          `🏁 [game-in-progress] ✅ Jogador encontrado em team2: ${playerName}`
-        );
-        return true;
-      }
-    }
-  }
-
-  // ✅ PRIORIDADE 2: Verificar em players (fallback)
-  if (json.players && Array.isArray(json.players)) {
-    for (const player of json.players) {
-      const playerName = player.summonerName || player.gameName || player.name;
-      if (playerName && playerName.toLowerCase().trim() === currentNormalized) {
-        safeLog(
-          `🏁 [game-in-progress] ✅ Jogador encontrado em players: ${playerName}`
-        );
-        return true;
-      }
-    }
+  if (
+    isPlayerInList(
+      team1,
+      currentNormalized,
+      "🏁 [game-in-progress] ✅ Jogador encontrado em team1:"
+    ) ||
+    isPlayerInList(
+      team2,
+      currentNormalized,
+      "🏁 [game-in-progress] ✅ Jogador encontrado em team2:"
+    ) ||
+    isPlayerInList(
+      json.players,
+      currentNormalized,
+      "🏁 [game-in-progress] ✅ Jogador encontrado em players:"
+    )
+  ) {
+    return true;
   }
 
   safeLog(
@@ -2569,31 +2430,21 @@ async function isWinnerModalForThisPlayer(json, currentSummoner) {
     return false;
   }
 
-  const currentNormalized = currentSummoner.toLowerCase().trim();
+  const currentNormalized = normalizeSummonerName(currentSummoner);
 
-  // ✅ Verificar se é jogador da partida
-  if (json.team1 && Array.isArray(json.team1)) {
-    for (const player of json.team1) {
-      const playerName = player.summonerName || player.gameName || player.name;
-      if (playerName && playerName.toLowerCase().trim() === currentNormalized) {
-        safeLog(
-          `🏆 [winner-modal] ✅ Jogador encontrado em team1: ${playerName}`
-        );
-        return true;
-      }
-    }
-  }
-
-  if (json.team2 && Array.isArray(json.team2)) {
-    for (const player of json.team2) {
-      const playerName = player.summonerName || player.gameName || player.name;
-      if (playerName && playerName.toLowerCase().trim() === currentNormalized) {
-        safeLog(
-          `🏆 [winner-modal] ✅ Jogador encontrado em team2: ${playerName}`
-        );
-        return true;
-      }
-    }
+  if (
+    isPlayerInList(
+      json.team1,
+      currentNormalized,
+      "🏆 [winner-modal] ✅ Jogador encontrado em team1:"
+    ) ||
+    isPlayerInList(
+      json.team2,
+      currentNormalized,
+      "🏆 [winner-modal] ✅ Jogador encontrado em team2:"
+    )
+  ) {
+    return true;
   }
 
   safeLog(
@@ -2609,31 +2460,21 @@ async function isVoteWinnerForThisPlayer(json, currentSummoner) {
     return false;
   }
 
-  const currentNormalized = currentSummoner.toLowerCase().trim();
+  const currentNormalized = normalizeSummonerName(currentSummoner);
 
-  // ✅ Verificar se é jogador da partida (mesma lógica do winner_modal)
-  if (json.team1 && Array.isArray(json.team1)) {
-    for (const player of json.team1) {
-      const playerName = player.summonerName || player.gameName || player.name;
-      if (playerName && playerName.toLowerCase().trim() === currentNormalized) {
-        safeLog(
-          `🗳️ [vote-winner] ✅ Jogador encontrado em team1: ${playerName}`
-        );
-        return true;
-      }
-    }
-  }
-
-  if (json.team2 && Array.isArray(json.team2)) {
-    for (const player of json.team2) {
-      const playerName = player.summonerName || player.gameName || player.name;
-      if (playerName && playerName.toLowerCase().trim() === currentNormalized) {
-        safeLog(
-          `🗳️ [vote-winner] ✅ Jogador encontrado em team2: ${playerName}`
-        );
-        return true;
-      }
-    }
+  if (
+    isPlayerInList(
+      json.team1,
+      currentNormalized,
+      "🗳️ [vote-winner] ✅ Jogador encontrado em team1:"
+    ) ||
+    isPlayerInList(
+      json.team2,
+      currentNormalized,
+      "🗳️ [vote-winner] ✅ Jogador encontrado em team2:"
+    )
+  ) {
+    return true;
   }
 
   safeLog(
@@ -2649,7 +2490,7 @@ async function isSpectatorEventForThisPlayer(json, currentSummoner) {
     return false;
   }
 
-  const currentNormalized = currentSummoner.toLowerCase().trim();
+  const currentNormalized = normalizeSummonerName(currentSummoner);
 
   // ✅ Verificar se é o espectador mencionado no evento
   if (json.spectator) {
@@ -2663,24 +2504,19 @@ async function isSpectatorEventForThisPlayer(json, currentSummoner) {
   }
 
   // ✅ Verificar se é jogador da partida (para notificações)
-  if (json.team1 && Array.isArray(json.team1)) {
-    for (const player of json.team1) {
-      const playerName = player.summonerName || player.gameName || player.name;
-      if (playerName && playerName.toLowerCase().trim() === currentNormalized) {
-        safeLog(`👁️ [spectator] ✅ Jogador encontrado em team1: ${playerName}`);
-        return true;
-      }
-    }
-  }
-
-  if (json.team2 && Array.isArray(json.team2)) {
-    for (const player of json.team2) {
-      const playerName = player.summonerName || player.gameName || player.name;
-      if (playerName && playerName.toLowerCase().trim() === currentNormalized) {
-        safeLog(`👁️ [spectator] ✅ Jogador encontrado em team2: ${playerName}`);
-        return true;
-      }
-    }
+  if (
+    isPlayerInList(
+      json.team1,
+      currentNormalized,
+      "👁️ [spectator] ✅ Jogador encontrado em team1:"
+    ) ||
+    isPlayerInList(
+      json.team2,
+      currentNormalized,
+      "👁️ [spectator] ✅ Jogador encontrado em team2:"
+    )
+  ) {
+    return true;
   }
 
   safeLog(
@@ -2730,39 +2566,6 @@ async function handleGameInProgressEvent(json) {
     }
   } catch (error) {
     safeLog("❌ [game-in-progress] Erro ao processar game_in_progress:", error);
-  }
-}
-
-// ✅ NOVO: Handler para match_cancelled
-async function handleMatchCancelledEvent(json) {
-  try {
-    safeLog(
-      "❌ [match-cancelled] ===== MATCH_CANCELLED RECEBIDO NO ELECTRON ====="
-    );
-    safeLog("❌ [match-cancelled] MatchId:", json.data?.matchId);
-    safeLog("❌ [match-cancelled] Reason:", json.data?.reason);
-    safeLog("❌ [match-cancelled] Timestamp:", json.timestamp);
-
-    const currentSummoner = await getCurrentSummonerFromLCU();
-    safeLog(
-      "❌ [match-cancelled] Current summoner:",
-      currentSummoner || "UNKNOWN"
-    );
-
-    // ✅ MATCH_CANCELLED é sempre relevante se o jogador está em uma partida
-    safeLog("❌ [match-cancelled] ✅ Match_cancelled processado!");
-    safeLog(
-      "❌ [match-cancelled] ================================================"
-    );
-
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.send("match-cancelled", json);
-      safeLog(
-        "❌ [match-cancelled] ✅ Match_cancelled enviado para o frontend via IPC"
-      );
-    }
-  } catch (error) {
-    safeLog("❌ [match-cancelled] Erro ao processar match_cancelled:", error);
   }
 }
 
@@ -4058,10 +3861,7 @@ async function identifyPlayerToBackend(lockfileInfo) {
 
     // 2. Construir customSessionId
     const fullName = `${summoner.gameName}#${summoner.tagLine}`;
-    const customSessionId = `player_${fullName
-      .replace("#", "_")
-      .replace(/[^a-zA-Z0-9_]/g, "_")
-      .toLowerCase()}`;
+    const customSessionId = buildCustomSessionId(fullName);
 
     // ✅ NOVO: Verificar se já identificamos recentemente COM MESMA SESSION
     const now = Date.now();
@@ -4215,7 +4015,6 @@ function startIdentityMonitor() {
 
       if (summoner && summoner.puuid !== lastKnownPuuid) {
         // 🚨 SUMMONER MUDOU!
-        const oldSummoner = lastKnownSummoner;
         const oldCustomSessionId = lastKnownCustomSessionId;
 
         safeLog(
@@ -4230,10 +4029,7 @@ function startIdentityMonitor() {
         lastKnownSummoner = `${summoner.gameName}#${summoner.tagLine}`;
 
         // ✅ NOVO: Criar novo sessionId customizado para o novo jogador
-        const newCustomSessionId = `player_${lastKnownSummoner
-          .replace("#", "_")
-          .replace(/[^a-zA-Z0-9_]/g, "_")
-          .toLowerCase()}`;
+        const newCustomSessionId = buildCustomSessionId(lastKnownSummoner);
 
         lastKnownCustomSessionId = newCustomSessionId;
 
@@ -4256,6 +4052,7 @@ function startIdentityMonitor() {
         }, 2000);
       }
     } catch (e) {
+      logInternalError("identity monitor failed", e);
       // LCU desconectado ou erro
       if (lastKnownPuuid !== null) {
         safeLog("⚠️ [Electron] LCU desconectado, limpando identificação");
@@ -4338,7 +4135,6 @@ function handleSessionSyncStatus(data) {
       issues,
       actualCustomSessionId,
       actualSummonerName,
-      randomSessionId,
     } = data;
 
     if (isSynced) {
@@ -4417,7 +4213,7 @@ function startHeartbeat() {
         `💓 [Heartbeat] Enviado: ${lastKnownSummoner} (${lastKnownCustomSessionId})`
       );
     } catch (error) {
-      // Não logar erro para não poluir logs (heartbeat é opcional)
+      logInternalError("heartbeat send failed", error);
     }
   }, HEARTBEAT_INTERVAL_MS);
 
@@ -4575,10 +4371,11 @@ function displayUnifiedLog(logData) {
 
       // ✅ NOVO: Também exibir no console do DevTools se estiver aberto
       if (mainWindow && mainWindow.webContents) {
+        const escapedLogMessage = logMessage.replaceAll("'", String.raw`\'`);
         mainWindow.webContents
           .executeJavaScript(
             `
-          console.log('${logMessage.replace(/'/g, "\\'")}');
+          console.log('${escapedLogMessage}');
         `
           )
           .catch((err) => {
@@ -4688,7 +4485,7 @@ ipcMain.handle("storage:savePlayerData", async (_evt, summonerName, data) => {
     }
 
     // Sanitizar nome do arquivo (remover caracteres inválidos)
-    const safeName = summonerName.replace(/[^a-zA-Z0-9#-]/g, "_");
+    const safeName = summonerName.replaceAll(/[^a-zA-Z0-9#-]/g, "_");
     const filePath = path.join(storageDir, `${safeName}.json`);
 
     // Salvar dados
@@ -4706,7 +4503,7 @@ ipcMain.handle("storage:loadPlayerData", async (_evt, summonerName) => {
   try {
     const userDataPath = app.getPath("userData");
     const storageDir = path.join(userDataPath, "player-cache");
-    const safeName = summonerName.replace(/[^a-zA-Z0-9#-]/g, "_");
+    const safeName = summonerName.replaceAll(/[^a-zA-Z0-9#-]/g, "_");
     const filePath = path.join(storageDir, `${safeName}.json`);
 
     if (!fs.existsSync(filePath)) {
@@ -4729,7 +4526,7 @@ ipcMain.handle("storage:clearPlayerData", async (_evt, summonerName) => {
   try {
     const userDataPath = app.getPath("userData");
     const storageDir = path.join(userDataPath, "player-cache");
-    const safeName = summonerName.replace(/[^a-zA-Z0-9#-]/g, "_");
+    const safeName = summonerName.replaceAll(/[^a-zA-Z0-9#-]/g, "_");
     const filePath = path.join(storageDir, `${safeName}.json`);
 
     if (fs.existsSync(filePath)) {
@@ -4756,7 +4553,7 @@ ipcMain.handle("storage:listPlayers", async (_evt) => {
     const files = fs.readdirSync(storageDir);
     const players = files
       .filter((f) => f.endsWith(".json"))
-      .map((f) => f.replace(".json", "").replace(/_/g, " ")); // Reverter sanitização
+      .map((f) => f.replaceAll(".json", "").replaceAll(/_/g, " ")); // Reverter sanitização
 
     safeLog(`📋 [Storage] ${players.length} jogadores encontrados no cache`);
     return players;

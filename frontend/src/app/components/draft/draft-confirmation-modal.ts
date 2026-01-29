@@ -1371,7 +1371,7 @@ export class DraftConfirmationModalComponent implements OnInit, OnDestroy {
     }
 
     // ✅ PASSO 1: Buscar dados do jogador LOGADO via LCU (Electron Gateway)
-    const electronAPI = (window as any).electronAPI;
+    const electronAPI = (globalThis.window as any).electronAPI;
     if (!electronAPI || !electronAPI.lcu || !electronAPI.lcu.getCurrentSummoner) {
       console.error('❌ [EDITAR MEU PICK] Electron API não disponível');
       logConfirmationModal('❌ [startEditingCurrentPlayer] Electron API não disponível');
@@ -1609,8 +1609,8 @@ export class DraftConfirmationModalComponent implements OnInit, OnDestroy {
    * Identifica o usuário atual via LCU
    */
   private identifyCurrentUser(): void {
-    // Tentar obter dados do usuário atual do window.appComponent
-    const appComponent = (window as any).appComponent;
+    // Tentar obter dados do usuário atual do globalThis.window.appComponent
+    const appComponent = (globalThis.window as any).appComponent;
     if (appComponent?.currentPlayer) {
       const currentUser = appComponent.currentPlayer;
       logConfirmationModal('🔍 [ConfirmationModal] Usuário atual identificado via LCU:', {

@@ -97,18 +97,18 @@ export class ElectronEventsService {
       console.log('🎮 [ElectronEvents] Inicializando listeners do Electron...');
 
       // ✅ Verificar se os métodos de eventos estão disponíveis
-      if (window.electronAPI?.onMatchFound && typeof window.electronAPI.onMatchFound === 'function') {
+      if (globalThis.window.electronAPI?.onMatchFound && typeof globalThis.window.electronAPI.onMatchFound === 'function') {
         console.log('✅ [ElectronEvents] Métodos de eventos disponíveis, configurando listeners...');
 
         // ✅ MATCH_FOUND: Partida encontrada - mostrar modal de aceitar/recusar
-        window.electronAPI.onMatchFound((event: any, data: any) => {
+        globalThis.window.electronAPI.onMatchFound((event: any, data: any) => {
           console.log('🎯 [ElectronEvents] match-found recebido:', data);
           // ✅ SIGNALS FIX: Criar nova referência para evitar mutação
           this.matchFound.set({ ...data });
         });
 
         // ✅ DRAFT_STARTING: Draft iniciando (evento do backend)
-        window.electronAPI.onDraftStarting((event: any, data: any) => {
+        globalThis.window.electronAPI.onDraftStarting((event: any, data: any) => {
           console.log('🎯 [ElectronEvents] draft-starting recebido:', data);
           console.log('🎯 [ElectronEvents] MatchId:', data.matchId);
           console.log('🎯 [ElectronEvents] Teams:', data.teams);
@@ -119,7 +119,7 @@ export class ElectronEventsService {
         });
 
         // ✅ DRAFT_STARTED: Draft iniciado - ir para tela de draft
-        window.electronAPI.onDraftStarted((event: any, data: any) => {
+        globalThis.window.electronAPI.onDraftStarted((event: any, data: any) => {
           console.log('🎯 [ElectronEvents] draft-started recebido:', data);
           console.log('🎯 [ElectronEvents] MatchId:', data.matchId);
           console.log('🎯 [ElectronEvents] Teams:', data.teams);
@@ -130,155 +130,155 @@ export class ElectronEventsService {
         });
 
         // ✅ GAME_IN_PROGRESS: Partida em andamento - ir para tela de jogo
-        window.electronAPI.onGameInProgress((event: any, data: any) => {
+        globalThis.window.electronAPI.onGameInProgress((event: any, data: any) => {
           console.log('🎯 [ElectronEvents] game-in-progress recebido:', data);
           // ✅ SIGNALS FIX: Criar nova referência para evitar mutação
           this.gameInProgress.set({ ...data });
         });
 
         // ✅ MATCH_CANCELLED: Partida cancelada - voltar para fila
-        window.electronAPI.onMatchCancelled((event: any, data: any) => {
+        globalThis.window.electronAPI.onMatchCancelled((event: any, data: any) => {
           console.log('🎯 [ElectronEvents] match-cancelled recebido:', data);
           // ✅ SIGNALS FIX: Criar nova referência para evitar mutação
           this.matchCancelled.set({ ...data });
         });
 
         // ✅ DRAFT_CANCELLED: Draft cancelado - voltar para fila
-        window.electronAPI.onDraftCancelled((event: any, data: any) => {
+        globalThis.window.electronAPI.onDraftCancelled((event: any, data: any) => {
           console.log('🎯 [ElectronEvents] draft-cancelled recebido:', data);
           // ✅ SIGNALS FIX: Criar nova referência para evitar mutação
           this.draftCancelled.set({ ...data });
         });
 
         // ✅ GAME_CANCELLED: Jogo cancelado - voltar para fila
-        window.electronAPI.onGameCancelled((event: any, data: any) => {
+        globalThis.window.electronAPI.onGameCancelled((event: any, data: any) => {
           console.log('🎯 [ElectronEvents] game-cancelled recebido:', data);
           // ✅ SIGNALS FIX: Criar nova referência para evitar mutação
           this.gameCancelled.set({ ...data });
         });
 
         // ✅ ACCEPTANCE_TIMER: Timer de aceitação - atualizar contador
-        window.electronAPI.onAcceptanceTimer((event: any, data: any) => {
+        globalThis.window.electronAPI.onAcceptanceTimer((event: any, data: any) => {
           console.log('🎯 [ElectronEvents] acceptance-timer recebido:', data);
           // ✅ SIGNALS FIX: Criar nova referência para evitar mutação
           this.acceptanceTimer.set({ ...data });
         });
 
         // ✅ ACCEPTANCE_PROGRESS: Progresso de aceitação - atualizar contadores
-        window.electronAPI.onAcceptanceProgress((event: any, data: any) => {
+        globalThis.window.electronAPI.onAcceptanceProgress((event: any, data: any) => {
           console.log('🎯 [ElectronEvents] acceptance-progress recebido:', data);
           // ✅ SIGNALS FIX: Criar nova referência para evitar mutação
           this.acceptanceProgress.set({ ...data });
         });
 
         // ✅ DRAFT EVENTS
-        window.electronAPI.onDraftTimer((event: any, data: any) => {
+        globalThis.window.electronAPI.onDraftTimer((event: any, data: any) => {
           console.log('🎯 [ElectronEvents] draft-timer recebido:', data);
           // ✅ SIGNALS FIX: Criar nova referência para evitar mutação
           this.draftTimer.set({ ...data });
         });
 
-        window.electronAPI.onDraftUpdate((event: any, data: any) => {
+        globalThis.window.electronAPI.onDraftUpdate((event: any, data: any) => {
           console.log('🎯 [ElectronEvents] draft-update recebido:', data);
           // ✅ SIGNALS FIX: Criar nova referência para evitar mutação
           this.draftUpdate.set({ ...data });
         });
 
-        window.electronAPI.onDraftUpdated((event: any, data: any) => {
+        globalThis.window.electronAPI.onDraftUpdated((event: any, data: any) => {
           console.log('🎯 [ElectronEvents] draft-updated recebido:', data);
           // ✅ SIGNALS FIX: Criar nova referência para evitar mutação
           this.draftUpdated.set({ ...data });
         });
 
-        window.electronAPI.onPickChampion((event: any, data: any) => {
+        globalThis.window.electronAPI.onPickChampion((event: any, data: any) => {
           console.log('🎯 [ElectronEvents] pick-champion recebido:', data);
           // ✅ SIGNALS FIX: Criar nova referência para evitar mutação
           this.pickChampion.set({ ...data });
         });
 
-        window.electronAPI.onBanChampion((event: any, data: any) => {
+        globalThis.window.electronAPI.onBanChampion((event: any, data: any) => {
           console.log('🎯 [ElectronEvents] ban-champion recebido:', data);
           // ✅ SIGNALS FIX: Criar nova referência para evitar mutação
           this.banChampion.set({ ...data });
         });
 
-        window.electronAPI.onDraftConfirmed((event: any, data: any) => {
+        globalThis.window.electronAPI.onDraftConfirmed((event: any, data: any) => {
           console.log('🎯 [ElectronEvents] draft-confirmed recebido:', data);
           // ✅ SIGNALS FIX: Criar nova referência para evitar mutação
           this.draftConfirmed.set({ ...data });
         });
 
-        window.electronAPI.onDraftConfirmationUpdate((event: any, data: any) => {
+        globalThis.window.electronAPI.onDraftConfirmationUpdate((event: any, data: any) => {
           console.log('📊 [ElectronEvents] draft-confirmation-update recebido:', data);
           // ✅ SIGNALS FIX: Criar nova referência para evitar mutação
           this.draftConfirmationUpdate.set({ ...data });
         });
 
         // ✅ GAME EVENTS
-        window.electronAPI.onGameStarted((event: any, data: any) => {
+        globalThis.window.electronAPI.onGameStarted((event: any, data: any) => {
           console.log('🎯 [ElectronEvents] game-started recebido:', data);
           // ✅ SIGNALS FIX: Criar nova referência para evitar mutação
           this.gameStarted.set({ ...data });
         });
 
-        window.electronAPI.onWinnerModal((event: any, data: any) => {
+        globalThis.window.electronAPI.onWinnerModal((event: any, data: any) => {
           console.log('🎯 [ElectronEvents] winner-modal recebido:', data);
           // ✅ SIGNALS FIX: Criar nova referência para evitar mutação
           this.winnerModal.set({ ...data });
         });
 
-        window.electronAPI.onVoteWinner((event: any, data: any) => {
+        globalThis.window.electronAPI.onVoteWinner((event: any, data: any) => {
           console.log('🎯 [ElectronEvents] vote-winner recebido:', data);
           // ✅ SIGNALS FIX: Criar nova referência para evitar mutação
           this.voteWinner.set({ ...data });
         });
 
-        window.electronAPI.onMatchVoteProgress((event: any, data: any) => {
+        globalThis.window.electronAPI.onMatchVoteProgress((event: any, data: any) => {
           console.log('🎯 [ElectronEvents] match-vote-progress recebido:', data);
           // ✅ SIGNALS FIX: Criar nova referência para evitar mutação
           this.matchVoteProgress.set({ ...data });
         });
 
-        window.electronAPI.onMatchVoteUpdate((event: any, data: any) => {
+        globalThis.window.electronAPI.onMatchVoteUpdate((event: any, data: any) => {
           console.log('🎯 [ElectronEvents] match-vote-update recebido:', data);
           // ✅ SIGNALS FIX: Criar nova referência para evitar mutação
           this.matchVoteUpdate.set({ ...data });
         });
 
         // ✅ SPECTATOR EVENTS
-        window.electronAPI.onSpectatorMuted((event: any, data: any) => {
+        globalThis.window.electronAPI.onSpectatorMuted((event: any, data: any) => {
           console.log('🎯 [ElectronEvents] spectator-muted recebido:', data);
           // ✅ SIGNALS FIX: Criar nova referência para evitar mutação
           this.spectatorMuted.set({ ...data });
         });
 
-        window.electronAPI.onSpectatorUnmuted((event: any, data: any) => {
+        globalThis.window.electronAPI.onSpectatorUnmuted((event: any, data: any) => {
           console.log('🎯 [ElectronEvents] spectator-unmuted recebido:', data);
           // ✅ SIGNALS FIX: Criar nova referência para evitar mutação
           this.spectatorUnmuted.set({ ...data });
         });
 
         // ✅ QUEUE EVENTS
-        window.electronAPI.onQueueStatus((event: any, data: any) => {
+        globalThis.window.electronAPI.onQueueStatus((event: any, data: any) => {
           console.log('🎯 [ElectronEvents] queue-status recebido:', data);
           // ✅ SIGNALS FIX: Criar nova referência para evitar mutação
           this.queueStatus.set({ ...data });
         });
 
-        window.electronAPI.onQueueUpdate((event: any, data: any) => {
+        globalThis.window.electronAPI.onQueueUpdate((event: any, data: any) => {
           console.log('🎯 [ElectronEvents] queue-update recebido:', data);
           // ✅ SIGNALS FIX: Criar nova referência para evitar mutação
           this.queueUpdate.set({ ...data });
         });
 
         // ✅ CONNECTION EVENTS
-        window.electronAPI.onBackendConnection((event: any, data: any) => {
+        globalThis.window.electronAPI.onBackendConnection((event: any, data: any) => {
           console.log('🎯 [ElectronEvents] backend-connection recebido:', data);
           // ✅ SIGNALS FIX: Criar nova referência para evitar mutação
           this.backendConnection.set({ ...data });
         });
 
-        window.electronAPI.onPlayerSessionUpdate((event: any, data: any) => {
+        globalThis.window.electronAPI.onPlayerSessionUpdate((event: any, data: any) => {
           console.log('🎯 [ElectronEvents] player-session-update recebido:', data);
           // ✅ SIGNALS FIX: Criar nova referência para evitar mutação
           this.playerSessionUpdate.set({ ...data });
@@ -299,7 +299,7 @@ export class ElectronEventsService {
    * ✅ Verificar se está rodando no Electron
    */
   private isElectron(): boolean {
-    return !!(window.electronAPI && window.electronAPI.isElectron());
+    return !!(globalThis.window.electronAPI && globalThis.window.electronAPI.isElectron());
   }
 
   /**

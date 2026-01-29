@@ -26,7 +26,7 @@ class DraftTimeoutTask(BackgroundTask):
     """
     
     DEFAULT_INTERVAL = 1.0  # 1 segundo
-    ACTION_TIMEOUT = 30  # 30 segundos por ação
+    ACTION_TIMEOUT = 45  # ✅ Aumentado de 30 para 45 segundos por ação (consistência com DEFAULT_TIMER_SECONDS)
     
     def __init__(
         self,

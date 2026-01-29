@@ -9,10 +9,10 @@ export class LoggerService {
     private originalConsoleError: any;
 
     constructor() {
-        // Usar window.electronAPI exposto pelo preload do Electron
-        this.fs = (window as any).electronAPI?.fs;
-        const pathApi = (window as any).electronAPI?.path;
-        const processApi = (window as any).electronAPI?.process;
+        // Usar globalThis.window.electronAPI exposto pelo preload do Electron
+        this.fs = (globalThis.window as any).electronAPI?.fs;
+        const pathApi = (globalThis.window as any).electronAPI?.path;
+        const processApi = (globalThis.window as any).electronAPI?.process;
 
         this.logPath = '';
 
@@ -21,7 +21,7 @@ export class LoggerService {
             if (pathApi && processApi) {
                 this.logPath = pathApi.join(processApi.cwd(), 'frontend.log');
             }
-            const getUserDataPath = (window as any).electronAPI?.getUserDataPath;
+            const getUserDataPath = (globalThis.window as any).electronAPI?.getUserDataPath;
             if ((!this.logPath || this.logPath.length === 0) && typeof getUserDataPath === 'function') {
                 getUserDataPath().then((userDataDir: string) => {
                     try {

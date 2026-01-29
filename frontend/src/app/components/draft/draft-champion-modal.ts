@@ -35,7 +35,7 @@ interface CustomPickBanSession {
   imports: [CommonModule],
   templateUrl: './draft-champion-modal.html',
   styleUrl: './draft-champion-modal.scss'
-  // ✅ CORREÇÃO: OnPush REMOVIDO - o componente acessa window.appComponent.draftTimer
+  // ✅ CORREÇÃO: OnPush REMOVIDO - o componente acessa globalThis.window.appComponent.draftTimer
   // que é atualizado externamente via WebSocket, então precisa da estratégia Default
   // changeDetection: ChangeDetectionStrategy.OnPush
 })
@@ -44,7 +44,7 @@ export class DraftanyModalComponent implements OnInit, OnDestroy, OnChanges {
   @Input() currentPlayer: any = null;
   @Input() isVisible: boolean = false;
   @Input() isEditingMode: boolean = false; // ✅ NOVO: Receber modo de edição
-  // ✅ REMOVIDO: Timer não é mais @Input, vem do window.appComponent
+  // ✅ REMOVIDO: Timer não é mais @Input, vem do globalThis.window.appComponent
   // @Input() timeRemaining: number = 30;
   @Output() onClose = new EventEmitter<void>();
   @Output() onanySelected = new EventEmitter<unknown>();
@@ -121,7 +121,7 @@ export class DraftanyModalComponent implements OnInit, OnDestroy, OnChanges {
     }
 
     // ✅ REMOVIDO: Timer não é mais @Input, não precisa detectar mudanças aqui
-    // O timer vem direto do window.appComponent.draftTimer
+    // O timer vem direto do globalThis.window.appComponent.draftTimer
   }
 
   private async loadanys() {
@@ -861,7 +861,7 @@ export class DraftanyModalComponent implements OnInit, OnDestroy, OnChanges {
    * ✅ TIMER: Pega timer do app.ts (variável separada)
    */
   getDraftTimer(): number {
-    return (window as any).appComponent?.draftTimer || 30;
+    return (globalThis.window as any).appComponent?.draftTimer || 30;
   }
 
   /**

@@ -106,7 +106,7 @@ class DraftState:
     current_team: TeamSide = TeamSide.BLUE
     current_action_index: int = 0
     timer_started_at: Optional[datetime] = None
-    timer_seconds: int = 30
+    timer_seconds: int = 45  # ✅ Aumentado de 30 para 45 segundos (consistência com DEFAULT_TIMER_SECONDS)
     current_action_started_at: Optional[datetime] = None  # Para verificação de timeout
     
     # Jogadores por time
@@ -362,7 +362,7 @@ class StateManager:
         match_id: int,
         blue_team: dict[str, Lane],  # summoner_name -> lane
         red_team: dict[str, Lane],
-        timer_seconds: int = 30,
+        timer_seconds: int = 45,  # ✅ Aumentado de 30 para 45 segundos (consistência com DEFAULT_TIMER_SECONDS)
     ) -> DraftState:
         """Cria estado de draft para uma partida."""
         async with self._lock:

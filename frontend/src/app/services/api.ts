@@ -86,7 +86,7 @@ export class ApiService {
   private wsManualClose = false;
   private wsReconnectTimer: any = null;
   private wsHeartbeatTimer: any = null;
-  private readonly wsHeartbeatIntervalMs = Number((window as any).WS_HEARTBEAT_MS || 45000); // 45 segundos
+  private readonly wsHeartbeatIntervalMs = Number((globalThis.window as any).WS_HEARTBEAT_MS || 45000); // 45 segundos
   private readonly wsBaseBackoffMs = 2000; // 2s
   private readonly wsMaxBackoffMs = 60000; // 60s
   private wsLastMessageAt = 0;
@@ -115,8 +115,8 @@ export class ApiService {
       isWindows: this.isWindows(),
       fallbackUrls: this.fallbackUrls,
       userAgent: navigator.userAgent.substring(0, 100),
-      hostname: window.location.hostname,
-      protocol: window.location.protocol
+      hostname: globalThis.window.location.hostname,
+      protocol: globalThis.window.location.protocol
     });
 
     // ✅ MELHORADO: Aguardar backend estar pronto antes de conectar WebSocket
@@ -139,7 +139,7 @@ export class ApiService {
   // ✅ NOVO: Configurar LCU a partir do lockfile via Electron
   private async configureLCUFromElectron(): Promise<void> {
     try {
-      const electronAPI = (window as any).electronAPI;
+      const electronAPI = (globalThis.window as any).electronAPI;
       if (!electronAPI?.getLCULockfileInfo) {
         console.log('ℹ️ [ApiService] electronAPI.getLCULockfileInfo não disponível');
         return;
@@ -288,10 +288,10 @@ export class ApiService {
     try {
       // ✅ CORREÇÃO: Verificar se está no Electron primeiro
       console.log('🔍 [ApiService] Detectando ambiente...');
-      console.log('  - Protocol:', window.location.protocol);
-      console.log('  - Hostname:', window.location.hostname);
-      console.log('  - Port:', window.location.port);
-      console.log('  - Href:', window.location.href);
+      console.log('  - Protocol:', globalThis.window.location.protocol);
+      console.log('  - Hostname:', globalThis.window.location.hostname);
+      console.log('  - Port:', globalThis.window.location.port);
+      console.log('  - Href:', globalThis.window.location.href);
 
       // Ambiente Electron ou empacotado
       if (this.isElectron()) {
@@ -314,7 +314,7 @@ export class ApiService {
     // ✅ CORREÇÃO: SEMPRE usar /api em qualquer ambiente Electron
 
     // Preferir explicitamente o 'getBackendApiUrl' exposto pelo preload (já contém /api)
-    const productionApiUrl = (window as any).electronAPI?.getBackendApiUrl?.();
+    const productionApiUrl = (globalThis.window as any).electronAPI?.getBackendApiUrl?.();
     if (productionApiUrl) {
       console.log('🚀 [Electron] production API URL (from preload) detected:', productionApiUrl);
       let normalizedApi = String(productionApiUrl).trim();
@@ -325,18 +325,18 @@ export class ApiService {
     // If getBackendApiUrl is not present, fall back to file:// / hostname heuristics below
 
     // Se estiver no protocolo file:// (app empacotado)
-    if (window.location.protocol === 'file:') {
+    if (globalThis.window.location.protocol === 'file:') {
       console.log('📁 [Electron] Protocolo file:// detectado - usando localhost com /api');
       return 'http://localhost:8080/api';
     }
 
     // Se temos hostname específico
-    if (window.location.hostname &&
-      window.location.hostname !== 'null' &&
-      window.location.hostname !== 'localhost' &&
-      window.location.hostname !== '127.0.0.1') {
-      console.log('🔧 [Electron] Hostname específico detectado:', window.location.hostname);
-      return `http://${window.location.hostname}:8080/api`;
+    if (globalThis.window.location.hostname &&
+      globalThis.window.location.hostname !== 'null' &&
+      globalThis.window.location.hostname !== 'localhost' &&
+      globalThis.window.location.hostname !== '127.0.0.1') {
+      console.log('🔧 [Electron] Hostname específico detectado:', globalThis.window.location.hostname);
+      return `http://${globalThis.window.location.hostname}:8080/api`;
     }
 
     // ✅ PADRÃO: SEMPRE localhost com /api para Electron
@@ -345,8 +345,8 @@ export class ApiService {
   }
 
   private getBrowserBaseUrl(): string {
-    const host = window.location.hostname;
-    const protocol = window.location.protocol === 'https:' ? 'https' : 'http';
+    const host = globalThis.window.location.hostname;
+    const protocol = globalThis.window.location.protocol === 'https:' ? 'https' : 'http';
 
     // ✅ Detectar se está rodando no Cloud Run ou em produção
     // Cloud Run usa domínios *.run.app
@@ -361,7 +361,7 @@ export class ApiService {
     }
 
     // Desenvolvimento local
-    const port = window.location.port || '';
+    const port = globalThis.window.location.port || '';
     const isLocalHost = host === 'localhost' || host === '127.0.0.1';
     const devFrontendPorts = new Set(['4200', '3000', '5173', '5174', '8081']);
 
@@ -407,12 +407,12 @@ export class ApiService {
     }
 
     // Verificar se está no Electron através de múltiplas formas
-    const hasElectronAPI = !!(window as any).electronAPI;
-    const hasRequire = !!(window as any).require;
-    const hasProcess = !!(window as any).process?.type;
+    const hasElectronAPI = !!(globalThis.window as any).electronAPI;
+    const hasRequire = !!(globalThis.window as any).require;
+    const hasProcess = !!(globalThis.window as any).process?.type;
     const userAgentElectron = navigator.userAgent.toLowerCase().includes('electron');
-    const isFileProtocol = window.location.protocol === 'file:';
-    const hasElectronProcess = !!(window as any).process?.versions?.electron;
+    const isFileProtocol = globalThis.window.location.protocol === 'file:';
+    const hasElectronProcess = !!(globalThis.window as any).process?.versions?.electron;
 
     const isElectron = hasElectronAPI || hasRequire || hasProcess || userAgentElectron || isFileProtocol || hasElectronProcess;
 
@@ -425,8 +425,8 @@ export class ApiService {
       isFileProtocol,
       hasElectronProcess,
       isElectron,
-      protocol: window.location.protocol,
-      hostname: window.location.hostname
+      protocol: globalThis.window.location.protocol,
+      hostname: globalThis.window.location.hostname
     });
 
     // Armazenar em cache
@@ -440,7 +440,7 @@ export class ApiService {
       return this._isWindowsCache;
     }
 
-    const platform = (window as any).process?.platform || navigator.platform;
+    const platform = (globalThis.window as any).process?.platform || navigator.platform;
     const userAgent = navigator.userAgent;
 
     const isWin = platform === 'win32' ||
@@ -598,12 +598,12 @@ export class ApiService {
 
   // Electron-only: obter Player diretamente do LCU sem backend
   private getLCUOnlyPlayerData(): Observable<Player> {
-    if (!(this.isElectron() && (window as any).electronAPI?.lcu?.getCurrentSummoner)) {
+    if (!(this.isElectron() && (globalThis.window as any).electronAPI?.lcu?.getCurrentSummoner)) {
       return throwError(() => new Error('LCU local não disponível'));
     }
 
     return new Observable<Player>(observer => {
-      (window as any).electronAPI.lcu.getCurrentSummoner()
+      (globalThis.window as any).electronAPI.lcu.getCurrentSummoner()
         .then((lcuData: any) => {
           if (!lcuData) throw new Error('Dados do LCU não disponíveis');
 
@@ -949,15 +949,15 @@ export class ApiService {
   // Get match history from LCU (single page)
   getLCUMatchHistory(offset: number = 0, limit: number = 10): Observable<any> {
     console.log('🔍 [API] getLCUMatchHistory called, isElectron:', this.isElectron());
-    console.log('🔍 [API] electronAPI available:', !!(window as any).electronAPI);
-    console.log('🔍 [API] electronAPI.lcu available:', !!(window as any).electronAPI?.lcu);
-    console.log('🔍 [API] electronAPI.lcu.getMatchHistory available:', !!(window as any).electronAPI?.lcu?.getMatchHistory);
+    console.log('🔍 [API] electronAPI available:', !!(globalThis.window as any).electronAPI);
+    console.log('🔍 [API] electronAPI.lcu available:', !!(globalThis.window as any).electronAPI?.lcu);
+    console.log('🔍 [API] electronAPI.lcu.getMatchHistory available:', !!(globalThis.window as any).electronAPI?.lcu?.getMatchHistory);
 
     // Use Electron gateway WebSocket for LCU communication (like dashboard does)
-    if (this.isElectron() && (window as any).electronAPI?.lcu?.getMatchHistory) {
+    if (this.isElectron() && (globalThis.window as any).electronAPI?.lcu?.getMatchHistory) {
       console.log('🔍 [API] Using electronAPI.lcu.getMatchHistory');
       return new Observable(observer => {
-        (window as any).electronAPI.lcu.getMatchHistory()
+        (globalThis.window as any).electronAPI.lcu.getMatchHistory()
           .then((response: any) => {
             console.log('🔍 [API] electronAPI.lcu.getMatchHistory success:', response);
             observer.next(response);
@@ -980,9 +980,9 @@ export class ApiService {
   // NEW: Get LCU game details by gameId (via Electron gateway when available)
   getLCUGameDetails(gameId: number | string): Observable<any> {
     // Prefer Electron local gateway if available
-    if (this.isElectron() && (window as any).electronAPI?.lcu?.request) {
+    if (this.isElectron() && (globalThis.window as any).electronAPI?.lcu?.request) {
       return new Observable(observer => {
-        (window as any).electronAPI.lcu.request(`/lol-match-history/v1/games/${gameId}`, 'GET')
+        (globalThis.window as any).electronAPI.lcu.request(`/lol-match-history/v1/games/${gameId}`, 'GET')
           .then((data: any) => { observer.next(data); })
           .catch((err: any) => { observer.error(err); })
           .finally(() => observer.complete());
@@ -1002,7 +1002,7 @@ export class ApiService {
         if (!resp) return { success: false, matches: [] };
 
         // If using Electron gateway, resp is direct LCU data
-        if (this.isElectron() && (window as any).electronAPI?.lcu?.getMatchHistory) {
+        if (this.isElectron() && (globalThis.window as any).electronAPI?.lcu?.getMatchHistory) {
           // Electron returns LCU data directly - extract games array from the correct structure
           console.log('🔍 [API] Processing LCU response structure:', resp);
           let games = [];
@@ -1234,19 +1234,19 @@ export class ApiService {
 
   getCurrentSummonerFromLCU(): Observable<any> {
     // Em Electron, usar o conector local (preload) e não o backend central
-    if (this.isElectron() && (window as any).electronAPI?.lcu?.getCurrentSummoner) {
+    if (this.isElectron() && (globalThis.window as any).electronAPI?.lcu?.getCurrentSummoner) {
       console.log('🔍 [ApiService] Buscando summoner + ranked do LCU...');
 
       // ✅ CRÍTICO: Buscar AMBOS summoner e ranked em PARALELO
       const summoner$ = new Observable(observer => {
-        (window as any).electronAPI.lcu.getCurrentSummoner()
+        (globalThis.window as any).electronAPI.lcu.getCurrentSummoner()
           .then((data: any) => observer.next(data))
           .catch((err: any) => observer.error(err))
           .finally(() => observer.complete());
       });
 
       const ranked$ = new Observable(observer => {
-        (window as any).electronAPI.lcu.getCurrentRanked()
+        (globalThis.window as any).electronAPI.lcu.getCurrentRanked()
           .then((data: any) => observer.next(data))
           .catch((err: any) => {
             console.warn('⚠️ Erro ao buscar ranked, continuando sem rank:', err);
@@ -1431,7 +1431,7 @@ export class ApiService {
 
   // Métodos para Discord via Electron Gateway
   getDiscordStatusFromGateway(): Observable<any> {
-    if (this.isElectron() && (window as any).electronAPI?.lcu?.request) {
+    if (this.isElectron() && (globalThis.window as any).electronAPI?.lcu?.request) {
       return new Observable(observer => {
         // Send WebSocket message to gateway
         this.sendWebSocketMessage({ type: 'get_discord_status' });
@@ -1458,7 +1458,7 @@ export class ApiService {
   }
 
   getDiscordUsersFromGateway(): Observable<any> {
-    if (this.isElectron() && (window as any).electronAPI?.lcu?.request) {
+    if (this.isElectron() && (globalThis.window as any).electronAPI?.lcu?.request) {
       return new Observable(observer => {
         // Send WebSocket message to gateway
         this.sendWebSocketMessage({ type: 'get_discord_users' });
@@ -1625,9 +1625,9 @@ export class ApiService {
         }),
         catchError(err => {
           // Fallback: try direct electronAPI (local LCU) to avoid blocking UI
-          if ((window as any).electronAPI?.lcu?.getCurrentSummoner) {
+          if ((globalThis.window as any).electronAPI?.lcu?.getCurrentSummoner) {
             return new Observable<Player>(observer => {
-              (window as any).electronAPI.lcu.getCurrentSummoner()
+              (globalThis.window as any).electronAPI.lcu.getCurrentSummoner()
                 .then((lcuData: any) => {
                   if (!lcuData) throw new Error('Dados do LCU não disponíveis');
 
@@ -1699,9 +1699,9 @@ export class ApiService {
 
   // ✅ NOVO: Aceitar ready-check do LCU localmente (Electron)
   acceptLocalReadyCheck(): Observable<any> {
-    if (this.isElectron() && (window as any).electronAPI?.lcu?.request) {
+    if (this.isElectron() && (globalThis.window as any).electronAPI?.lcu?.request) {
       return new Observable(observer => {
-        (window as any).electronAPI.lcu.request('/lol-matchmaking/v1/ready-check/accept', 'POST')
+        (globalThis.window as any).electronAPI.lcu.request('/lol-matchmaking/v1/ready-check/accept', 'POST')
           .then((data: any) => { observer.next({ success: true, data }); })
           .catch((err: any) => { observer.error(err); })
           .finally(() => observer.complete());
@@ -1935,12 +1935,12 @@ export class ApiService {
   // Ensure we close WS on page unload (Electron or browser)
   private setupUnloadHandler(): void {
     try {
-      if (typeof window !== 'undefined' && !(window as any).__apiUnloadHandlerInstalled) {
-        (window as any).__apiUnloadHandlerInstalled = true;
-        window.addEventListener('beforeunload', () => { this.closeWebSocketGracefully(); });
+      if (typeof globalThis.window !== 'undefined' && !(globalThis.window as any).__apiUnloadHandlerInstalled) {
+        (globalThis.window as any).__apiUnloadHandlerInstalled = true;
+        globalThis.window.addEventListener('beforeunload', () => { this.closeWebSocketGracefully(); });
         // In Electron, also listen to app-level shutdown via electronAPI if available
         try {
-          const eAPI = (window as any).electronAPI;
+          const eAPI = (globalThis.window as any).electronAPI;
           if (eAPI && typeof eAPI.removeAllListeners === 'function') {
             // no-op; renderer receives shutdown via main DOM/IPC
           }
@@ -2057,10 +2057,10 @@ export class ApiService {
    */
   voteForMatch(matchId: number, lcuGameId: number): Observable<any> {
     // Se estiver no Electron, buscar summoner direto do LCU primeiro
-    if (this.isElectron() && (window as any).electronAPI?.lcu?.getCurrentSummoner) {
+    if (this.isElectron() && (globalThis.window as any).electronAPI?.lcu?.getCurrentSummoner) {
       console.log('🔄 [API] Buscando summoner atual do LCU via Electron gateway...');
 
-      return from((window as any).electronAPI.lcu.getCurrentSummoner()).pipe(
+      return from((globalThis.window as any).electronAPI.lcu.getCurrentSummoner()).pipe(
         switchMap((lcuData: any) => {
           const summonerName = lcuData.gameName && lcuData.tagLine
             ? `${lcuData.gameName}#${lcuData.tagLine}`
@@ -2116,7 +2116,7 @@ export class ApiService {
 
   private getCurrentSummonerName(): string {
     // 1. Se estiver no Electron, tentar buscar direto do LCU via gateway
-    if (this.isElectron() && (window as any).electronAPI?.lcu?.getCurrentSummoner) {
+    if (this.isElectron() && (globalThis.window as any).electronAPI?.lcu?.getCurrentSummoner) {
       console.log('⚠️ [API] getCurrentSummonerName síncrono - não pode chamar LCU diretamente');
       console.log('⚠️ [API] Use voteForMatchAsync() para buscar summoner do LCU primeiro');
     }

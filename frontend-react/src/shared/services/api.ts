@@ -170,15 +170,15 @@ interface WinnerVoteProgressEvent {
  * Verifica se está rodando no Electron
  */
 export function isElectron(): boolean {
-    return typeof window !== 'undefined' && !!window.electronAPI;
+    return typeof globalThis.window !== 'undefined' && !!globalThis.window.electronAPI;
 }
 
 /**
  * Verifica se está no Windows
  */
 export function isWindows(): boolean {
-    if (isElectron() && window.electronAPI?.isWindows) {
-        return window.electronAPI.isWindows();
+    if (isElectron() && globalThis.window.electronAPI?.isWindows) {
+        return globalThis.window.electronAPI.isWindows();
     }
     return typeof navigator !== 'undefined' && navigator.platform?.includes('Win');
 }

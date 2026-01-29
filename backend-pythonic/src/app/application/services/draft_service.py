@@ -166,7 +166,7 @@ class DraftService:
     - Notificar via WebSocket
     """
     
-    DEFAULT_TIMER_SECONDS = 30
+    DEFAULT_TIMER_SECONDS = 45  # ✅ Aumentado de 30 para 45 segundos para dar mais tempo aos humanos
     TOTAL_ACTIONS = 20
     
     def __init__(
@@ -989,6 +989,35 @@ class DraftService:
             )
             return
 
+        # #region agent log
+        try:
+            # Pequena instrumentação para entender agendamentos de bot
+            import json, time
+            from pathlib import Path
+
+            log_path = Path("d:/lol-fazenda-inhouse/.cursor/debug.log")
+            payload = {
+                "sessionId": "debug-session",
+                "runId": "pre-fix",
+                "hypothesisId": "H1",
+                "location": "draft_service.py:_schedule_bot_action",
+                "message": "schedule_bot_action",
+                "data": {
+                    "match_id": match_id,
+                    "action_index": draft.current_action_index,
+                    "current_player": current_player,
+                    "phase": getattr(draft, "phase", None),
+                },
+                "timestamp": int(time.time() * 1000),
+            }
+            log_path.parent.mkdir(parents=True, exist_ok=True)
+            with log_path.open("a", encoding="utf-8") as f:
+                f.write(json.dumps(payload, ensure_ascii=False) + "\n")
+        except Exception:
+            # Instrumentação não deve quebrar fluxo principal
+            pass
+        # #endregion agent log
+
         delay_seconds = max(0, int(getattr(settings, "DRAFT_BOT_ACTION_DELAY_SECONDS", 3)))
         action_index = draft.current_action_index
         logger.info(
@@ -1013,6 +1042,32 @@ class DraftService:
         try:
             await asyncio.sleep(delay_seconds)
 
+            # #region agent log
+            try:
+                import json, time
+                from pathlib import Path
+
+                log_path = Path("d:/lol-fazenda-inhouse/.cursor/debug.log")
+                payload = {
+                    "sessionId": "debug-session",
+                    "runId": "pre-fix",
+                    "hypothesisId": "H2",
+                    "location": "draft_service.py:_delayed_bot_action",
+                    "message": "before_should_execute_bot_action",
+                    "data": {
+                        "match_id": match_id,
+                        "action_index": action_index,
+                        "summoner_name": summoner_name,
+                        "delay_seconds": delay_seconds,
+                    },
+                    "timestamp": int(time.time() * 1000),
+                }
+                log_path.parent.mkdir(parents=True, exist_ok=True)
+                with log_path.open("a", encoding="utf-8") as f:
+                    f.write(json.dumps(payload, ensure_ascii=False) + "\n")
+            except Exception:
+                pass
+            # #endregion agent log
 
             if not await self._should_execute_bot_action(match_id, action_index, summoner_name):
                 logger.info(
@@ -1121,19 +1176,50 @@ class DraftService:
     ) -> bool:
         """Verifica se ainda é turno do bot antes de executar a ação."""
         draft = await state_manager.get_draft_state(match_id)
+        result = True
+
         if not draft or draft.is_complete:
-            return False
-        if draft.current_action_index != action_index:
-            return False
+            result = False
+        elif draft.current_action_index != action_index:
+            result = False
+        else:
+            latest_player = await self._get_current_player_from_persistence(
+                match_id,
+                action_index=action_index,
+            )
+            if latest_player and latest_player != summoner_name:
+                result = False
 
-        latest_player = await self._get_current_player_from_persistence(
-            match_id,
-            action_index=action_index,
-        )
-        if latest_player and latest_player != summoner_name:
-            return False
+        # #region agent log
+        try:
+            import json, time
+            from pathlib import Path
 
-        return True
+            log_path = Path("d:/lol-fazenda-inhouse/.cursor/debug.log")
+            payload = {
+                "sessionId": "debug-session",
+                "runId": "pre-fix",
+                "hypothesisId": "H3",
+                "location": "draft_service.py:_should_execute_bot_action",
+                "message": "should_execute_bot_action_result",
+                "data": {
+                    "match_id": match_id,
+                    "expected_action_index": action_index,
+                    "draft_current_action_index": getattr(draft, "current_action_index", None) if draft else None,
+                    "summoner_name": summoner_name,
+                    "latest_player": latest_player if 'latest_player' in locals() else None,
+                    "result": result,
+                },
+                "timestamp": int(time.time() * 1000),
+            }
+            log_path.parent.mkdir(parents=True, exist_ok=True)
+            with log_path.open("a", encoding="utf-8") as f:
+                f.write(json.dumps(payload, ensure_ascii=False) + "\n")
+        except Exception:
+            pass
+        # #endregion agent log
+
+        return result
 
     async def _get_current_player_from_persistence(
         self,

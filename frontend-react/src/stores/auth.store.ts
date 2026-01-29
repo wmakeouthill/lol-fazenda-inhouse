@@ -27,7 +27,7 @@ const initialState = {
     currentPlayer: null,
     summonerName: null,
     isConnected: false,
-    isElectron: typeof window !== 'undefined' && !!(window as Window & { electronAPI?: unknown }).electronAPI,
+    isElectron: typeof globalThis.window !== 'undefined' && !!(globalThis.window as Window & { electronAPI?: unknown }).electronAPI,
     lcuStatus: null,
 };
 

@@ -76,7 +76,7 @@ class DatabaseSeederService:
             "matchmaking.timeout_seconds": "30",
             
             # Draft
-            "draft.action_timeout_seconds": "30",
+            "draft.action_timeout_seconds": "45",  # ✅ Aumentado de 30 para 45 segundos
             "draft.total_actions": "20",
             
             # LP/MMR
