@@ -9,7 +9,7 @@ import asyncio
 import logging
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Optional
+from typing import Optional, Any, cast
 
 from app.domain.enums.match_status import MatchStatus
 from app.domain.exceptions import (
@@ -24,6 +24,9 @@ from app.infrastructure.cache.state_manager import (
 )
 from app.infrastructure.cache.concurrency import event_bus
 from app.infrastructure.config.settings import settings
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy import select
+from sqlalchemy.engine import CursorResult
 
 
 logger = logging.getLogger(__name__)
@@ -171,7 +174,10 @@ class MatchAcceptanceService:
                     "accepted" if current_status else "declined"
                 )
             
-            # Registra aceitação
+            # Registra aceitação no banco (fonte de verdade)
+            await self._record_acceptance(match_id, summoner_name, accepted=True)
+
+            # Registra aceitação em memória
             await state_manager.accept_match(match_id, summoner_name)
             
             # Atualiza estado local
@@ -255,7 +261,10 @@ class MatchAcceptanceService:
                     "accepted" if current_status else "declined"
                 )
             
-            # Registra recusa
+            # Registra recusa no banco (fonte de verdade)
+            await self._record_acceptance(match_id, summoner_name, accepted=False)
+
+            # Registra recusa em memória
             await state_manager.decline_match(match_id, summoner_name)
             
             # Atualiza estado local
@@ -769,6 +778,58 @@ class MatchAcceptanceService:
                 logger.info(f"[MatchFound] ✅ Notificação enviada para {len(player_names)} jogadores (match {match_id})")
         except Exception as e:
             logger.error(f"[MatchFound] ❌ Falha ao notificar jogadores: {e}", exc_info=True)
+
+    async def _record_acceptance(
+        self,
+        match_id: int,
+        summoner_name: str,
+        accepted: bool,
+    ) -> None:
+        """Registra aceitação/recusa no banco com proteção de duplicidade."""
+        from app.infrastructure.database.session import AsyncSessionLocal
+        from app.domain.entities.match_acceptance import MatchAcceptance
+        from sqlalchemy.dialects.postgresql import insert
+
+        async with AsyncSessionLocal() as session:
+            stmt = (
+                insert(MatchAcceptance)
+                .values(
+                    match_id=match_id,
+                    summoner_name=summoner_name,
+                    accepted=accepted,
+                )
+                .on_conflict_do_nothing(
+                    index_elements=["match_id", "summoner_name"],
+                )
+            )
+
+            try:
+                result = cast(CursorResult[Any], await session.execute(stmt))
+                await session.commit()
+            except IntegrityError:
+                await session.rollback()
+                result = None
+
+            if result is not None and (result.rowcount or 0) > 0:
+                return
+
+            existing = await session.execute(
+                select(MatchAcceptance).where(
+                    MatchAcceptance.match_id == match_id,
+                    MatchAcceptance.summoner_name == summoner_name,
+                )
+            )
+            existing_record = existing.scalars().first()
+            if existing_record:
+                raise AcceptanceAlreadyProcessedError(
+                    summoner_name,
+                    "accepted" if existing_record.accepted else "declined",
+                )
+
+            raise AcceptanceAlreadyProcessedError(
+                summoner_name,
+                "accepted" if accepted else "declined",
+            )
     
     async def _complete_acceptance(
         self,
@@ -842,6 +903,8 @@ class MatchAcceptanceService:
         async with AsyncSessionLocal() as session:
             match_repo = SQLAlchemyMatchRepository(session)
             player_repo = SQLAlchemyPlayerRepository(session)
+            from sqlalchemy import update
+            from app.domain.entities.match import Match
             
             # Carrega match completa
             match = await match_repo.get_by_id(match_id)
@@ -849,9 +912,18 @@ class MatchAcceptanceService:
                 logger.error(f"[Acceptance] Match {match_id} não encontrada para atualizar status")
                 return
             
-            # Atualiza status da match para DRAFT (banco como fonte de verdade)
-            match.match_status = MatchStatus.DRAFT
-            await match_repo.update(match)
+            # Atualiza status da match para DRAFT somente se estiver ACCEPTING
+            result = cast(CursorResult[Any], await session.execute(
+                update(Match)
+                .where(Match.id == match_id)
+                .where(Match.status == MatchStatus.ACCEPTING.value)
+                .values(status=MatchStatus.DRAFT.value)
+            ))
+            if (result.rowcount or 0) == 0:
+                logger.warning(
+                    f"[Acceptance] Match {match_id} já não está em ACCEPTING, ignorando transição"
+                )
+                return
             
             # Atualiza estado dos jogadores para IN_DRAFT (seguindo regras do Spring backend)
             all_players = (

@@ -32,6 +32,9 @@ from app.domain.entities import (
     DiscordLolLink,
     Setting,
     EventInbox,
+    IdempotencyRequest,
+    MatchAcceptance,
+    DraftAction,
 )
 
 # Constantes

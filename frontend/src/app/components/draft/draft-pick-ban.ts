@@ -1316,7 +1316,15 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
 
       logDraft('[syncSessionWithBackend] ✅ Interface atualizada após sincronização');
       saveLogToRoot(`✅ [syncSessionWithBackend] Interface atualizada após sincronização`);
-    } catch (error) {
+    } catch (error: any) {
+      // ✅ TRATAMENTO ESPECÍFICO: backend pythonic não expõe /draft-session (404 é esperado)
+      const status = error?.status ?? error?.statusCode;
+      if (status === 404) {
+        logDraft('[syncSessionWithBackend] ⚠️ Endpoint /draft-session não existe no backend atual (404) - ignorando sem retry');
+        saveLogToRoot(`⚠️ [syncSessionWithBackend] /draft-session não disponível (404) - usando apenas eventos em tempo real`);
+        return;
+      }
+
       logDraft('[syncSessionWithBackend] ❌ Erro ao sincronizar com backend:', error);
       saveLogToRoot(`❌ [syncSessionWithBackend] Erro: ${error}`);
     }
@@ -1353,7 +1361,15 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
         } else {
           throw new Error('Resposta inválida do backend');
         }
-      } catch (error) {
+      } catch (error: any) {
+        // ✅ TRATAMENTO ESPECÍFICO: backend pythonic não expõe /draft-session (404 é esperado)
+        const status = error?.status ?? error?.statusCode;
+        if (status === 404) {
+          logDraft(`⚠️ [syncSessionWithRetry] /draft-session retornou 404 - desativando retries para backend atual`);
+          saveLogToRoot(`⚠️ [syncSessionWithRetry] /draft-session não existe (404) - usando apenas fluxo WebSocket`);
+          return;
+        }
+
         logDraft(`❌ [syncSessionWithRetry] Tentativa ${attempt} falhou:`, error);
         saveLogToRoot(`❌ [syncSessionWithRetry] Tentativa ${attempt} falhou: ${JSON.stringify(error)}`);
 
@@ -2653,12 +2669,11 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
           // ✅ OTIMIZAÇÃO: Sincronização imediata após ação + retry automático
           this.syncSessionWithRetry();
 
-          // ✅ MELHORADO: Aguardar um pouco antes de parar o loading
-          setTimeout(() => {
-            this.isWaitingBackend.set(false);
-            logDraft('✅ [onanySelected] Loading finalizado');
-            saveLogToRoot(`✅ [onanySelected] Loading finalizado`);
-          }, 1000);
+          // ✅ MELHORADO: Encerrar loading assim que o backend confirmar
+          // (sem atraso artificial para deixar o feedback visual mais rápido)
+          this.isWaitingBackend.set(false);
+          logDraft('✅ [onanySelected] Loading finalizado');
+          saveLogToRoot(`✅ [onanySelected] Loading finalizado`);
         } catch (httpError: any) {
           // #region agent log
           fetch('http://127.0.0.1:7242/ingest/1c9fdd08-b1e1-44bf-90ef-023a6eec95c9', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ location: 'draft-pick-ban.ts:2623', 'message': 'onanySelected: erro HTTP', 'data': { 'status': httpError?.status, 'statusText': httpError?.statusText, 'message': httpError?.message, 'error': httpError?.error }, timestamp: Date.now(), sessionId: 'debug-session', runId: 'run1', hypothesisId: 'G' }) }).catch(() => { });
@@ -2715,11 +2730,9 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
 
             // Se o fallback funcionar, seguir o fluxo normal
             this.syncSessionWithRetry();
-            setTimeout(() => {
-              this.isWaitingBackend.set(false);
-              logDraft('✅ [onanySelected] Loading finalizado (fallback)');
-              saveLogToRoot(`✅ [onanySelected] Loading finalizado (fallback)`);
-            }, 1000);
+            this.isWaitingBackend.set(false);
+            logDraft('✅ [onanySelected] Loading finalizado (fallback)');
+            saveLogToRoot(`✅ [onanySelected] Loading finalizado (fallback)`);
             return;
           } catch (fallbackError) {
             saveLogToRoot(`❌ [onanySelected] Fallback também falhou: ${fallbackError}`);

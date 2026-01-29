@@ -6,7 +6,11 @@ Endpoints para gerenciamento da fila de matchmaking.
 
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
+import logging
+import json
+import time
+
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, status
 
 from app.infrastructure.config.settings import settings
 from app.domain.exceptions import DiscordLinkRequiredError
@@ -18,11 +22,17 @@ from app.domain.schemas.queue_schema import (
 from app.interfaces.api.v1.dependencies.services import (
     get_match_service,
     get_queue_service,
+    get_idempotency_service,
 )
 from app.application.services.queue_service import QueueService
+from app.application.services.idempotency_service import (
+    IdempotencyService,
+    IdempotencyConflictError,
+)
 from app.application.services.match_service import MatchService
 
 router = APIRouter(prefix="/queue")
+logger = logging.getLogger(__name__)
 
 
 @router.get(
@@ -91,12 +101,15 @@ async def get_queue_status(
 )
 async def join_queue(
     request: JoinQueueRequest,
+    response: Response,
     x_summoner_name: str = Header(..., alias="X-Summoner-Name"),
+    idempotency_key: str = Header(..., alias="Idempotency-Key"),
     require_discord: bool = Query(
         bool(settings.DISCORD_BOT_TOKEN or settings.DISCORD_GUILD_ID or settings.DISCORD_QUEUE_CHANNEL_ID),
         description="Validar vínculo Discord",
     ),
     service: QueueService = Depends(get_queue_service),
+    idempotency_service: IdempotencyService = Depends(get_idempotency_service),
 ) -> dict:
     """
     Adiciona jogador à fila de matchmaking.
@@ -106,6 +119,30 @@ async def join_queue(
     - Jogador não pode já estar na fila
     - Deve estar conectado ao Discord (se configurado)
     """
+    # region agent log
+    try:
+        with open(r"d:\lol-fazenda-inhouse\.cursor\debug.log", "a", encoding="utf-8") as f:
+            f.write(
+                json.dumps(
+                    {
+                        "sessionId": "debug-session",
+                        "runId": "pre-fix",
+                        "hypothesisId": "H2",
+                        "location": "backend/queue_router.py:100",
+                        "message": "join_queue entered",
+                        "data": {
+                            "summoner_name": request.summoner_name,
+                            "has_idempotency_key": bool(idempotency_key),
+                        },
+                        "timestamp": int(time.time() * 1000),
+                    }
+                )
+                + "\n"
+            )
+    except Exception:
+        # Logging must not break request handling
+        pass
+    # endregion
     # Validar que o header corresponde ao request
     if x_summoner_name.lower() != request.summoner_name.lower():
         raise HTTPException(
@@ -113,13 +150,91 @@ async def join_queue(
             detail="Nome do invocador não corresponde ao header",
         )
     
+    payload = {
+        "action": "queue.join",
+        "summoner_name": request.summoner_name,
+        "region": request.region,
+        "primary_lane": request.primary_lane.value,
+        "secondary_lane": request.secondary_lane.value,
+    }
+
+    try:
+        idempotency_result = await idempotency_service.begin(
+            scope="queue.join",
+            key=idempotency_key,
+            payload=payload,
+        )
+    except IdempotencyConflictError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+
+    if idempotency_result.is_replay and idempotency_result.response_body is not None:
+        logger.info(
+            "[Idempotency] replay queue.join key=%s summoner=%s",
+            idempotency_key,
+            request.summoner_name,
+        )
+        if response is not None and idempotency_result.response_status is not None:
+            response.status_code = idempotency_result.response_status
+        return idempotency_result.response_body
+
     try:
         await service.join_queue(request, require_discord=require_discord)
     except DiscordLinkRequiredError as exc:
+        # region agent log
+        try:
+            with open(r"d:\lol-fazenda-inhouse\.cursor\debug.log", "a", encoding="utf-8") as f:
+                f.write(
+                    json.dumps(
+                        {
+                            "sessionId": "debug-session",
+                            "runId": "pre-fix",
+                            "hypothesisId": "H3",
+                            "location": "backend/queue_router.py:155",
+                            "message": "DiscordLinkRequiredError in join_queue",
+                            "data": {
+                                "summoner_name": request.summoner_name,
+                            },
+                            "timestamp": int(time.time() * 1000),
+                        }
+                    )
+                    + "\n"
+                )
+        except Exception:
+            pass
+        # endregion
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=str(exc),
         ) from exc
+    except Exception as exc:
+        # region agent log
+        try:
+            import traceback
+            with open(r"d:\lol-fazenda-inhouse\.cursor\debug.log", "a", encoding="utf-8") as f:
+                f.write(
+                    json.dumps(
+                        {
+                            "sessionId": "debug-session",
+                            "runId": "post-fix",
+                            "hypothesisId": "H5",
+                            "location": "backend/queue_router.py:180",
+                            "message": "Unexpected exception in join_queue",
+                            "data": {
+                                "summoner_name": request.summoner_name,
+                                "exception_type": type(exc).__name__,
+                                "exception_message": str(exc),
+                                "traceback": traceback.format_exc(),
+                            },
+                            "timestamp": int(time.time() * 1000),
+                        }
+                    )
+                    + "\n"
+                )
+        except Exception:
+            pass
+        # endregion
+        logger.error(f"Unexpected error in join_queue: {exc}", exc_info=True)
+        raise
     state = await service.get_queue_state()
 
     position = next(
@@ -128,11 +243,25 @@ async def join_queue(
         None,
     )
 
-    return {
+    result_payload = {
         "success": True,
         "message": f"Jogador {request.summoner_name} adicionado à fila",
         "position": position,
     }
+
+    await idempotency_service.complete(
+        idempotency_result.request,
+        status_code=status.HTTP_201_CREATED,
+        response_body=result_payload,
+    )
+
+    logger.info(
+        "[Idempotency] completed queue.join key=%s summoner=%s",
+        idempotency_key,
+        request.summoner_name,
+    )
+
+    return result_payload
 
 
 @router.post(
@@ -141,17 +270,58 @@ async def join_queue(
     description="Remove o jogador da fila de matchmaking.",
 )
 async def leave_queue(
+    response: Response,
     x_summoner_name: str = Header(..., alias="X-Summoner-Name"),
+    idempotency_key: str = Header(..., alias="Idempotency-Key"),
     service: QueueService = Depends(get_queue_service),
+    idempotency_service: IdempotencyService = Depends(get_idempotency_service),
 ) -> dict:
     """
     Remove jogador da fila de matchmaking.
     """
+    payload = {
+        "action": "queue.leave",
+        "summoner_name": x_summoner_name,
+    }
+
+    try:
+        idempotency_result = await idempotency_service.begin(
+            scope="queue.leave",
+            key=idempotency_key,
+            payload=payload,
+        )
+    except IdempotencyConflictError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+
+    if idempotency_result.is_replay and idempotency_result.response_body is not None:
+        logger.info(
+            "[Idempotency] replay queue.leave key=%s summoner=%s",
+            idempotency_key,
+            x_summoner_name,
+        )
+        if response is not None and idempotency_result.response_status is not None:
+            response.status_code = idempotency_result.response_status
+        return idempotency_result.response_body
+
     await service.leave_queue(x_summoner_name)
-    return {
+    result_payload = {
         "success": True,
         "message": f"Jogador {x_summoner_name} removido da fila",
     }
+
+    await idempotency_service.complete(
+        idempotency_result.request,
+        status_code=status.HTTP_200_OK,
+        response_body=result_payload,
+    )
+
+    logger.info(
+        "[Idempotency] completed queue.leave key=%s summoner=%s",
+        idempotency_key,
+        x_summoner_name,
+    )
+
+    return result_payload
 
 
 @router.post(

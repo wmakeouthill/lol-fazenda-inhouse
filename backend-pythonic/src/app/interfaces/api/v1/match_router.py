@@ -5,8 +5,10 @@ Endpoints para gerenciamento de partidas.
 """
 
 from typing import Optional, Any
+import logging
+from dataclasses import asdict, is_dataclass
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, status
 from pydantic import BaseModel, Field
 from sqlalchemy import cast, func, or_, select, String
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -36,11 +38,17 @@ from app.interfaces.api.v1.dependencies.services import (
     get_match_service,
     get_vote_service,
     get_draft_service,
+    get_idempotency_service,
+)
+from app.application.services.idempotency_service import (
+    IdempotencyService,
+    IdempotencyConflictError,
 )
 from app.infrastructure.database.session import get_session
 
 router = APIRouter()
 compat_router = APIRouter()
+logger = logging.getLogger(__name__)
 
 
 class MatchAcceptanceRequest(BaseModel):
@@ -170,33 +178,115 @@ async def remake_match(
 @router.post("/accept")
 async def accept_match(
     payload: MatchAcceptanceRequest,
+    response: Response,
+    idempotency_key: str = Header(..., alias="Idempotency-Key"),
     acceptance_service: MatchAcceptanceService = Depends(get_match_acceptance_service),
+    idempotency_service: IdempotencyService = Depends(get_idempotency_service),
 ):
     """Aceita partida encontrada (compatibilidade frontend)."""
     try:
-        return await acceptance_service.accept(payload.match_id, payload.summoner_name)
+        idempotency_result = await idempotency_service.begin(
+            scope="match.accept",
+            key=idempotency_key,
+            payload={
+                "action": "match.accept",
+                "match_id": payload.match_id,
+                "summoner_name": payload.summoner_name,
+            },
+        )
+    except IdempotencyConflictError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+
+    if idempotency_result.is_replay and idempotency_result.response_body is not None:
+        logger.info(
+            "[Idempotency] replay match.accept key=%s match_id=%s summoner=%s",
+            idempotency_key,
+            payload.match_id,
+            payload.summoner_name,
+        )
+        if idempotency_result.response_status is not None:
+            response.status_code = idempotency_result.response_status
+        return idempotency_result.response_body
+
+    try:
+        result = await acceptance_service.accept(payload.match_id, payload.summoner_name)
     except MatchNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     except PlayerNotInMatchError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     except (AcceptanceExpiredError, AcceptanceAlreadyProcessedError) as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+
+    response_body = asdict(result) if is_dataclass(result) else result
+    await idempotency_service.complete(
+        idempotency_result.request,
+        status_code=status.HTTP_200_OK,
+        response_body=response_body,
+    )
+    logger.info(
+        "[Idempotency] completed match.accept key=%s match_id=%s summoner=%s",
+        idempotency_key,
+        payload.match_id,
+        payload.summoner_name,
+    )
+    return result
 
 
 @router.post("/decline")
 async def decline_match(
     payload: MatchAcceptanceRequest,
+    response: Response,
+    idempotency_key: str = Header(..., alias="Idempotency-Key"),
     acceptance_service: MatchAcceptanceService = Depends(get_match_acceptance_service),
+    idempotency_service: IdempotencyService = Depends(get_idempotency_service),
 ):
     """Recusa partida encontrada (compatibilidade frontend)."""
     try:
-        return await acceptance_service.decline(payload.match_id, payload.summoner_name)
+        idempotency_result = await idempotency_service.begin(
+            scope="match.decline",
+            key=idempotency_key,
+            payload={
+                "action": "match.decline",
+                "match_id": payload.match_id,
+                "summoner_name": payload.summoner_name,
+            },
+        )
+    except IdempotencyConflictError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+
+    if idempotency_result.is_replay and idempotency_result.response_body is not None:
+        logger.info(
+            "[Idempotency] replay match.decline key=%s match_id=%s summoner=%s",
+            idempotency_key,
+            payload.match_id,
+            payload.summoner_name,
+        )
+        if idempotency_result.response_status is not None:
+            response.status_code = idempotency_result.response_status
+        return idempotency_result.response_body
+
+    try:
+        result = await acceptance_service.decline(payload.match_id, payload.summoner_name)
     except MatchNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     except PlayerNotInMatchError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     except (AcceptanceExpiredError, AcceptanceAlreadyProcessedError) as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+
+    response_body = asdict(result) if is_dataclass(result) else result
+    await idempotency_service.complete(
+        idempotency_result.request,
+        status_code=status.HTTP_200_OK,
+        response_body=response_body,
+    )
+    logger.info(
+        "[Idempotency] completed match.decline key=%s match_id=%s summoner=%s",
+        idempotency_key,
+        payload.match_id,
+        payload.summoner_name,
+    )
+    return result
 
 
 class DraftActionRequest(BaseModel):
@@ -214,7 +304,10 @@ class DraftActionRequest(BaseModel):
 @router.post("/draft-action")
 async def process_draft_action(
     payload: DraftActionRequest,
+    response: Response,
+    idempotency_key: str = Header(..., alias="Idempotency-Key"),
     draft_service_instance = Depends(get_draft_service),
+    idempotency_service: IdempotencyService = Depends(get_idempotency_service),
 ):
     """Processa ação de draft (pick ou ban) - compatibilidade frontend."""
     import logging
@@ -233,6 +326,34 @@ async def process_draft_action(
         ChampionNotAvailableError,
     )
     
+    try:
+        idempotency_result = await idempotency_service.begin(
+            scope="draft.action",
+            key=idempotency_key,
+            payload={
+                "action": "draft.action",
+                "match_id": payload.matchId,
+                "player_id": payload.playerId,
+                "champion_id": payload.championId,
+                "action_type": payload.action,
+                "action_index": payload.actionIndex,
+            },
+        )
+    except IdempotencyConflictError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+
+    if idempotency_result.is_replay and idempotency_result.response_body is not None:
+        logger.info(
+            "[Idempotency] replay draft.action key=%s match_id=%s player=%s action_index=%s",
+            idempotency_key,
+            payload.matchId,
+            payload.playerId,
+            payload.actionIndex,
+        )
+        if idempotency_result.response_status is not None:
+            response.status_code = idempotency_result.response_status
+        return idempotency_result.response_body
+
     try:
         # Converter action string para enum
         if payload.action.lower() == "ban":
@@ -256,20 +377,37 @@ async def process_draft_action(
             summoner_name=payload.playerId,
             action_type=action_type,
             champion_id=payload.championId,
+            action_index=payload.actionIndex,
         )
-        
+
         logger.info(
             f"[DraftAction] Ação processada com sucesso: match_id={payload.matchId} "
             f"action_index={result.action_index} next_action_index={result.next_action_index}"
         )
-        
-        return {
+
+        result_payload = {
             "success": True,
             "matchId": payload.matchId,
             "actionIndex": result.action_index,
             "nextActionIndex": result.next_action_index,
             "isComplete": result.is_complete,
         }
+
+        await idempotency_service.complete(
+            idempotency_result.request,
+            status_code=status.HTTP_200_OK,
+            response_body=result_payload,
+        )
+
+        logger.info(
+            "[Idempotency] completed draft.action key=%s match_id=%s player=%s action_index=%s",
+            idempotency_key,
+            payload.matchId,
+            payload.playerId,
+            payload.actionIndex,
+        )
+
+        return result_payload
     except DraftNotFoundError as exc:
         logger.error(f"[DraftAction] Draft não encontrado: {exc}")
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc

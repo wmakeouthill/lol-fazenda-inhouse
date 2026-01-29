@@ -17,7 +17,6 @@ from typing import AsyncGenerator
 import logging
 
 from fastapi import FastAPI
-from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
 
 from app.application.services.draft_service import get_draft_service
@@ -175,50 +174,99 @@ def create_app() -> FastAPI:
         lifespan=lifespan,
     )
     
-    # === CORS CUSTOMIZADO (DESENVOLVIMENTO) ===
-    # Em desenvolvimento, usamos middleware customizado que:
-    # 1. Trata requisições OPTIONS (preflight CORS)
-    # 2. Adiciona headers CORS em todas as respostas
-    # 3. NÃO bloqueia WebSocket (diferente do CORSMiddleware padrão)
+    # === CORS ===
+    # Middleware único e robusto para garantir headers CORS em dev e prod.
+    # - Em dev: permite qualquer origem (ecoando o Origin para evitar wildcard com credenciais)
+    # - Em prod: respeita CORS_ORIGINS
     from starlette.requests import Request
     from starlette.responses import Response
-    
+
     print(f"🔧 Ambiente: {settings.ENVIRONMENT}, is_development: {settings.is_development}")
-    
-    if settings.is_development:
-        print("✅ Usando CORS permissivo para desenvolvimento")
-        
-        @app.middleware("http")
-        async def cors_middleware(request: Request, call_next):
-            """Middleware CORS customizado que permite tudo em desenvolvimento."""
-            # Trata preflight OPTIONS
-            if request.method == "OPTIONS":
-                return Response(
-                    status_code=200,
-                    headers={
-                        "Access-Control-Allow-Origin": "*",
-                        "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS, PATCH",
-                        "Access-Control-Allow-Headers": "*",
-                        "Access-Control-Max-Age": "86400",
-                    },
-                )
-            
-            # Processa requisição normal
-            response = await call_next(request)
-            response.headers["Access-Control-Allow-Origin"] = "*"
+
+    def _resolve_allow_origin(origin: str | None) -> str | None:
+        if settings.is_development:
+            return origin or "*"
+
+        if not origin:
+            return None
+
+        allowed = settings.cors_origins_list
+        if "*" in allowed or origin in allowed:
+            return origin
+        return None
+
+    @app.middleware("http")
+    async def cors_middleware(request: Request, call_next):
+        origin = request.headers.get("origin")
+        allow_origin = _resolve_allow_origin(origin)
+
+        # region agent log
+        try:
+            # Log apenas requests relacionados à fila para depuração
+            path = request.url.path
+            if "/queue/join" in path:
+                import json as _json
+                import time as _time
+                from pathlib import Path as _Path
+
+                log_path = _Path(__file__).resolve().parents[3] / ".cursor" / "debug.log"
+                log_path.parent.mkdir(parents=True, exist_ok=True)
+                with log_path.open("a", encoding="utf-8") as f:
+                    f.write(
+                        _json.dumps(
+                            {
+                                "sessionId": "debug-session",
+                                "runId": "post-fix",
+                                "hypothesisId": "H3",
+                                "location": "backend/main.py:cors_middleware",
+                                "message": "CORS middleware entry",
+                                "data": {
+                                    "method": request.method,
+                                    "path": path,
+                                    "origin": origin,
+                                    "allow_origin": allow_origin,
+                                },
+                                "timestamp": int(_time.time() * 1000),
+                            }
+                        )
+                        + "\n"
+                    )
+        except Exception:
+            # Nunca quebrar a request por causa de log
+            pass
+        # endregion
+
+        if request.method == "OPTIONS":
+            if allow_origin is None:
+                return Response(status_code=403)
+
+            allow_headers = request.headers.get(
+                "access-control-request-headers",
+                "Authorization, Content-Type, Idempotency-Key, X-Summoner-Name",
+            )
+            headers = {
+                "Access-Control-Allow-Origin": allow_origin,
+                "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS, PATCH",
+                "Access-Control-Allow-Headers": allow_headers,
+                "Access-Control-Max-Age": "86400",
+                "Vary": "Origin",
+            }
+            if allow_origin != "*":
+                headers["Access-Control-Allow-Credentials"] = "true"
+            return Response(status_code=200, headers=headers)
+
+        response = await call_next(request)
+        if allow_origin is not None:
+            response.headers["Access-Control-Allow-Origin"] = allow_origin
             response.headers["Access-Control-Allow-Methods"] = "GET, POST, PUT, DELETE, OPTIONS, PATCH"
-            response.headers["Access-Control-Allow-Headers"] = "*"
-            return response
-    else:
-        print("⚠️ Usando CORSMiddleware padrão (produção)")
-        app.add_middleware(
-            CORSMiddleware,
-            allow_origins=settings.cors_origins_list,
-            allow_credentials=True,
-            allow_methods=["*"],
-            allow_headers=["*"],
-            expose_headers=["*"],
-        )
+            response.headers["Access-Control-Allow-Headers"] = request.headers.get(
+                "access-control-request-headers",
+                "Authorization, Content-Type, Idempotency-Key, X-Summoner-Name",
+            )
+            response.headers["Vary"] = "Origin"
+            if allow_origin != "*":
+                response.headers["Access-Control-Allow-Credentials"] = "true"
+        return response
     
     # === EXCEPTION HANDLERS ===
     setup_exception_handlers(app)

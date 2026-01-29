@@ -28,6 +28,12 @@ from app.infrastructure.repositories.queue_player_repository_impl import (
 from app.infrastructure.repositories.setting_repository_impl import (
     SQLAlchemySettingRepository,
 )
+from app.infrastructure.repositories.idempotency_request_repository_impl import (
+    SQLAlchemyIdempotencyRequestRepository,
+)
+from app.infrastructure.repositories.match_acceptance_repository_impl import (
+    SQLAlchemyMatchAcceptanceRepository,
+)
 
 __all__ = [
     "SQLAlchemyDiscordConfigRepository",
@@ -38,4 +44,6 @@ __all__ = [
     "SQLAlchemyPlayerRepository",
     "SQLAlchemyQueuePlayerRepository",
     "SQLAlchemySettingRepository",
+    "SQLAlchemyIdempotencyRequestRepository",
+    "SQLAlchemyMatchAcceptanceRepository",
 ]

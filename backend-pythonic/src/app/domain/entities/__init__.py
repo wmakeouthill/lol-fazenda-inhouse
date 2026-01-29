@@ -12,6 +12,9 @@ from .discord_config import DiscordConfig
 from .discord_lol_link import DiscordLolLink
 from .setting import Setting
 from .event_inbox import EventInbox
+from .idempotency_request import IdempotencyRequest
+from .match_acceptance import MatchAcceptance
+from .draft_action import DraftAction
 
 __all__ = [
     "Player",
@@ -22,4 +25,7 @@ __all__ = [
     "DiscordLolLink",
     "Setting",
     "EventInbox",
+    "IdempotencyRequest",
+    "MatchAcceptance",
+    "DraftAction",
 ]

@@ -277,6 +277,36 @@ export class App implements OnInit, OnDestroy {
           _updateTimestamp: Date.now()
         };
 
+        // ✅ Ao entrar em draft, zerar explicitamente o timer de aceitação do match_found
+        const previousAcceptanceTimer = this.matchFoundData?.acceptanceTimer;
+
+        if (this.matchFoundData) {
+          this.matchFoundData = {
+            ...this.matchFoundData,
+            acceptanceTimer: 0
+          };
+        }
+
+        // #region agent log
+        fetch('http://127.0.0.1:7242/ingest/1c9fdd08-b1e1-44bf-90ef-023a6eec95c9', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            location: 'app.ts:276',
+            message: 'draftStarted$: acceptanceTimer resetado na transição para draft',
+            data: {
+              matchId: draftData.matchId,
+              previousAcceptanceTimer,
+              newAcceptanceTimer: this.matchFoundData?.acceptanceTimer ?? null
+            },
+            timestamp: Date.now(),
+            sessionId: 'debug-session',
+            runId: 'run1',
+            hypothesisId: 'G'
+          })
+        }).catch(() => { });
+        // #endregion
+
         // #region agent log
         fetch('http://127.0.0.1:7242/ingest/1c9fdd08-b1e1-44bf-90ef-023a6eec95c9', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ location: 'app.ts:277', message: 'draftStarted$: antes de transicionar', data: { matchId: draftData.matchId, hasDraftData: !!this.draftData, inDraftPhase: this.inDraftPhase, showMatchFound: this._showMatchFoundSignal() }, timestamp: Date.now(), sessionId: 'debug-session', runId: 'run1', hypothesisId: 'C' }) }).catch(() => { });
         // #endregion
@@ -698,6 +728,26 @@ export class App implements OnInit, OnDestroy {
     if (this.inDraftPhase && this.draftData) {
       const newTimeRemaining = timerData.timeRemaining !== undefined ? timerData.timeRemaining : 30;
 
+      // #region agent log
+      fetch('http://127.0.0.1:7242/ingest/1c9fdd08-b1e1-44bf-90ef-023a6eec95c9', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          location: 'app.ts:699',
+          message: 'updateDraftUpdate: timer recebido do Electron',
+          data: {
+            matchId: this.draftData.matchId || timerData.matchId,
+            timeRemaining: newTimeRemaining,
+            rawTimerData: timerData
+          },
+          timestamp: Date.now(),
+          sessionId: 'debug-session',
+          runId: 'run1',
+          hypothesisId: 'H'
+        })
+      }).catch(() => { });
+      // #endregion
+
       this.draftTimer = newTimeRemaining;
 
       // ✅ CORRETO: Criar nova referência do objeto para Signals + OnPush detectarem
@@ -741,6 +791,15 @@ export class App implements OnInit, OnDestroy {
 
       const currentAction = data.currentAction !== undefined ? data.currentAction :
         data.currentIndex !== undefined ? data.currentIndex : 0;
+
+      // ✅ CRÍTICO: Resetar imediatamente o timer local quando uma ação é processada
+      // para que o feedback visual acompanhe o backend sem esperar o próximo tick.
+      const newTimeRemaining =
+        data.timeRemaining !== undefined
+          ? data.timeRemaining
+          : (data.timerSeconds !== undefined
+            ? data.timerSeconds
+            : (this.draftData.timeRemaining ?? this.draftTimer ?? 30));
 
       console.log('🔍 [App] Dados extraídos:', {
         hasPhases: !!phases,
@@ -805,13 +864,28 @@ export class App implements OnInit, OnDestroy {
         currentAction: currentAction,
         currentIndex: currentAction,
         currentPlayer: data.currentPlayer,
-        timeRemaining: data.timeRemaining !== undefined ? data.timeRemaining : this.draftData.timeRemaining,
+        timeRemaining: newTimeRemaining,
         teams: updatedTeams,
         currentPhase: data.currentPhase,
         currentTeam: data.currentTeam,
         currentActionType: data.currentActionType,
         _updateTimestamp: Date.now() // ✅ Força mudança de referência
       };
+
+      // ✅ Mantém o timer numérico interno em sincronia com o estado do draft
+      this.draftTimer = newTimeRemaining;
+
+      // ✅ Disparar também o evento leve de timer para o componente de draft,
+      // garantindo reset visual imediato mesmo antes do próximo tick.
+      const timerEvent = new CustomEvent('draftTimerUpdate', {
+        detail: {
+          matchId: this.draftData.matchId,
+          timeRemaining: newTimeRemaining,
+          timestamp: Date.now()
+        }
+      });
+      document.dispatchEvent(timerEvent);
+      console.log('📢 [App] draftTimerUpdate disparado a partir do draftUpdated:', timerEvent.detail);
 
       console.log('✅ [App] DraftData atualizado COM NOVA REFERÊNCIA:', {
         phasesLength: this.draftData.phases?.length,
@@ -2317,6 +2391,29 @@ export class App implements OnInit, OnDestroy {
 
     const data = message.data || message;
 
+    // #region agent log
+    fetch('http://127.0.0.1:7242/ingest/1c9fdd08-b1e1-44bf-90ef-023a6eec95c9', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        location: 'app.ts:2392',
+        message: 'handleMatchFound: entrada',
+        data: {
+          matchId: data?.matchId,
+          hasTeams: !!data?.teams,
+          hasBluePlayers: !!data?.teams?.blue?.players,
+          hasRedPlayers: !!data?.teams?.red?.players,
+          showMatchFound: this._showMatchFoundSignal(),
+          currentMatchFoundId: this.matchFoundData?.matchId ?? null
+        },
+        timestamp: Date.now(),
+        sessionId: 'debug-session',
+        runId: 'run1',
+        hypothesisId: 'I'
+      })
+    }).catch(() => { });
+    // #endregion
+
     // ✅ CRÍTICO: Não duplicar modal se já estiver sendo exibido para o MESMO matchId
     if (this._showMatchFoundSignal() && this.matchFoundData?.matchId === data.matchId) {
       console.log('⏭️ [App] Match found JÁ está sendo exibido para matchId:', data.matchId);
@@ -2326,6 +2423,26 @@ export class App implements OnInit, OnDestroy {
     // ✅ OTIMIZADO: Validar estrutura unificada
     if (!data?.teams?.blue?.players || !data?.teams?.red?.players) {
       console.error('❌ [App] Estrutura teams inválida:', data);
+
+      // #region agent log
+      fetch('http://127.0.0.1:7242/ingest/1c9fdd08-b1e1-44bf-90ef-023a6eec95c9', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          location: 'app.ts:2402',
+          message: 'handleMatchFound: estrutura inválida, evento ignorado',
+          data: {
+            matchId: data?.matchId,
+            hasTeams: !!data?.teams
+          },
+          timestamp: Date.now(),
+          sessionId: 'debug-session',
+          runId: 'run1',
+          hypothesisId: 'I'
+        })
+      }).catch(() => { });
+      // #endregion
+
       return;
     }
 
@@ -2376,6 +2493,26 @@ export class App implements OnInit, OnDestroy {
     this.cdr.detectChanges();
 
     console.log('✅ [App] Modal Match Found exibido IMEDIATAMENTE');
+
+    // #region agent log
+    fetch('http://127.0.0.1:7242/ingest/1c9fdd08-b1e1-44bf-90ef-023a6eec95c9', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        location: 'app.ts:2452',
+        message: 'handleMatchFound: modal exibido',
+        data: {
+          matchId: enrichedData.matchId,
+          acceptanceTimer: enrichedData.acceptanceTimer,
+          playerSide: enrichedData.playerSide
+        },
+        timestamp: Date.now(),
+        sessionId: 'debug-session',
+        runId: 'run1',
+        hypothesisId: 'I'
+      })
+    }).catch(() => { });
+    // #endregion
 
     // ✅ CRÍTICO: Aplicar atualizações pendentes e enviar ACK
     this.applyPendingAcceptanceUpdates(data.matchId);

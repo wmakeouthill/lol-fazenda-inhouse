@@ -506,6 +506,30 @@ export class ApiService {
       errorMessage = `Erro: ${error.error.message}`;
     } else {
       // Erro do lado do servidor
+      if (error.url && error.url.includes('/queue/join')) {
+        // #region agent log
+        fetch('http://127.0.0.1:7242/ingest/1c9fdd08-b1e1-44bf-90ef-023a6eec95c9', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            sessionId: 'debug-session',
+            runId: 'pre-fix',
+            hypothesisId: 'H1',
+            location: 'frontend/api.service.ts:500',
+            message: 'queue/join HTTP error',
+            data: {
+              status: error.status,
+              statusText: error.statusText,
+              message: error.message,
+              url: error.url || null,
+              errorType: (error as any).name || null
+            },
+            timestamp: Date.now()
+          })
+        }).catch(() => { });
+        // #endregion
+      }
+
       if (error.status === 503 && error.error?.error?.includes('Riot API')) {
         errorMessage = 'Chave da Riot API não configurada ou inválida. Configure uma chave válida nas configurações.';
 
@@ -742,19 +766,56 @@ export class ApiService {
   // New: join queue (used by app.ts)
   joinQueue(player: Player, preferences?: any): Observable<any> {
     const summonerName = player?.displayName || player?.summonerName || '';
+
+    // Normalizar lanes: converter "bot" para "adc" (backend espera "adc", não "bot")
+    const normalizeLane = (lane: string | undefined): string => {
+      if (!lane || lane === 'fill') return 'fill';
+      if (lane.toLowerCase() === 'bot') return 'adc';
+      return lane.toLowerCase();
+    };
+
     const payload: any = {
       playerId: player?.id || null,
       summonerName,
       region: player?.region || 'br1',
       customLp: preferences?.customLp || null,
-      primaryLane: preferences?.primaryLane || 'fill',
-      secondaryLane: preferences?.secondaryLane || 'fill'
+      primaryLane: normalizeLane(preferences?.primaryLane) || 'fill',
+      secondaryLane: normalizeLane(preferences?.secondaryLane) || 'fill'
     };
 
     const headers = this.getAuthenticatedHeaders();
     if (summonerName && !headers['X-Summoner-Name']) {
       headers['X-Summoner-Name'] = summonerName;
     }
+
+    // Garantir header de idempotência exigido pelo backend
+    if (!headers['Idempotency-Key']) {
+      const keyBase = summonerName || 'anonymous';
+      const uniqueSuffix = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+      headers['Idempotency-Key'] = `queue-join:${keyBase}:${uniqueSuffix}`;
+    }
+
+    // #region agent log
+    fetch('http://127.0.0.1:7242/ingest/1c9fdd08-b1e1-44bf-90ef-023a6eec95c9', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        sessionId: 'debug-session',
+        runId: 'post-fix',
+        hypothesisId: 'H2',
+        location: 'frontend/api.service.ts:743',
+        message: 'joinQueue HTTP call',
+        data: {
+          baseUrl: this.baseUrl,
+          isElectron: this.isElectron(),
+          hasPlayer: !!player,
+          hasSummonerName: !!summonerName,
+          hasIdempotencyHeader: !!(headers as any)['Idempotency-Key']
+        },
+        timestamp: Date.now()
+      })
+    }).catch(() => { });
+    // #endregion
 
     return this.http.post(`${this.baseUrl}/queue/join`, payload, {
       headers
@@ -805,15 +866,33 @@ export class ApiService {
   // Match endpoints (accept/decline)
   acceptMatch(matchId: number, playerId: number | null, playerName: string): Observable<any> {
     const payload = { matchId, summonerName: playerName }; // ✅ CORRIGIDO: Backend espera 'summonerName', não 'playerName'
+    const headers = this.getAuthenticatedHeaders();
+
+    // Garantir header de idempotência exigido pelo backend
+    if (!headers['Idempotency-Key']) {
+      const keyBase = playerName || 'anonymous';
+      const uniqueSuffix = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+      headers['Idempotency-Key'] = `match-accept:${matchId}:${keyBase}:${uniqueSuffix}`;
+    }
+
     return this.http.post(`${this.baseUrl}/match/accept`, payload, {
-      headers: this.getAuthenticatedHeaders()
+      headers
     }).pipe(catchError(this.handleError));
   }
 
   declineMatch(matchId: number, playerId: number | null, playerName: string): Observable<any> {
     const payload = { matchId, summonerName: playerName }; // ✅ CORRIGIDO: Backend espera 'summonerName', não 'playerName'
+    const headers = this.getAuthenticatedHeaders();
+
+    // Garantir header de idempotência exigido pelo backend
+    if (!headers['Idempotency-Key']) {
+      const keyBase = playerName || 'anonymous';
+      const uniqueSuffix = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+      headers['Idempotency-Key'] = `match-decline:${matchId}:${keyBase}:${uniqueSuffix}`;
+    }
+
     return this.http.post(`${this.baseUrl}/match/decline`, payload, {
-      headers: this.getAuthenticatedHeaders()
+      headers
     }).pipe(catchError(this.handleError));
   }
 

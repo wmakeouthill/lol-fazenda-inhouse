@@ -119,6 +119,16 @@ Todas as requisições autenticadas requerem o header:
 X-Summoner-Name: GameName#TagLine
 ```
 
+## ✅ Idempotência (ações críticas)
+
+Para ações críticas (fila, aceitar/recusar, draft), é obrigatório enviar:
+
+```
+Idempotency-Key: <uuid>
+```
+
+Requisições repetidas com a mesma chave retornam a **mesma resposta** e o **mesmo status**.
+
 ## 📦 Estrutura de Dependências
 
 ```

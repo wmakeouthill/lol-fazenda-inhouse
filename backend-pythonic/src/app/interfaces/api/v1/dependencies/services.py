@@ -17,6 +17,7 @@ from app.application.services.match_vote_service import get_match_vote_service
 from app.application.services.matchmaking_service import MatchmakingService
 from app.application.services.player_service import PlayerService
 from app.application.services.queue_service import QueueService
+from app.application.services.idempotency_service import IdempotencyService
 from app.application.services.unified_log_service import (
     UnifiedLogService,
     get_unified_log_service,
@@ -27,6 +28,7 @@ from app.infrastructure.repositories import (
     SQLAlchemyDiscordConfigRepository,
     SQLAlchemyDiscordLolLinkRepository,
     SQLAlchemyEventInboxRepository,
+    SQLAlchemyIdempotencyRequestRepository,
     SQLAlchemyMatchRepository,
     SQLAlchemyPlayerRepository,
     SQLAlchemyQueuePlayerRepository,
@@ -67,6 +69,20 @@ def get_event_inbox_repository(
 ) -> SQLAlchemyEventInboxRepository:
     """Retorna repositório de eventos (inbox)."""
     return SQLAlchemyEventInboxRepository(session)
+
+
+def get_idempotency_repository(
+    session: AsyncSession = Depends(get_session),
+) -> SQLAlchemyIdempotencyRequestRepository:
+    """Retorna repositório de idempotência."""
+    return SQLAlchemyIdempotencyRequestRepository(session)
+
+
+def get_idempotency_service(
+    repo: SQLAlchemyIdempotencyRequestRepository = Depends(get_idempotency_repository),
+) -> IdempotencyService:
+    """Retorna IdempotencyService."""
+    return IdempotencyService(repo)
 
 
 def get_discord_config_repository(

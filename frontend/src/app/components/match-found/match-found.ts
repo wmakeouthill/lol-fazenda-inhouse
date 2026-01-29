@@ -1,4 +1,4 @@
-import { Component, OnInit, OnDestroy, computed, effect, inject, input, output, ChangeDetectionStrategy } from '@angular/core';
+import { Component, OnInit, OnDestroy, computed, effect, inject, input, output, ChangeDetectionStrategy, signal, ChangeDetectorRef } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { ProfileIconService } from '../../services/profile-icon.service';
 import { Observable, of } from 'rxjs';
@@ -38,11 +38,9 @@ export class MatchFoundComponent implements OnInit, OnDestroy {
   acceptMatch = output<number>();
   declineMatch = output<number>();
 
-  // ✅ MODERNIZADO: Computed para timer baseado em matchData
-  acceptTimeLeft = computed(() => {
-    const data = this.matchData();
-    return data?.acceptanceTimer ?? 30;
-  });
+  // ✅ CORRIGIDO: Timer interno que decrementa automaticamente
+  private _acceptTimeLeft = signal<number>(30);
+  acceptTimeLeft = computed(() => this._acceptTimeLeft());
 
   // ✅ MODERNIZADO: Times ordenados com computed signals
   sortedBlueTeam = computed(() => {
@@ -97,6 +95,7 @@ export class MatchFoundComponent implements OnInit, OnDestroy {
 
   private countdownTimer?: number;
   private readonly playerIconMap = new Map<string, number>();
+  private currentMatchIdForTimer: number | null = null; // ✅ NOVO: Rastrear matchId atual do timer
 
   // ✅ NOVO: Flag para evitar tocar o som múltiplas vezes
   private matchFoundSoundPlayed = false;
@@ -106,6 +105,7 @@ export class MatchFoundComponent implements OnInit, OnDestroy {
   private readonly profileIconService = inject(ProfileIconService);
   public readonly botService = inject(BotService);
   private readonly audioService = inject(AudioService);
+  private readonly cdr = inject(ChangeDetectorRef);
 
   constructor() {
     // ✅ NOVO: Effect para reagir a mudanças em matchData
@@ -121,6 +121,15 @@ export class MatchFoundComponent implements OnInit, OnDestroy {
           soundPlayed: this.matchFoundSoundPlayed,
           lastPlayedMatchId: this.lastPlayedMatchId
         });
+
+        // ✅ CORRIGIDO: Inicializar timer interno com valor do backend (apenas se for nova partida)
+        const isNewMatchForTimer = this.currentMatchIdForTimer !== data.matchId;
+        if (isNewMatchForTimer && data.acceptanceTimer !== undefined && data.acceptanceTimer !== null) {
+          this.currentMatchIdForTimer = data.matchId;
+          this._acceptTimeLeft.set(data.acceptanceTimer);
+          this.startCountdownTimer();
+          logMatchFound('⏰ [MatchFound] Timer iniciado para matchId:', data.matchId, 'seconds:', data.acceptanceTimer);
+        }
 
         // Identificar usuário atual
         this.identifyCurrentUser();
@@ -142,11 +151,27 @@ export class MatchFoundComponent implements OnInit, OnDestroy {
       }
     });
 
+    // ✅ NOVO: Effect para sincronizar timer quando matchData.acceptanceTimer mudar externamente
+    effect(() => {
+      const data = this.matchData();
+      if (data?.acceptanceTimer !== undefined && data.acceptanceTimer !== null && data.matchId === this.currentMatchIdForTimer) {
+        // Sincronizar timer interno com valor do backend (para correções de sincronização)
+        const currentTimer = this._acceptTimeLeft();
+        const backendTimer = data.acceptanceTimer;
+        // Só atualizar se diferença for significativa (> 2 segundos) para evitar flicker
+        if (Math.abs(currentTimer - backendTimer) > 2) {
+          this._acceptTimeLeft.set(backendTimer);
+          logMatchFound('⏰ [MatchFound] Timer sincronizado com backend:', backendTimer);
+        }
+      }
+    });
+
     // ✅ NOVO: Effect para limpar recursos quando modal fechar
     effect(() => {
       const visible = this.isVisible();
       if (!visible) {
         this.cleanupResources();
+        this.currentMatchIdForTimer = null; // Resetar matchId do timer
       }
     });
   }
@@ -174,12 +199,38 @@ export class MatchFoundComponent implements OnInit, OnDestroy {
   }
 
   /**
+   * ✅ NOVO: Inicia timer de countdown que decrementa automaticamente
+   */
+  private startCountdownTimer(): void {
+    // Limpar timer anterior se existir
+    if (this.countdownTimer) {
+      clearInterval(this.countdownTimer);
+    }
+
+    // Iniciar novo timer que decrementa a cada segundo
+    this.countdownTimer = window.setInterval(() => {
+      const current = this._acceptTimeLeft();
+      if (current > 0) {
+        this._acceptTimeLeft.set(current - 1);
+        // ✅ CRÍTICO: Marcar para detecção de mudanças com OnPush
+        this.cdr.markForCheck();
+      } else {
+        // Timer chegou a zero, parar
+        if (this.countdownTimer) {
+          clearInterval(this.countdownTimer);
+          this.countdownTimer = undefined;
+        }
+      }
+    }, 1000);
+  }
+
+  /**
    * Limpa todos os recursos (timer, som, etc)
    */
   private cleanupResources(): void {
     logMatchFound('🧹 [MatchFound] cleanupResources() - Limpando recursos');
 
-    // Garantir que timer local não existe (não deve existir)
+    // Garantir que timer local seja removido
     if (this.countdownTimer) {
       logMatchFound('⚠️ [MatchFound] Timer local encontrado - removendo');
       clearInterval(this.countdownTimer);
@@ -189,6 +240,7 @@ export class MatchFoundComponent implements OnInit, OnDestroy {
     // ✅ NOVO: Resetar flag de som para permitir tocar novamente na próxima partida
     logMatchFound('🔄 [MatchFound] Resetando flag de som (mantendo lastPlayedMatchId)');
     this.matchFoundSoundPlayed = false;
+    this.currentMatchIdForTimer = null; // Resetar matchId do timer
     // Nota: NÃO resetar lastPlayedMatchId aqui - ela deve persistir entre fechamentos do modal
 
     // Garantir que som de match found seja parado

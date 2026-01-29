@@ -33,6 +33,8 @@ from app.infrastructure.cache.state_manager import (
 )
 from app.infrastructure.cache.concurrency import event_bus
 from app.infrastructure.database.session import AsyncSessionLocal
+from app.domain.entities.draft_action import DraftAction
+from sqlalchemy.dialects.postgresql import insert
 from app.application.services.draft_persistence_service import DraftPersistenceService
 from app.infrastructure.config.settings import settings
 
@@ -231,6 +233,7 @@ class DraftService:
         action_type: DraftActionType,
         champion_id: int,
         champion_name: Optional[str] = None,
+        action_index: Optional[int] = None,
     ) -> DraftActionResult:
         """
         Processa uma ação de draft (pick ou ban).
@@ -254,6 +257,11 @@ class DraftService:
                 raise DraftAlreadyCompleteError(match_id)
             
             # Valida turno
+            if action_index is not None and action_index != draft.current_action_index:
+                raise InvalidDraftActionError(
+                    f"Expected action_index {draft.current_action_index}, got {action_index}"
+                )
+
             current_slot = DRAFT_ORDER[draft.current_action_index]
             expected_team = current_slot.team
             expected_action = current_slot.action_type
@@ -358,6 +366,22 @@ class DraftService:
 
             # Salva estado
             await state_manager.update_draft(match_id, lambda d: None)  # Trigger save
+
+            # Persistir ação para idempotência por slot
+            await self._persist_action(
+                match_id=match_id,
+                action_index=action_index,
+                summoner_name=summoner_name,
+                action_type=action_type.value,
+                champion_id=champion_id,
+                response_body={
+                    "success": True,
+                    "matchId": match_id,
+                    "actionIndex": action_index,
+                    "nextActionIndex": None if is_complete else draft.current_action_index,
+                    "isComplete": is_complete,
+                },
+            )
             
             # CRÍTICO: Notifica atualização IMEDIATAMENTE após resetar timer
             # Isso garante que frontend receba timer resetado e próxima ação
@@ -391,6 +415,34 @@ class DraftService:
                 next_action_index=None if is_complete else draft.current_action_index,
                 is_complete=is_complete,
             )
+
+    async def _persist_action(
+        self,
+        match_id: int,
+        action_index: int,
+        summoner_name: str,
+        action_type: str,
+        champion_id: int,
+        response_body: dict[str, Any],
+    ) -> None:
+        """Persiste ação do draft com constraint de unicidade por slot."""
+        async with AsyncSessionLocal() as session:
+            stmt = (
+                insert(DraftAction)
+                .values(
+                    match_id=match_id,
+                    action_index=action_index,
+                    summoner_name=summoner_name,
+                    action_type=action_type,
+                    champion_id=champion_id,
+                    response_body=response_body,
+                )
+                .on_conflict_do_nothing(
+                    index_elements=["match_id", "action_index"],
+                )
+            )
+            await session.execute(stmt)
+            await session.commit()
 
     async def _update_pick_ban_data_for_action(
         self,
