@@ -44,18 +44,7 @@ if (!app || !BrowserWindow) {
   }
 }
 
-// ✅ NOVO: Redis opcional para logs unificados
-let Redis = null;
-try {
-  Redis = require("redis");
-  safeLog(
-    "✅ [Player-Sessions] [UNIFIED-LOGS] Redis disponível para logs unificados"
-  );
-} catch (error) {
-  safeLog(
-    "⚠️ [Player-Sessions] [UNIFIED-LOGS] Redis não disponível - logs unificados desabilitados"
-  );
-}
+// ✅ NOVO: Redis removido (não utilizado no backend atual)
 
 // ✅ NOVO: Variável global para a janela principal
 let mainWindow = null;
@@ -70,11 +59,7 @@ let LOG_FILE = path.join(__dirname, "..", "electron.log");
 let FRONTEND_LOG_FILE = path.join(__dirname, "..", "frontend.log");
 
 function logInternalError(context, error) {
-  try {
-    console.warn(`[electron] ${context}`, error);
-  } catch (_error) {
-    // ignore console errors
-  }
+  console.warn(`[electron] ${context}`, error);
 }
 
 function sanitizeForLog(value) {
@@ -104,11 +89,13 @@ function sanitizeForLog(value) {
         if (redactKeys.has(k)) clone[k] = "<redacted>";
         else clone[k] = sanitizeForLog(value[k]);
       } catch (e) {
+        logInternalError("sanitizeForLog failed to clone key", e);
         clone[k] = String(value[k]);
       }
     }
     return clone;
   } catch (e) {
+    logInternalError("sanitizeForLog failed", e);
     return String(value);
   }
 }
@@ -132,6 +119,7 @@ function appendFrontendLog(...args) {
       try {
         return typeof a === "string" ? a : JSON.stringify(sanitizeForLog(a));
       } catch (e) {
+        logInternalError("appendFrontendLog stringify failed", e);
         return String(a);
       }
     });
@@ -153,6 +141,7 @@ function safeLog(...args) {
       try {
         return typeof a === "string" ? a : JSON.stringify(sanitizeForLog(a));
       } catch (e) {
+        logInternalError("safeLog stringify failed", e);
         return String(a);
       }
     });
@@ -337,10 +326,7 @@ async function getPreGeneratedSessionInfo() {
       };
     }
   } catch (err) {
-    safeLog(
-      "⚠️ [ELECTRON] Não foi possível pré-gerar customSessionId (LCU pode estar desconectado)",
-      err
-    );
+    logInternalError("pre-generated customSessionId failed", err);
   }
 
   return { customSessionId: null, summonerName: null };
@@ -407,138 +393,9 @@ function attachGatewayEventHandlers(backendBase, wsUrl) {
     }
 
     setTimeout(() => {
-      (async () => {
-        try {
-          if (info) {
-            try {
-              const result = await performLcuRequest(
-                "GET",
-                "/lol-summoner/v1/current-summoner"
-              );
-              if (
-                result &&
-                typeof result === "object" &&
-                result.gameName &&
-                result.tagLine
-              ) {
-                const fullName = `${result.gameName}#${result.tagLine}`;
-                if (!result.displayName || result.displayName === "") {
-                  result.displayName = fullName;
-                }
-                if (!result.summonerName || result.summonerName === "") {
-                  result.summonerName = fullName;
-                }
-              }
-
-              safeLog("proactive lcu current-summoner ->", result);
-
-              if (
-                result &&
-                typeof result === "object" &&
-                result.gameName &&
-                result.tagLine
-              ) {
-                const summonerName =
-                  result.displayName || `${result.gameName}#${result.tagLine}`;
-                const identifyWithSummoner = {
-                  type: "identify",
-                  playerId: process.env.ELECTRON_CLIENT_ID || "electron-client",
-                  summonerName: summonerName,
-                  data: {
-                    lockfile: info,
-                    gameName: result.gameName,
-                    tagLine: result.tagLine,
-                  },
-                };
-                try {
-                  wsClient.send(JSON.stringify(identifyWithSummoner));
-                  safeLog(`✅ Identify com summonerName enviado: ${summonerName}`);
-                } catch (e) {
-                  safeLog("❌ Erro ao enviar identify com summonerName", String(e));
-                }
-
-                const registerLcuConnection = {
-                  type: "register_lcu_connection",
-                  summonerName: summonerName,
-                  port: info.port,
-                  authToken: info.password,
-                  protocol: info.protocol || "https",
-                  profileIconId: result.profileIconId || null,
-                  puuid: result.puuid || null,
-                  summonerId: result.summonerId || null,
-                };
-                try {
-                  wsClient.send(JSON.stringify(registerLcuConnection));
-                  safeLog(
-                    `🎯 LCU connection registrada para ${summonerName} (profileIcon: ${
-                      result.profileIconId || "N/A"
-                    })`
-                  );
-                } catch (e) {
-                  safeLog("❌ Erro ao registrar LCU connection", String(e));
-                }
-              }
-
-              let summonerId = null;
-              try {
-                if (result) {
-                  if (typeof result === "object") {
-                    summonerId =
-                      result.summonerId ||
-                      result.id ||
-                      result.puuid ||
-                      result.accountId ||
-                      result.displayName ||
-                      null;
-                  } else if (typeof result === "string") {
-                    try {
-                      const parsed = JSON.parse(result);
-                      if (parsed && typeof parsed === "object") {
-                        summonerId =
-                          parsed.summonerId ||
-                          parsed.id ||
-                          parsed.puuid ||
-                          parsed.accountId ||
-                          parsed.displayName ||
-                          null;
-                      }
-                    } catch (e) {
-                      logInternalError("summonerId parse failed", e);
-                    }
-                  }
-                }
-              } catch (e) {
-                safeLog("extract summoner id failed", String(e));
-              }
-
-              const bodyForBackend =
-                result && typeof result === "object" ? { ...result } : { raw: result };
-              if (summonerId) bodyForBackend.summonerId = summonerId;
-              const statusMsg = {
-                type: "lcu_status",
-                data: {
-                  status: 200,
-                  body: bodyForBackend,
-                  summonerId: summonerId,
-                },
-              };
-              wsClient.send(JSON.stringify(statusMsg));
-            } catch (err) {
-              const statusMsg = {
-                type: "lcu_status",
-                data: { status: 500, error: String(err), summonerId: null },
-              };
-              try {
-                wsClient.send(JSON.stringify(statusMsg));
-              } catch (e) {
-                safeLog("failed to send lcu_status", String(e));
-              }
-            }
-          }
-        } catch (e) {
-          safeLog("proactive lcu check failed", String(e));
-        }
-      })();
+      if (info) {
+        void handleProactiveLcuStatus(info);
+      }
     }, 250);
 
     if (lastRendererIdentify) {
@@ -600,6 +457,175 @@ function attachGatewayEventHandlers(backendBase, wsUrl) {
       JSON.stringify(err, null, 2)
     );
   });
+}
+
+function ensureSummonerDisplayFields(result) {
+  if (!result || typeof result !== "object") return;
+  if (!result.gameName || !result.tagLine) return;
+  const fullName = `${result.gameName}#${result.tagLine}`;
+  if (!result.displayName || result.displayName === "") {
+    result.displayName = fullName;
+  }
+  if (!result.summonerName || result.summonerName === "") {
+    result.summonerName = fullName;
+  }
+}
+
+function extractSummonerId(result) {
+  if (!result) return null;
+  if (typeof result === "object") {
+    return (
+      result.summonerId ||
+      result.id ||
+      result.puuid ||
+      result.accountId ||
+      result.displayName ||
+      null
+    );
+  }
+  if (typeof result === "string") {
+    try {
+      const parsed = JSON.parse(result);
+      if (parsed && typeof parsed === "object") {
+        return (
+          parsed.summonerId ||
+          parsed.id ||
+          parsed.puuid ||
+          parsed.accountId ||
+          parsed.displayName ||
+          null
+        );
+      }
+    } catch (error) {
+      logInternalError("summonerId parse failed", error);
+    }
+  }
+  return null;
+}
+
+function sendIdentifyWithSummoner(info, result) {
+  if (!result || typeof result !== "object") return;
+  if (!result.gameName || !result.tagLine) return;
+
+  const summonerName = result.displayName || `${result.gameName}#${result.tagLine}`;
+  const identifyWithSummoner = {
+    type: "identify",
+    playerId: process.env.ELECTRON_CLIENT_ID || "electron-client",
+    summonerName,
+    data: {
+      lockfile: info,
+      gameName: result.gameName,
+      tagLine: result.tagLine,
+    },
+  };
+  try {
+    wsClient.send(JSON.stringify(identifyWithSummoner));
+    safeLog(`✅ Identify com summonerName enviado: ${summonerName}`);
+  } catch (error) {
+    safeLog("❌ Erro ao enviar identify com summonerName", String(error));
+  }
+}
+
+function sendRegisterLcuConnection(info, result) {
+  if (!result || typeof result !== "object") return;
+  if (!result.gameName || !result.tagLine) return;
+
+  const summonerName = result.displayName || `${result.gameName}#${result.tagLine}`;
+  const registerLcuConnection = {
+    type: "register_lcu_connection",
+    summonerName,
+    port: info.port,
+    authToken: info.password,
+    protocol: info.protocol || "https",
+    profileIconId: result.profileIconId || null,
+    puuid: result.puuid || null,
+    summonerId: result.summonerId || null,
+  };
+  try {
+    wsClient.send(JSON.stringify(registerLcuConnection));
+    safeLog(
+      `🎯 LCU connection registrada para ${summonerName} (profileIcon: ${
+        result.profileIconId || "N/A"
+      })`
+    );
+  } catch (error) {
+    safeLog("❌ Erro ao registrar LCU connection", String(error));
+  }
+}
+
+function sendLcuStatus(result, summonerId) {
+  const bodyForBackend =
+    result && typeof result === "object" ? { ...result } : { raw: result };
+  if (summonerId) bodyForBackend.summonerId = summonerId;
+  const statusMsg = {
+    type: "lcu_status",
+    data: {
+      status: 200,
+      body: bodyForBackend,
+      summonerId: summonerId,
+    },
+  };
+  wsClient.send(JSON.stringify(statusMsg));
+}
+
+function sendLcuStatusError(error) {
+  const statusMsg = {
+    type: "lcu_status",
+    data: { status: 500, error: String(error), summonerId: null },
+  };
+  try {
+    wsClient.send(JSON.stringify(statusMsg));
+  } catch (sendError) {
+    safeLog("failed to send lcu_status", String(sendError));
+  }
+}
+
+async function handleProactiveLcuStatus(info) {
+  try {
+    const result = await performLcuRequest(
+      "GET",
+      "/lol-summoner/v1/current-summoner"
+    );
+    ensureSummonerDisplayFields(result);
+    safeLog("proactive lcu current-summoner ->", result);
+    sendIdentifyWithSummoner(info, result);
+    sendRegisterLcuConnection(info, result);
+    const summonerId = extractSummonerId(result);
+    sendLcuStatus(result, summonerId);
+  } catch (error) {
+    sendLcuStatusError(error);
+  }
+}
+
+async function startWebSocketGateway(backendBase) {
+  console.log("[electron] === startWebSocketGateway CHAMADO ===");
+  console.log("[electron] backendBase:", backendBase);
+
+  try {
+    await closeExistingWebSocket();
+    await connectWebSocketGateway(backendBase);
+  } catch (error) {
+    safeLog("startWebSocketGateway error", String(error));
+  }
+}
+
+async function connectWebSocketGateway(backendBase) {
+  const parsed = new URL(backendBase);
+  const sessionInfo = await getPreGeneratedSessionInfo();
+  if (sessionInfo.customSessionId) {
+    safeLog(
+      "🎯 [ELECTRON] CustomSessionId PRÉ-GERADO:",
+      sessionInfo.customSessionId
+    );
+    safeLog("   Summoner:", sessionInfo.summonerName);
+  }
+
+  const wsUrl = buildGatewayWebSocketUrl(parsed, sessionInfo);
+  console.log("[electron] 🔌 WebSocket URL construída:", wsUrl);
+  safeLog("🔌 [ELECTRON MAIN] Tentando conectar WebSocket gateway em:", wsUrl);
+
+  wsClient = createGatewayWebSocket(wsUrl, sessionInfo);
+  attachGatewayEventHandlers(backendBase, wsUrl);
 }
 
 // ✅ NOVO: Seleção manual da pasta do League of Legends
@@ -848,7 +874,7 @@ function checkLockfileAndConnect() {
   }
 }
 
-async function startApp() {
+void (async () => { // NOSONAR - Electron main process runs in CommonJS, top-level await is not available.
   try {
     await app.whenReady();
     console.log("[electron] ========== APP READY ==========");
@@ -886,9 +912,7 @@ async function startApp() {
     safeLog("app.whenReady error", err);
     app.quit();
   }
-}
-
-void startApp();
+})();
 
 app.on("window-all-closed", () => {
   stopWebSocketHeartbeat(); // Parar heartbeat
@@ -1038,376 +1062,12 @@ function startLockfileWatcher(backendBase) {
   // stop when app quits
   app.on("will-quit", () => {
     clearInterval(iv);
-
-    // ✅ NOVO: Limpar conexão Redis e desabilitar logs unificados
-    if (redisSubscriber) {
-      redisSubscriber.quit();
-      safeLog("📋 [Player-Sessions] [UNIFIED-LOGS] Conexão Redis encerrada");
-    }
-    unifiedLogsEnabled = false;
-    safeLog(
-      "📋 [Player-Sessions] [UNIFIED-LOGS] Logs unificados desabilitados"
-    );
   });
 
   safeLog("lockfile watcher started, probing candidates", candidates);
 }
 
 // -------------------------------------------------------------------------------
-
-// --- WebSocket gateway client ---------------------------------------------------
-async function startWebSocketGateway(backendBase) {
-  // Log direto para garantir que aparece mesmo se safeLog falhar
-  console.log("[electron] === startWebSocketGateway CHAMADO ===");
-  console.log("[electron] backendBase:", backendBase);
-
-  try {
-    // ✅ CRÍTICO: Fechar conexão anterior se existir para evitar duplicatas
-    if (wsClient) {
-      const previousState = wsClient.readyState;
-      console.log(
-        `[electron] ⚠️ Fechando conexão WebSocket anterior (state: ${previousState})`
-      );
-      safeLog(
-        `⚠️ [ELECTRON MAIN] Fechando conexão WebSocket anterior antes de criar nova (state: ${previousState})`
-      );
-
-      // ✅ CRÍTICO: Marcar como desconexão intencional para evitar reconexão automática
-      isIntentionalDisconnect = true;
-
-      try {
-        // Remover listeners para evitar reconexão recursiva
-        wsClient.removeAllListeners();
-
-        // Fechar conexão apenas se não estiver já fechada
-        if (
-          previousState !== WebSocket.CLOSED &&
-          previousState !== WebSocket.CLOSING
-        ) {
-          wsClient.close(1000, "new-connection");
-        }
-      } catch (closeError) {
-        console.error(
-          "[electron] ❌ Erro ao fechar conexão anterior:",
-          closeError
-        );
-      }
-
-      wsClient = null;
-
-      // ✅ Aguardar um momento para garantir que a conexão foi totalmente fechada
-      await new Promise((resolve) => setTimeout(resolve, 100));
-
-      // ✅ Resetar flag após fechar
-      isIntentionalDisconnect = false;
-    }
-
-    // backendBase is like http://localhost:8080/ -> ws url replace protocol
-    const parsed = new URL(backendBase);
-    const wsProtocol = parsed.protocol === "https:" ? "wss:" : "ws:";
-    // ✅ NOVO: PRÉ-GERAR customSessionId ANTES de conectar
-    // Isso dá ao Electron controle total sobre sua identidade
-    let preGeneratedCustomSessionId = null;
-    let preGeneratedSummonerName = null;
-    try {
-      const summonerData = await performLcuRequest(
-        "GET",
-        "/lol-summoner/v1/current-summoner"
-      );
-      if (summonerData && summonerData.gameName && summonerData.tagLine) {
-        const fullName = `${summonerData.gameName}#${summonerData.tagLine}`;
-        preGeneratedCustomSessionId = buildCustomSessionId(fullName);
-        preGeneratedSummonerName = fullName;
-
-        safeLog(
-          "🎯 [ELECTRON] CustomSessionId PRÉ-GERADO:",
-          preGeneratedCustomSessionId
-        );
-        safeLog("   Summoner:", fullName);
-      }
-    } catch (err) {
-      safeLog("⚠️ [ELECTRON] Não foi possível pré-gerar customSessionId (LCU pode estar desconectado)");
-    }
-
-    // ✅ CORREÇÃO: Usar /api/ws que tem CoreWebSocketHandler com suporte a register_lcu_connection
-    // ✅ NOVO: Incluir customSessionId como query parameter se disponível
-    let wsUrl =
-      wsProtocol +
-      "//" +
-      parsed.hostname +
-      (parsed.port ? ":" + parsed.port : "") +
-      "/api/ws";
-    
-    const wsParams = [];
-    if (preGeneratedCustomSessionId) {
-      wsParams.push(`customSessionId=${encodeURIComponent(preGeneratedCustomSessionId)}`);
-    }
-    if (preGeneratedSummonerName) {
-      wsParams.push(`summonerName=${encodeURIComponent(preGeneratedSummonerName)}`);
-    }
-    if (wsParams.length > 0) {
-      wsUrl += `?${wsParams.join("&")}`;
-      safeLog("🔗 [ELECTRON] WebSocket URL com params:", wsUrl);
-    }
-
-    console.log("[electron] 🔌 WebSocket URL construída:", wsUrl);
-    safeLog(
-      "🔌 [ELECTRON MAIN] Tentando conectar WebSocket gateway em:",
-      wsUrl
-    );
-
-    wsClient = new WebSocket(wsUrl, {
-      headers: {
-        // ✅ CORREÇÃO: Adicionar User-Agent para identificar o Electron
-        "User-Agent": "LoL-Matchmaking-Electron/1.0.0",
-        // ✅ NOVO: Enviar customSessionId também no header como backup
-        ...(preGeneratedCustomSessionId
-          ? { "X-Custom-Session-Id": preGeneratedCustomSessionId }
-          : {}),
-        // optional auth token for backend (set BACKEND_GATEWAY_TOKEN env)
-        ...(process.env.BACKEND_GATEWAY_TOKEN
-          ? { Authorization: "Bearer " + process.env.BACKEND_GATEWAY_TOKEN }
-          : {}),
-      },
-    });
-
-    wsClient.on("open", () => {
-      safeLog("✅ [ELECTRON MAIN] WebSocket gateway conectado:", wsUrl);
-      resetWebSocketReconnect(); // Reset tentativas de reconexão
-      startWebSocketHeartbeat(); // Iniciar heartbeat
-
-      // ✅ NOVO: Iniciar monitores de sincronização e heartbeat
-      startSessionSyncMonitor(); // Monitor de sincronização (60s)
-      startHeartbeat(); // Heartbeat com dados atualizados (30s)
-      // send a register/identify message
-      const info = readLockfileInfo();
-      const register = {
-        type: "identify",
-        playerId: process.env.ELECTRON_CLIENT_ID || "electron-client",
-        data: { lockfile: info },
-      };
-      try {
-        wsClient.send(JSON.stringify(register));
-      } catch (e) {
-        safeLog("ws send register error", String(e));
-      }
-      // Proactive LCU status check: perform a quick /lol-summoner/v1/current-summoner
-      // and inform backend so it can mark the gateway as having a working LCU.
-      setTimeout(() => {
-        (async () => {
-          try {
-            if (info) {
-              try {
-                const result = await performLcuRequest(
-                  "GET",
-                  "/lol-summoner/v1/current-summoner"
-                );
-
-                // ✅ CRÍTICO: Construir displayName e summonerName se vierem vazios do LCU
-                if (
-                  result &&
-                  typeof result === "object" &&
-                  result.gameName &&
-                  result.tagLine
-                ) {
-                  const fullName = `${result.gameName}#${result.tagLine}`;
-                  if (!result.displayName || result.displayName === "") {
-                    result.displayName = fullName;
-                  }
-                  if (!result.summonerName || result.summonerName === "") {
-                    result.summonerName = fullName;
-                  }
-                }
-
-                safeLog("proactive lcu current-summoner ->", result);
-
-                // ✅ NOVO: Enviar identify com summonerName para configurar LCU no banco
-                if (
-                  result &&
-                  typeof result === "object" &&
-                  result.gameName &&
-                  result.tagLine
-                ) {
-                  const summonerName =
-                    result.displayName ||
-                    `${result.gameName}#${result.tagLine}`;
-                  const identifyWithSummoner = {
-                    type: "identify",
-                    playerId:
-                      process.env.ELECTRON_CLIENT_ID || "electron-client",
-                    summonerName: summonerName,
-                    data: {
-                      lockfile: info,
-                      gameName: result.gameName,
-                      tagLine: result.tagLine,
-                    },
-                  };
-                  try {
-                    wsClient.send(JSON.stringify(identifyWithSummoner));
-                    safeLog(
-                      `✅ Identify com summonerName enviado: ${summonerName}`
-                    );
-                  } catch (e) {
-                    safeLog(
-                      "❌ Erro ao enviar identify com summonerName",
-                      String(e)
-                    );
-                  }
-
-                  // ✅ NOVO: Registrar conexão LCU no registry para roteamento multi-player
-                  const registerLcuConnection = {
-                    type: "register_lcu_connection",
-                    summonerName: summonerName,
-                    port: info.port,
-                    authToken: info.password,
-                    protocol: info.protocol || "https",
-                    profileIconId: result.profileIconId || null, // ✅ NOVO: Incluir profileIconId do LCU
-                    puuid: result.puuid || null, // ✅ NOVO: Incluir puuid
-                    summonerId: result.summonerId || null, // ✅ NOVO: Incluir summonerId
-                  };
-                  try {
-                    wsClient.send(JSON.stringify(registerLcuConnection));
-                    safeLog(
-                      `🎯 LCU connection registrada para ${summonerName} (profileIcon: ${
-                        result.profileIconId || "N/A"
-                      })`
-                    );
-                  } catch (e) {
-                    safeLog("❌ Erro ao registrar LCU connection", String(e));
-                  }
-                }
-
-                // attempt to extract a stable summoner identifier so backend can mark the gateway as connected
-                let summonerId = null;
-                try {
-                  if (result) {
-                    if (typeof result === "object") {
-                      summonerId =
-                        result.summonerId ||
-                        result.id ||
-                        result.puuid ||
-                        result.accountId ||
-                        result.displayName ||
-                        null;
-                    } else if (typeof result === "string") {
-                      // sometimes the API returns a bare string; try to parse
-                      try {
-                        const parsed = JSON.parse(result);
-                        if (parsed && typeof parsed === "object")
-                          summonerId =
-                            parsed.summonerId ||
-                            parsed.id ||
-                            parsed.puuid ||
-                            parsed.accountId ||
-                            parsed.displayName ||
-                            null;
-                      } catch (e) {
-                        logInternalError("summonerId parse failed", e);
-                      }
-                    }
-                  }
-                } catch (e) {
-                  safeLog("extract summoner id failed", String(e));
-                }
-
-                // ensure body contains a stable summonerId field at top-level so backend can extract it
-                const bodyForBackend =
-                  result && typeof result === "object"
-                    ? { ...result }
-                    : { raw: result };
-                if (summonerId) bodyForBackend.summonerId = summonerId;
-                const statusMsg = {
-                  type: "lcu_status",
-                  data: {
-                    status: 200,
-                    body: bodyForBackend,
-                    summonerId: summonerId,
-                  },
-                };
-                wsClient.send(JSON.stringify(statusMsg));
-              } catch (err) {
-                const statusMsg = {
-                  type: "lcu_status",
-                  data: { status: 500, error: String(err), summonerId: null },
-                };
-                try {
-                  wsClient.send(JSON.stringify(statusMsg));
-                } catch (e) {
-                  safeLog("failed to send lcu_status", String(e));
-                }
-              }
-            }
-          } catch (e) {
-            safeLog("proactive lcu check failed", String(e));
-          }
-        })();
-      }, 250);
-      // if we have a pending identify from renderer, send it
-      if (lastRendererIdentify) {
-        try {
-          wsClient.send(
-            JSON.stringify({ type: "identify", data: lastRendererIdentify })
-          );
-        } catch (e) {
-          safeLog("ws send renderer identify error", String(e));
-        }
-      }
-
-      // Initialize Discord bot after WebSocket connection
-      initializeDiscordOnConnect();
-    });
-
-    wsClient.on("message", async (msg) => {
-      console.log(
-        "[electron] 📨 [MAIN] Mensagem WebSocket recebida (raw):",
-        msg.toString().substring(0, 200)
-      );
-      try {
-        const json = JSON.parse(msg.toString());
-        console.log(
-          "[electron] 📨 [MAIN] Mensagem WebSocket parsed, type:",
-          json.type
-        );
-
-        await handleWebSocketMessage(json);
-      } catch (e) {
-        safeLog("ws gateway message error", String(e));
-      }
-    });
-
-    wsClient.on("close", (code, reason) => {
-      safeLog(
-        "⚠️ [ELECTRON MAIN] WebSocket gateway fechado - code:",
-        code,
-        "reason:",
-        reason && reason.toString()
-      );
-      stopWebSocketHeartbeat(); // Parar heartbeat original
-      stopIdentityMonitor(); // Parar monitor de identidade
-      stopSessionSyncMonitor(); // ✅ NOVO: Parar monitor de sincronização
-      stopHeartbeat(); // ✅ NOVO: Parar heartbeat com dados
-      wsClient = null;
-
-      // ✅ CRÍTICO: Só agendar reconexão se NÃO for uma desconexão intencional
-      if (isIntentionalDisconnect) {
-        safeLog(
-          "⏭️ [ELECTRON MAIN] Desconexão intencional, não agendando reconexão"
-        );
-      } else {
-        scheduleWebSocketReconnect(backendBase);
-      }
-    });
-    wsClient.on("error", (err) => {
-      safeLog("❌ [ELECTRON MAIN] Erro no WebSocket gateway:", String(err));
-      safeLog(
-        "❌ [ELECTRON MAIN] Detalhes do erro:",
-        JSON.stringify(err, null, 2)
-      );
-    });
-  } catch (err) {
-    safeLog("startWebSocketGateway error", String(err));
-  }
-}
 
 const SKIP_REIDENTIFICATION_EVENTS = new Set([
   "electron_identified",
@@ -1881,7 +1541,6 @@ let unifiedLogsEnabled = false;
 
 // ✅ CRÍTICO: Flag para evitar reconexão durante troca intencional de conexão
 let isIntentionalDisconnect = false;
-let redisSubscriber = null;
 let wsReconnectTimer = null;
 let wsHeartbeatTimer = null;
 const WS_MAX_RECONNECT_ATTEMPTS = 10;
@@ -4251,106 +3910,24 @@ function requestActiveSessionsList() {
 
 // ✅ NOVO: Habilitar logs unificados [Player-Sessions]
 function enableUnifiedLogs() {
-  try {
-    if (wsClient && wsClient.readyState === WebSocket.OPEN) {
-      const request = {
-        type: "enable_unified_logs",
-        timestamp: Date.now(),
-      };
-
-      wsClient.send(JSON.stringify(request));
-      safeLog(
-        "📋 [Player-Sessions] [UNIFIED-LOGS] Habilitando logs unificados..."
-      );
-
-      // ✅ NOVO: Desabilitar Redis temporariamente (logs unificados opcionais)
-      safeLog(
-        "⚠️ [Player-Sessions] [UNIFIED-LOGS] Redis desabilitado - usando apenas WebSocket"
-      );
-      unifiedLogsEnabled = true;
-    } else {
-      safeLog(
-        "❌ [Player-Sessions] [UNIFIED-LOGS] WebSocket não conectado para habilitar logs unificados"
-      );
-    }
-  } catch (error) {
-    safeLog(
-      "❌ [Player-Sessions] [UNIFIED-LOGS] Erro ao habilitar logs unificados:",
-      error
-    );
-  }
-}
-
-// ✅ NOVO: Conectar ao Redis para receber logs unificados (se disponível)
-function connectToRedisForUnifiedLogs() {
-  if (!Redis) {
-    safeLog("❌ [Player-Sessions] [UNIFIED-LOGS] Redis não disponível");
-    return;
-  }
-
-  try {
-    // Configuração do Redis (ajustar conforme necessário)
-    const redisConfig = {
-      socket: {
-        host: "localhost", // ou IP do servidor Redis
-        port: 6379,
-      },
-      retryDelayOnFailover: 100,
-      maxRetriesPerRequest: 3,
+  if (wsClient && wsClient.readyState === WebSocket.OPEN) {
+    const request = {
+      type: "enable_unified_logs",
+      timestamp: Date.now(),
     };
 
-    // Criar subscriber para logs unificados
-    redisSubscriber = Redis.createClient(redisConfig);
-
-    redisSubscriber.on("connect", () => {
-      safeLog(
-        "✅ [Player-Sessions] [UNIFIED-LOGS] Conectado ao Redis para logs unificados"
-      );
-
-      // Subscrever ao canal de logs player-sessions
-      redisSubscriber.subscribe("player_session_logs");
-      safeLog(
-        "📋 [Player-Sessions] [UNIFIED-LOGS] Inscrito no canal player_session_logs"
-      );
-      unifiedLogsEnabled = true;
-    });
-
-    redisSubscriber.on("message", (channel, message) => {
-      try {
-        const logData = JSON.parse(message);
-        displayUnifiedLog(logData);
-      } catch (error) {
-        safeLog(
-          "❌ [Player-Sessions] [UNIFIED-LOGS] Erro ao processar log do Redis:",
-          error
-        );
-      }
-    });
-
-    redisSubscriber.on("error", (error) => {
-      safeLog("❌ [Player-Sessions] [UNIFIED-LOGS] Erro no Redis:", error);
-      unifiedLogsEnabled = false;
-    });
-
-    redisSubscriber.on("end", () => {
-      safeLog("📋 [Player-Sessions] [UNIFIED-LOGS] Conexão Redis encerrada");
-      unifiedLogsEnabled = false;
-    });
-
-    // Conectar
-    redisSubscriber.connect().catch((error) => {
-      safeLog(
-        "❌ [Player-Sessions] [UNIFIED-LOGS] Erro ao conectar ao Redis:",
-        error
-      );
-      unifiedLogsEnabled = false;
-    });
-  } catch (error) {
+    wsClient.send(JSON.stringify(request));
     safeLog(
-      "❌ [Player-Sessions] [UNIFIED-LOGS] Erro ao configurar Redis:",
-      error
+      "📋 [Player-Sessions] [UNIFIED-LOGS] Habilitando logs unificados..."
     );
-    unifiedLogsEnabled = false;
+    safeLog(
+      "⚠️ [Player-Sessions] [UNIFIED-LOGS] Redis desabilitado - usando apenas WebSocket"
+    );
+    unifiedLogsEnabled = true;
+  } else {
+    safeLog(
+      "❌ [Player-Sessions] [UNIFIED-LOGS] WebSocket não conectado para habilitar logs unificados"
+    );
   }
 }
 
@@ -4553,7 +4130,7 @@ ipcMain.handle("storage:listPlayers", async (_evt) => {
     const files = fs.readdirSync(storageDir);
     const players = files
       .filter((f) => f.endsWith(".json"))
-      .map((f) => f.replaceAll(".json", "").replaceAll(/_/g, " ")); // Reverter sanitização
+      .map((f) => f.replaceAll(".json", "").replaceAll("_", " ")); // Reverter sanitização
 
     safeLog(`📋 [Storage] ${players.length} jogadores encontrados no cache`);
     return players;

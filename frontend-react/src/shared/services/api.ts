@@ -170,7 +170,7 @@ interface WinnerVoteProgressEvent {
  * Verifica se está rodando no Electron
  */
 export function isElectron(): boolean {
-    return typeof globalThis.window !== 'undefined' && !!globalThis.window.electronAPI;
+    return globalThis.window !== undefined && !!globalThis.window.electronAPI;
 }
 
 /**
@@ -180,7 +180,9 @@ export function isWindows(): boolean {
     if (isElectron() && globalThis.window.electronAPI?.isWindows) {
         return globalThis.window.electronAPI.isWindows();
     }
-    return typeof navigator !== 'undefined' && navigator.platform?.includes('Win');
+    if (globalThis.navigator === undefined) return false;
+    // userAgent para detecção (navigator.platform está deprecado)
+    return globalThis.navigator.userAgent.includes('Win');
 }
 
 /**
