@@ -128,7 +128,7 @@ class MatchService:
             from app.infrastructure.cache.state_manager import state_manager
 
             acceptance_service = get_match_acceptance_service()
-            await acceptance_service.cancel(match_id, reason or "cancelled")
+            await acceptance_service.cancel(match_id, "draft_started")
             await state_manager.remove_draft(match_id)
         except Exception:
             # Não bloqueia cancelamento se cache falhar
