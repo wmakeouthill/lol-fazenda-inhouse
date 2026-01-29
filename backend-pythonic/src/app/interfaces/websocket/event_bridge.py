@@ -223,11 +223,6 @@ async def _publish_draft_updated(match_id: int) -> dict | None:
     
     CRÍTICO: Inclui timer atualizado do state_manager para garantir sincronização.
     """
-    # #region agent log
-    with open(r'd:\lol-fazenda-inhouse\.cursor\debug.log', 'a', encoding='utf-8') as f:
-        import json
-        f.write(json.dumps({"sessionId":"debug-session","runId":"run1","hypothesisId":"B","location":"event_bridge.py:208","message":"_publish_draft_updated: entrada","data":{"match_id":match_id},"timestamp":int(__import__('time').time()*1000)}) + '\n')
-    # #endregion
     async with AsyncSessionLocal() as session:
         persistence_service = DraftPersistenceService(session)
         pick_ban_data = await persistence_service.get_pick_ban_data(match_id)
@@ -261,11 +256,6 @@ async def _publish_draft_updated(match_id: int) -> dict | None:
             pick_ban_data["currentAction"] = draft_state.current_action_index
             pick_ban_data["currentIndex"] = draft_state.current_action_index
         
-        # #region agent log
-        with open(r'd:\lol-fazenda-inhouse\.cursor\debug.log', 'a', encoding='utf-8') as f:
-            import json
-            f.write(json.dumps({"sessionId":"debug-session","runId":"run1","hypothesisId":"B","location":"event_bridge.py:227","message":"_publish_draft_updated: antes de enviar","data":{"match_id":match_id,"timeRemaining":pick_ban_data.get("timeRemaining"),"currentAction":pick_ban_data.get("currentAction"),"currentPlayer":pick_ban_data.get("currentPlayer"),"draft_state_timer":draft_state.timer_remaining if draft_state else None},"timestamp":int(__import__('time').time()*1000)}) + '\n')
-        # #endregion
         
         logger.info(
             "[Draft] Enviando draft_updated: match_id=%s currentAction=%s currentPlayer=%s timeRemaining=%s",
@@ -279,11 +269,6 @@ async def _publish_draft_updated(match_id: int) -> dict | None:
             data=pick_ban_data,
         )
         await _send_to_match_players(match_id, message)
-        # #region agent log
-        with open(r'd:\lol-fazenda-inhouse\.cursor\debug.log', 'a', encoding='utf-8') as f:
-            import json
-            f.write(json.dumps({"sessionId":"debug-session","runId":"run1","hypothesisId":"B","location":"event_bridge.py:245","message":"_publish_draft_updated: após enviar","data":{"match_id":match_id,"timeRemaining":pick_ban_data.get("timeRemaining"),"currentAction":pick_ban_data.get("currentAction")},"timestamp":int(__import__('time').time()*1000)}) + '\n')
-        # #endregion
         return pick_ban_data
 
 
@@ -294,11 +279,6 @@ async def _handle_draft_started(data: dict) -> None:
     CRÍTICO: Deve ser chamado quando o draft é iniciado para notificar
     todos os jogadores e fazer a transição do frontend para a tela de draft.
     """
-    # #region agent log
-    with open(r'd:\lol-fazenda-inhouse\.cursor\debug.log', 'a', encoding='utf-8') as f:
-        import json
-        f.write(json.dumps({"sessionId":"debug-session","runId":"run1","hypothesisId":"C","location":"event_bridge.py:273","message":"_handle_draft_started: entrada","data":{"match_id":data.get("match_id") or data.get("matchId"),"has_state":bool(data.get("state"))},"timestamp":int(__import__('time').time()*1000)}) + '\n')
-    # #endregion
     match_id = data.get("match_id") or data.get("matchId")
     if match_id is None:
         logger.warning("[EventBridge] _handle_draft_started: match_id não encontrado nos dados")
@@ -323,21 +303,10 @@ async def _handle_draft_started(data: dict) -> None:
         f"com {len(pick_ban_data.get('phases', []))} phases"
     )
     
-    # #region agent log
-    with open(r'd:\lol-fazenda-inhouse\.cursor\debug.log', 'a', encoding='utf-8') as f:
-        import json
-        f.write(json.dumps({"sessionId":"debug-session","runId":"run1","hypothesisId":"C","location":"event_bridge.py:295","message":"_handle_draft_started: antes de enviar","data":{"match_id":match_id,"has_pick_ban_data":bool(pick_ban_data),"message_type":"DRAFT_STARTED_EVENT","phases_count":len(pick_ban_data.get('phases', []))},"timestamp":int(__import__('time').time()*1000)}) + '\n')
-    # #endregion
     
     await _send_to_match_players(match_id, message)
     
     logger.info(f"[EventBridge] _handle_draft_started: DRAFT_STARTED_EVENT enviado com sucesso para match_id={match_id}")
-    
-    # #region agent log
-    with open(r'd:\lol-fazenda-inhouse\.cursor\debug.log', 'a', encoding='utf-8') as f:
-        import json
-        f.write(json.dumps({"sessionId":"debug-session","runId":"run1","hypothesisId":"C","location":"event_bridge.py:305","message":"_handle_draft_started: após enviar","data":{"match_id":match_id},"timestamp":int(__import__('time').time()*1000)}) + '\n')
-    # #endregion
 
 
 async def _handle_draft_action(data: dict) -> None:
@@ -347,11 +316,6 @@ async def _handle_draft_action(data: dict) -> None:
     CRÍTICO: Deve ser chamado após cada ação (pick/ban) para atualizar
     o frontend com o estado completo incluindo timer resetado.
     """
-    # #region agent log
-    with open(r'd:\lol-fazenda-inhouse\.cursor\debug.log', 'a', encoding='utf-8') as f:
-        import json
-        f.write(json.dumps({"sessionId":"debug-session","runId":"run1","hypothesisId":"B","location":"event_bridge.py:274","message":"_handle_draft_action: entrada","data":{"match_id":data.get("match_id") or data.get("matchId")},"timestamp":int(__import__('time').time()*1000)}) + '\n')
-    # #endregion
     match_id = data.get("match_id") or data.get("matchId")
     if match_id is None:
         return
@@ -360,11 +324,6 @@ async def _handle_draft_action(data: dict) -> None:
     pick_ban_data = await _publish_draft_updated(match_id)
     
     if pick_ban_data:
-        # #region agent log
-        with open(r'd:\lol-fazenda-inhouse\.cursor\debug.log', 'a', encoding='utf-8') as f:
-            import json
-            f.write(json.dumps({"sessionId":"debug-session","runId":"run1","hypothesisId":"B","location":"event_bridge.py:290","message":"_handle_draft_action: após _publish_draft_updated","data":{"match_id":match_id,"currentAction":pick_ban_data.get('currentAction'),"currentPlayer":pick_ban_data.get('currentPlayer'),"timeRemaining":pick_ban_data.get('timeRemaining')},"timestamp":int(__import__('time').time()*1000)}) + '\n')
-        # #endregion
         logger.debug(
             f"[EventBridge] Draft action propagado: match_id={match_id} "
             f"currentAction={pick_ban_data.get('currentAction')} "

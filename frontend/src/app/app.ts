@@ -225,9 +225,6 @@ export class App implements OnInit, OnDestroy {
     // ✅ DRAFT_STARTED: Ir para tela de draft
     console.log('🔧 [App] Registrando listener para draftStarted$...');
     this.electronEvents.draftStarted$.subscribe(draftData => {
-      // #region agent log
-      fetch('http://127.0.0.1:7242/ingest/1c9fdd08-b1e1-44bf-90ef-023a6eec95c9', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ location: 'app.ts:227', message: 'draftStarted$: recebido via ElectronEvents', data: { hasData: !!draftData, matchId: draftData?.matchId, hasTeams: !!draftData?.teams }, timestamp: Date.now(), sessionId: 'debug-session', runId: 'run1', hypothesisId: 'C' }) }).catch(() => { });
-      // #endregion
       console.log('🎯🎯🎯 [App] draftStarted$ DISPARADO!', draftData);
       if (draftData) {
         console.log('🎯 [App] draft-started recebido:', {
@@ -287,37 +284,9 @@ export class App implements OnInit, OnDestroy {
           };
         }
 
-        // #region agent log
-        fetch('http://127.0.0.1:7242/ingest/1c9fdd08-b1e1-44bf-90ef-023a6eec95c9', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            location: 'app.ts:276',
-            message: 'draftStarted$: acceptanceTimer resetado na transição para draft',
-            data: {
-              matchId: draftData.matchId,
-              previousAcceptanceTimer,
-              newAcceptanceTimer: this.matchFoundData?.acceptanceTimer ?? null
-            },
-            timestamp: Date.now(),
-            sessionId: 'debug-session',
-            runId: 'run1',
-            hypothesisId: 'G'
-          })
-        }).catch(() => { });
-        // #endregion
-
-        // #region agent log
-        fetch('http://127.0.0.1:7242/ingest/1c9fdd08-b1e1-44bf-90ef-023a6eec95c9', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ location: 'app.ts:277', message: 'draftStarted$: antes de transicionar', data: { matchId: draftData.matchId, hasDraftData: !!this.draftData, inDraftPhase: this.inDraftPhase, showMatchFound: this._showMatchFoundSignal() }, timestamp: Date.now(), sessionId: 'debug-session', runId: 'run1', hypothesisId: 'C' }) }).catch(() => { });
-        // #endregion
-
         this._showMatchFoundSignal.set(false);
         this.inDraftPhase = true;
         this.cdr.markForCheck();
-
-        // #region agent log
-        fetch('http://127.0.0.1:7242/ingest/1c9fdd08-b1e1-44bf-90ef-023a6eec95c9', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ location: 'app.ts:281', message: 'draftStarted$: após transicionar', data: { matchId: draftData.matchId, inDraftPhase: this.inDraftPhase, showMatchFound: this._showMatchFoundSignal(), hasDraftData: !!this.draftData }, timestamp: Date.now(), sessionId: 'debug-session', runId: 'run1', hypothesisId: 'C' }) }).catch(() => { });
-        // #endregion
 
         console.log('✅ [App] Transição para draft concluída');
       }
@@ -720,45 +689,14 @@ export class App implements OnInit, OnDestroy {
    * ✅ NOVO: Atualizar estado do draft (quando é a vez do jogador)
    */
   private updateDraftUpdate(updateData: any) {
-    // ✅ CORREÇÃO: draft_update é APENAS para timer (não contém currentPlayer ou actionType)
     const timerData = updateData.data || updateData;
-    console.log('🔄 [App] Draft update (timer) recebido:', timerData.timeRemaining);
-
-    // ✅ CORREÇÃO: Atualizar timer do draft
     if (this.inDraftPhase && this.draftData) {
       const newTimeRemaining = timerData.timeRemaining !== undefined ? timerData.timeRemaining : 30;
-
-      // #region agent log
-      fetch('http://127.0.0.1:7242/ingest/1c9fdd08-b1e1-44bf-90ef-023a6eec95c9', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          location: 'app.ts:699',
-          message: 'updateDraftUpdate: timer recebido do Electron',
-          data: {
-            matchId: this.draftData.matchId || timerData.matchId,
-            timeRemaining: newTimeRemaining,
-            rawTimerData: timerData
-          },
-          timestamp: Date.now(),
-          sessionId: 'debug-session',
-          runId: 'run1',
-          hypothesisId: 'H'
-        })
-      }).catch(() => { });
-      // #endregion
-
       this.draftTimer = newTimeRemaining;
-
-      // ✅ CORRETO: Criar nova referência do objeto para Signals + OnPush detectarem
       this.draftData = {
         ...this.draftData,
         timeRemaining: newTimeRemaining
       };
-
-      console.log(`⏰ [App] Timer atualizado: ${this.draftTimer}s`);
-
-      // ✅ CRÍTICO: Disparar evento customizado para o componente draft-pick-ban (OnPush)
       const event = new CustomEvent('draftTimerUpdate', {
         detail: {
           matchId: this.draftData.matchId || timerData.matchId,
@@ -767,9 +705,6 @@ export class App implements OnInit, OnDestroy {
         }
       });
       document.dispatchEvent(event);
-      console.log('📢 [App] Evento draftTimerUpdate disparado:', event.detail);
-
-      // ✅ CRITICAL: markForCheck() propaga mudanças para componentes filhos OnPush
       this.cdr.markForCheck();
     }
   }
@@ -778,9 +713,6 @@ export class App implements OnInit, OnDestroy {
    * ✅ NOVO: Atualizar draft após ação (todos os jogadores recebem)
    */
   private updateDraftUpdated(updatedData: any) {
-    console.log('✅✅✅ [App] Draft updated - ação realizada:', updatedData.currentActionType, 'por', updatedData.currentPlayer);
-    console.log('🔍 [App] updatedData completo:', JSON.stringify(updatedData, null, 2));
-
     // ✅ CRÍTICO: Atualizar estado do draft com novas ações
     if (this.inDraftPhase && this.draftData) {
       const data = updatedData.data || updatedData;
@@ -793,7 +725,6 @@ export class App implements OnInit, OnDestroy {
         data.currentIndex !== undefined ? data.currentIndex : 0;
 
       // ✅ CRÍTICO: Resetar imediatamente o timer local quando uma ação é processada
-      // para que o feedback visual acompanhe o backend sem esperar o próximo tick.
       const newTimeRemaining =
         data.timeRemaining !== undefined
           ? data.timeRemaining
@@ -801,20 +732,9 @@ export class App implements OnInit, OnDestroy {
             ? data.timerSeconds
             : (this.draftData.timeRemaining ?? this.draftTimer ?? 30));
 
-      console.log('🔍 [App] Dados extraídos:', {
-        hasPhases: !!phases,
-        phasesLength: phases.length,
-        currentAction: currentAction,
-        hasTeams: !!data.teams,
-        blueAllPicks: data.teams?.blue?.allPicks,
-        redAllPicks: data.teams?.red?.allPicks
-      });
-
       // ✅ CRITICAL: Se teams vier do backend, criar novas referências para todos os níveis
-      // ✅ SIGNALS FIX: Deep clone players e actions
       let updatedTeams = this.draftData.teams;
       if (data.teams) {
-        console.log('🔄 [App] Criando novas referências para teams...');
         updatedTeams = {
           blue: data.teams.blue ? {
             ...data.teams.blue,
@@ -845,10 +765,6 @@ export class App implements OnInit, OnDestroy {
             ) : []
           } : this.draftData.teams?.red
         };
-        console.log('✅ [App] Teams com novas referências:', {
-          bluePicksCount: updatedTeams.blue?.allPicks?.length,
-          redPicksCount: updatedTeams.red?.allPicks?.length
-        });
       }
 
       // ✅ CRÍTICO: Clonar phases também (não apenas referenciar)
@@ -885,17 +801,6 @@ export class App implements OnInit, OnDestroy {
         }
       });
       document.dispatchEvent(timerEvent);
-      console.log('📢 [App] draftTimerUpdate disparado a partir do draftUpdated:', timerEvent.detail);
-
-      console.log('✅ [App] DraftData atualizado COM NOVA REFERÊNCIA:', {
-        phasesLength: this.draftData.phases?.length,
-        currentAction: this.draftData.currentAction,
-        currentPlayer: this.draftData.currentPlayer,
-        hasTeams: !!this.draftData.teams,
-        blueAllPicks: this.draftData.teams?.blue?.allPicks,
-        redAllPicks: this.draftData.teams?.red?.allPicks,
-        _updateTimestamp: this.draftData._updateTimestamp
-      });
 
       // ✅ CRITICAL: markForCheck() propaga para componentes filhos com OnPush
       // detectChanges() só atualiza este componente, não propaga para draft-pick-ban
@@ -1809,9 +1714,6 @@ export class App implements OnInit, OnDestroy {
         break;
 
       case 'draft_updated': // ✅ Picks/Bans/Ações (JSON completo)
-        // #region agent log
-        fetch('http://127.0.0.1:7242/ingest/1c9fdd08-b1e1-44bf-90ef-023a6eec95c9', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ location: 'app.ts:1737', message: 'draft_updated: case recebido', data: { messageType: message.type, hasData: !!message.data, inDraftPhase: this.inDraftPhase, hasDraftData: !!this.draftData, currentAction: this.draftData?.currentAction, currentPlayer: this.draftData?.currentPlayer }, timestamp: Date.now(), sessionId: 'debug-session', runId: 'run1', hypothesisId: 'C' }) }).catch(() => { });
-        // #endregion
         console.log('📋 [App] ========== DRAFT_UPDATED (AÇÕES) ==========');
         console.log('📋 [App] draft_updated recebido:', message);
 
@@ -1876,9 +1778,6 @@ export class App implements OnInit, OnDestroy {
         if (this.inDraftPhase && this.draftData) {
           const updateData = message.data || message;
 
-          // #region agent log
-          fetch('http://127.0.0.1:7242/ingest/1c9fdd08-b1e1-44bf-90ef-023a6eec95c9', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ location: 'app.ts:1800', message: 'draft_updated: recebido no handleBackendMessage', data: { messageType: message.type, hasData: !!message.data, currentAction: updateData.currentAction, currentIndex: updateData.currentIndex, currentPlayer: updateData.currentPlayer, timeRemaining: updateData.timeRemaining, matchId: updateData.matchId || updateData.id }, timestamp: Date.now(), sessionId: 'debug-session', runId: 'run1', hypothesisId: 'C' }) }).catch(() => { });
-          // #endregion
 
           console.log('📋📋📋 [App] ESTRUTURA DA MENSAGEM:', {
             'message.type': message.type,
@@ -1920,9 +1819,6 @@ export class App implements OnInit, OnDestroy {
 
           const newCurrentPlayer = updateData.currentPlayer !== undefined ? updateData.currentPlayer : this.draftData.currentPlayer;
 
-          // #region agent log
-          fetch('http://127.0.0.1:7242/ingest/1c9fdd08-b1e1-44bf-90ef-023a6eec95c9', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ location: 'app.ts:1840', message: 'draft_updated: valores extraídos', data: { newCurrentAction, newCurrentPlayer, oldCurrentAction: this.draftData.currentAction, oldCurrentPlayer: this.draftData.currentPlayer, updateDataCurrentAction: updateData.currentAction, updateDataCurrentIndex: updateData.currentIndex, updateDataCurrentPlayer: updateData.currentPlayer }, timestamp: Date.now(), sessionId: 'debug-session', runId: 'run1', hypothesisId: 'C' }) }).catch(() => { });
-          // #endregion
 
           // ✅ Deep clone de TODAS as arrays que vêm do backend
           const newPhases = (updateData.phases && updateData.phases.length > 0)
@@ -2050,9 +1946,6 @@ export class App implements OnInit, OnDestroy {
             console.log(`⏰ [App] Timer resetado via draft_updated: ${timerFromUpdate}s`);
           }
 
-          // #region agent log
-          fetch('http://127.0.0.1:7242/ingest/1c9fdd08-b1e1-44bf-90ef-023a6eec95c9', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ location: 'app.ts:1968', message: 'draft_updated: após atualizar draftData', data: { currentAction: this.draftData.currentAction, currentPlayer: this.draftData.currentPlayer, timeRemaining: this.draftData.timeRemaining, phasesLength: this.draftData.phases?.length }, timestamp: Date.now(), sessionId: 'debug-session', runId: 'run1', hypothesisId: 'C' }) }).catch(() => { });
-          // #endregion
           console.log(`✅ [App] Draft atualizado (AÇÕES): currentAction=${this.draftData.currentAction}, currentPlayer=${this.draftData.currentPlayer}, phases=${this.draftData.phases?.length}, teams=${!!this.draftData.teams}`);
           console.log(`🔍 [App] Referência mudou:`, {
             old: oldDraftData,
@@ -2146,9 +2039,6 @@ export class App implements OnInit, OnDestroy {
         break;
       case 'all_players_accepted':
       case 'ALL_ACCEPTED':
-        // #region agent log
-        fetch('http://127.0.0.1:7242/ingest/1c9fdd08-b1e1-44bf-90ef-023a6eec95c9', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ location: 'app.ts:2048', message: 'ALL_ACCEPTED: recebido', data: { matchId: message.matchId || message.data?.matchId, showMatchFound: this._showMatchFoundSignal() }, timestamp: Date.now(), sessionId: 'debug-session', runId: 'run1', hypothesisId: 'C' }) }).catch(() => { });
-        // #endregion
         console.log('✅ [App] Todos os jogadores aceitaram:', message);
         // Aguardar evento draft_started para iniciar o draft
         // Por enquanto, apenas esconder o match found e preparar para o draft
@@ -2161,9 +2051,6 @@ export class App implements OnInit, OnDestroy {
 
       case 'draft_started':
       case 'draft_starting':
-        // #region agent log
-        fetch('http://127.0.0.1:7242/ingest/1c9fdd08-b1e1-44bf-90ef-023a6eec95c9', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ location: 'app.ts:2059', message: 'draft_started: recebido no handleBackendMessage', data: { messageType: message.type, hasData: !!message.data, matchId: message.data?.matchId || message.matchId }, timestamp: Date.now(), sessionId: 'debug-session', runId: 'run1', hypothesisId: 'C' }) }).catch(() => { });
-        // #endregion
         console.log('🎯 [App] Draft iniciando:', message);
         const draftData = message.data || message;
 
@@ -2244,9 +2131,6 @@ export class App implements OnInit, OnDestroy {
           usedFallback: draftData.timeRemaining === undefined
         });
 
-        // #region agent log
-        fetch('http://127.0.0.1:7242/ingest/1c9fdd08-b1e1-44bf-90ef-023a6eec95c9', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ location: 'app.ts:2141', message: 'draft_started: antes de transicionar', data: { matchId: effectiveMatchId, hasDraftData: !!this.draftData, inDraftPhase: this.inDraftPhase, showMatchFound: this._showMatchFoundSignal() }, timestamp: Date.now(), sessionId: 'debug-session', runId: 'run1', hypothesisId: 'C' }) }).catch(() => { });
-        // #endregion
 
         // Entrar no draft
         this.inDraftPhase = true;
@@ -2262,9 +2146,6 @@ export class App implements OnInit, OnDestroy {
           this.lastMatchId = preservedMatchId;
         }
 
-        // #region agent log
-        fetch('http://127.0.0.1:7242/ingest/1c9fdd08-b1e1-44bf-90ef-023a6eec95c9', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ location: 'app.ts:2155', message: 'draft_started: após transicionar', data: { matchId: effectiveMatchId, inDraftPhase: this.inDraftPhase, showMatchFound: this._showMatchFoundSignal(), hasDraftData: !!this.draftData }, timestamp: Date.now(), sessionId: 'debug-session', runId: 'run1', hypothesisId: 'C' }) }).catch(() => { });
-        // #endregion
 
         this.cdr.detectChanges();
 
@@ -2391,28 +2272,6 @@ export class App implements OnInit, OnDestroy {
 
     const data = message.data || message;
 
-    // #region agent log
-    fetch('http://127.0.0.1:7242/ingest/1c9fdd08-b1e1-44bf-90ef-023a6eec95c9', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        location: 'app.ts:2392',
-        message: 'handleMatchFound: entrada',
-        data: {
-          matchId: data?.matchId,
-          hasTeams: !!data?.teams,
-          hasBluePlayers: !!data?.teams?.blue?.players,
-          hasRedPlayers: !!data?.teams?.red?.players,
-          showMatchFound: this._showMatchFoundSignal(),
-          currentMatchFoundId: this.matchFoundData?.matchId ?? null
-        },
-        timestamp: Date.now(),
-        sessionId: 'debug-session',
-        runId: 'run1',
-        hypothesisId: 'I'
-      })
-    }).catch(() => { });
-    // #endregion
 
     // ✅ CRÍTICO: Não duplicar modal se já estiver sendo exibido para o MESMO matchId
     if (this._showMatchFoundSignal() && this.matchFoundData?.matchId === data.matchId) {
@@ -2424,24 +2283,6 @@ export class App implements OnInit, OnDestroy {
     if (!data?.teams?.blue?.players || !data?.teams?.red?.players) {
       console.error('❌ [App] Estrutura teams inválida:', data);
 
-      // #region agent log
-      fetch('http://127.0.0.1:7242/ingest/1c9fdd08-b1e1-44bf-90ef-023a6eec95c9', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          location: 'app.ts:2402',
-          message: 'handleMatchFound: estrutura inválida, evento ignorado',
-          data: {
-            matchId: data?.matchId,
-            hasTeams: !!data?.teams
-          },
-          timestamp: Date.now(),
-          sessionId: 'debug-session',
-          runId: 'run1',
-          hypothesisId: 'I'
-        })
-      }).catch(() => { });
-      // #endregion
 
       return;
     }
@@ -2494,25 +2335,6 @@ export class App implements OnInit, OnDestroy {
 
     console.log('✅ [App] Modal Match Found exibido IMEDIATAMENTE');
 
-    // #region agent log
-    fetch('http://127.0.0.1:7242/ingest/1c9fdd08-b1e1-44bf-90ef-023a6eec95c9', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        location: 'app.ts:2452',
-        message: 'handleMatchFound: modal exibido',
-        data: {
-          matchId: enrichedData.matchId,
-          acceptanceTimer: enrichedData.acceptanceTimer,
-          playerSide: enrichedData.playerSide
-        },
-        timestamp: Date.now(),
-        sessionId: 'debug-session',
-        runId: 'run1',
-        hypothesisId: 'I'
-      })
-    }).catch(() => { });
-    // #endregion
 
     // ✅ CRÍTICO: Aplicar atualizações pendentes e enviar ACK
     this.applyPendingAcceptanceUpdates(data.matchId);

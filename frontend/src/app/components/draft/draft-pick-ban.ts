@@ -69,7 +69,9 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
   confirmationData = signal<any>(null);
   isMyTurn = signal<boolean>(false);
   isWaitingBackend = signal<boolean>(false);
-  timeRemaining = signal<number>(30);
+  // ✅ CORRIGIDO: Timer interno que decrementa automaticamente
+  private _timeRemaining = signal<number>(30);
+  timeRemaining = computed(() => this._timeRemaining());
   matchId = signal<number | null>(null);
   currentPlayerTurn = signal<any>(null);
   realTimeSyncTimer = signal<number | null>(null);
@@ -96,6 +98,8 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
   private lastMatchDataHash: string = '';
   private updateInProgress: boolean = false;
   private timerUpdateInterval: any = null;
+  private draftCountdownTimer?: number; // ✅ NOVO: Timer interno que decrementa automaticamente
+  private currentMatchIdForTimer: number | null = null; // ✅ NOVO: Rastrear matchId atual do timer
   private readonly draftAudio: HTMLAudioElement | null = null;
   private audioInitialized: boolean = false;
 
@@ -168,6 +172,13 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
     this.loadChampionsForDraft();
     this.setupBackendListeners();
     this.startTimerUpdateInterval();
+    // ✅ CORRIGIDO: Iniciar timer de countdown quando componente inicializar
+    const matchData = this.matchData();
+    if (matchData?.matchId && matchData?.timeRemaining !== undefined) {
+      this.currentMatchIdForTimer = matchData.matchId;
+      this._timeRemaining.set(matchData.timeRemaining);
+      this.startDraftCountdownTimer();
+    }
 
     // ✅ SIGNALS: Verificar se matchData tem valor
     if (this.matchData()) {
@@ -268,6 +279,14 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
   ngOnDestroy() {
     console.log('[DraftPickBan] 🛑 ngOnDestroy');
     logDraft('[DraftPickBan] ngOnDestroy');
+
+    // ✅ CORRIGIDO: Limpar timer de countdown
+    if (this.draftCountdownTimer) {
+      clearInterval(this.draftCountdownTimer);
+      this.draftCountdownTimer = undefined;
+      console.log('⏰ [ngOnDestroy] Timer de countdown limpo');
+    }
+    this.currentMatchIdForTimer = null;
 
     // ✅ PARAR ÁUDIO DO DRAFT
     this.audioService.stopDraftMusic();
@@ -454,7 +473,14 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
 
           // ✅ SIGNALS: Atualizar timer via @Input (OnPush funciona)
           if (currentValue.timeRemaining !== undefined) {
-            this.timeRemaining.set(currentValue.timeRemaining);
+            this._timeRemaining.set(currentValue.timeRemaining);
+            // ✅ CORRIGIDO: Iniciar timer de countdown quando receber novo valor
+            const currentMatchId = this.matchId() || currentValue.matchId;
+            const isNewMatch = this.currentMatchIdForTimer !== currentMatchId;
+            if (isNewMatch && currentMatchId) {
+              this.currentMatchIdForTimer = currentMatchId;
+              this.startDraftCountdownTimer();
+            }
             console.log(`⏰ [processNgOnChanges] Timer atualizado via @Input: ${currentValue.timeRemaining}s`);
             saveLogToRoot(`⏰ [processNgOnChanges] Timer atualizado via @Input matchData: ${currentValue.timeRemaining}s`);
             // ✅ CRÍTICO: markForCheck para OnPush (ngOnChanges já dispara detecção, mas garantimos)
@@ -603,9 +629,6 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
     // ✅ CRÍTICO: Listener para draft-updated (AÇÕES COMPLETAS)
     this.subscriptions.push(
       this.electronEvents.draftUpdated$.subscribe((data: any) => {
-        // #region agent log
-        fetch('http://127.0.0.1:7242/ingest/1c9fdd08-b1e1-44bf-90ef-023a6eec95c9', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ location: 'draft-pick-ban.ts:605', message: 'draftUpdated$: recebido', data: { matchId: data?.matchId, currentMatchId: this.matchId(), currentAction: data?.currentAction, timeRemaining: data?.timeRemaining }, timestamp: Date.now(), sessionId: 'debug-session', runId: 'run1', hypothesisId: 'C' }) }).catch(() => { });
-        // #endregion
         // ✅ SIGNALS: Obter matchId atual
         const currentMatchId = this.matchId();
         if (data && data.matchId === currentMatchId) {
@@ -807,7 +830,14 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
           this.session.set(updatedSession);
 
           // ✅ CRÍTICO: Atualizar timer signal também
-          this.timeRemaining.set(newTimeRemaining);
+          this._timeRemaining.set(newTimeRemaining);
+          // ✅ CORRIGIDO: Reiniciar timer de countdown quando receber novo valor do backend
+          const currentMatchId = this.matchId() || updateData.matchId;
+          const isNewMatch = this.currentMatchIdForTimer !== currentMatchId;
+          if (isNewMatch && currentMatchId) {
+            this.currentMatchIdForTimer = currentMatchId;
+            this.startDraftCountdownTimer();
+          }
 
           // ✅ LOG DEBUG: Verificar se teams foi incluído
           console.log('🔍 [draftUpdate] teams após atualização:', {
@@ -819,18 +849,10 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
 
           console.log(`⏰ [draftUpdate] Timer recebido e resetado: ${newTimeRemaining}s (anterior: ${this.timeRemaining()})`);
 
-          // #region agent log
-          fetch('http://127.0.0.1:7242/ingest/1c9fdd08-b1e1-44bf-90ef-023a6eec95c9', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ location: 'draft-pick-ban.ts:801', message: 'draftUpdate: antes de resetar timer', data: { newTimeRemaining, oldTimeRemaining: this.timeRemaining(), currentAction: newCurrentAction }, timestamp: Date.now(), sessionId: 'debug-session', runId: 'run1', hypothesisId: 'C' }) }).catch(() => { });
-          // #endregion
-
           // ✅ CRÍTICO: Resetar timer SEMPRE quando draft_updated é recebido
           // Isso garante que o timer seja resetado após cada ação
-          this.timeRemaining.set(newTimeRemaining);
+          this._timeRemaining.set(newTimeRemaining);
           this.cdr.markForCheck();
-
-          // #region agent log
-          fetch('http://127.0.0.1:7242/ingest/1c9fdd08-b1e1-44bf-90ef-023a6eec95c9', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ location: 'draft-pick-ban.ts:808', message: 'draftUpdate: após resetar timer', data: { timeRemaining: this.timeRemaining(), currentAction: newCurrentAction }, timestamp: Date.now(), sessionId: 'debug-session', runId: 'run1', hypothesisId: 'C' }) }).catch(() => { });
-          // #endregion
 
           console.log(`✅ [draftUpdate] Timer resetado para ${newTimeRemaining}s após ação ${newCurrentAction}`);
 
@@ -2490,17 +2512,10 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
       return;
     }
 
-    // #region agent log
-    fetch('http://127.0.0.1:7242/ingest/1c9fdd08-b1e1-44bf-90ef-023a6eec95c9', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ location: 'draft-pick-ban.ts:2477', 'message': 'onanySelected: entrada', 'data': { 'currentAction': currentSession.currentAction, 'phasesLength': currentSession.phases?.length, 'championId': champion.id, 'championKey': champion.key }, timestamp: Date.now(), sessionId: 'debug-session', runId: 'run1', hypothesisId: 'G' }) }).catch(() => { });
-    // #endregion
-
     const currentPhase = currentSession.phases[currentSession.currentAction];
     if (!currentPhase) {
       logDraft('❌ [onanySelected] Fase atual não existe');
       saveLogToRoot(`❌ [onanySelected] Fase atual não existe para currentAction=${currentSession.currentAction}`);
-      // #region agent log
-      fetch('http://127.0.0.1:7242/ingest/1c9fdd08-b1e1-44bf-90ef-023a6eec95c9', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ location: 'draft-pick-ban.ts:2481', 'message': 'onanySelected: fase não existe', 'data': { 'currentAction': currentSession.currentAction, 'phasesLength': currentSession.phases?.length }, timestamp: Date.now(), sessionId: 'debug-session', runId: 'run1', hypothesisId: 'G' }) }).catch(() => { });
-      // #endregion
       return;
     }
 
@@ -2511,16 +2526,9 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
     const actionType = currentPhase.action || currentPhase.type;
     saveLogToRoot(`🔍 [onanySelected] Tipo de ação detectado: action=${currentPhase.action}, type=${currentPhase.type}, actionType=${actionType}`);
 
-    // #region agent log
-    fetch('http://127.0.0.1:7242/ingest/1c9fdd08-b1e1-44bf-90ef-023a6eec95c9', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ location: 'draft-pick-ban.ts:2488', 'message': 'onanySelected: validando actionType', 'data': { 'action': currentPhase.action, 'type': currentPhase.type, 'actionType': actionType, 'isValid': actionType === 'ban' || actionType === 'pick' }, timestamp: Date.now(), sessionId: 'debug-session', runId: 'run1', hypothesisId: 'G' }) }).catch(() => { });
-    // #endregion
-
     if (!actionType || (actionType !== 'ban' && actionType !== 'pick')) {
       logDraft(`❌ [onanySelected] Fase atual não tem tipo de ação válido: ${JSON.stringify(currentPhase)}`);
       saveLogToRoot(`❌ [onanySelected] Fase atual não tem tipo de ação válido. action=${currentPhase.action}, type=${currentPhase.type}`);
-      // #region agent log
-      fetch('http://127.0.0.1:7242/ingest/1c9fdd08-b1e1-44bf-90ef-023a6eec95c9', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ location: 'draft-pick-ban.ts:2492', 'message': 'onanySelected: actionType inválido', 'data': { 'action': currentPhase.action, 'type': currentPhase.type, 'actionType': actionType, 'currentPhase': JSON.stringify(currentPhase) }, timestamp: Date.now(), sessionId: 'debug-session', runId: 'run1', hypothesisId: 'G' }) }).catch(() => { });
-      // #endregion
       this.isWaitingBackend.set(false);
       return;
     }
@@ -2634,10 +2642,6 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
 
         saveLogToRoot(`🎯 [onanySelected] Champion ID convertido: ${champion.key || champion.id} -> ${championIdNumber}`);
 
-        // #region agent log
-        fetch('http://127.0.0.1:7242/ingest/1c9fdd08-b1e1-44bf-90ef-023a6eec95c9', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ location: 'draft-pick-ban.ts:2595', 'message': 'onanySelected: antes de enviar POST', 'data': { 'url': url, 'requestData': requestData, 'hasAction': !!requestData.action, 'actionValue': requestData.action }, timestamp: Date.now(), sessionId: 'debug-session', runId: 'run1', hypothesisId: 'G' }) }).catch(() => { });
-        // #endregion
-
         console.log('📡📡📡 [onanySelected] ENVIANDO PARA BACKEND!');
         console.log('📡 URL:', url);
         console.log('📡 Request:', requestData);
@@ -2647,13 +2651,22 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
         saveLogToRoot(`🎯 [onanySelected] Request Data: ${JSON.stringify(requestData)}`);
         saveLogToRoot(`🎯 [onanySelected] Headers: ${JSON.stringify(this.apiService.getAuthenticatedHeaders())}`);
 
+        // ✅ CORRIGIDO: Garantir header de idempotência exigido pelo backend
+        const headers: Record<string, string> = {
+          ...this.apiService.getAuthenticatedHeaders(),
+          'Accept': 'application/json',
+          'Content-Type': 'application/json'
+        };
+
+        if (!headers['Idempotency-Key']) {
+          const keyBase = playerIdentifier || 'anonymous';
+          const uniqueSuffix = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+          headers['Idempotency-Key'] = `draft-action:${effectiveMatchId}:${actionType}:${championIdNumber}:${keyBase}:${uniqueSuffix}`;
+        }
+
         try {
           const response = await firstValueFrom(this.http.post(url, requestData, {
-            headers: {
-              ...this.apiService.getAuthenticatedHeaders(),
-              'Accept': 'application/json',
-              'Content-Type': 'application/json'
-            }
+            headers
           }));
 
           console.log('✅✅✅ [onanySelected] RESPOSTA RECEBIDA:', response);
@@ -2675,9 +2688,6 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
           logDraft('✅ [onanySelected] Loading finalizado');
           saveLogToRoot(`✅ [onanySelected] Loading finalizado`);
         } catch (httpError: any) {
-          // #region agent log
-          fetch('http://127.0.0.1:7242/ingest/1c9fdd08-b1e1-44bf-90ef-023a6eec95c9', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ location: 'draft-pick-ban.ts:2623', 'message': 'onanySelected: erro HTTP', 'data': { 'status': httpError?.status, 'statusText': httpError?.statusText, 'message': httpError?.message, 'error': httpError?.error }, timestamp: Date.now(), sessionId: 'debug-session', runId: 'run1', hypothesisId: 'G' }) }).catch(() => { });
-          // #endregion
           // Re-throw para o catch externo processar
           throw httpError;
         }
@@ -2691,10 +2701,6 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
         saveLogToRoot(`❌ [onanySelected] Error status: ${error?.status}`);
         saveLogToRoot(`❌ [onanySelected] Error message: ${error?.message}`);
         saveLogToRoot(`❌ [onanySelected] Error error: ${JSON.stringify(error?.error, null, 2)}`);
-
-        // #region agent log
-        fetch('http://127.0.0.1:7242/ingest/1c9fdd08-b1e1-44bf-90ef-023a6eec95c9', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ location: 'draft-pick-ban.ts:2627', 'message': 'onanySelected: erro capturado', 'data': { 'status': error?.status, 'statusText': error?.statusText, 'message': error?.message, 'error': error?.error }, timestamp: Date.now(), sessionId: 'debug-session', runId: 'run1', hypothesisId: 'G' }) }).catch(() => { });
-        // #endregion
 
         // ✅ NOVO: Fallback para erro de autorização
         if (error?.error?.error?.includes('não autorizado') || error?.status === 400 || error?.status === 422) {
@@ -2791,11 +2797,21 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
           ? `${currentPlayerData.gameName}#${currentPlayerData.tagLine}`
           : currentPlayerData.summonerName || currentPlayerData.name);
 
+      // ✅ CORRIGIDO: Garantir header de idempotência exigido pelo backend
+      const headers: Record<string, string> = {
+        ...this.apiService.getAuthenticatedHeaders()
+      };
+      if (!headers['Idempotency-Key']) {
+        const keyBase = playerId || 'anonymous';
+        const uniqueSuffix = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+        headers['Idempotency-Key'] = `draft-confirm:${currentMatchId}:${keyBase}:${uniqueSuffix}`;
+      }
+
       const response = await firstValueFrom(this.http.post(`${this.baseUrl}/match/confirm-draft`, {
         matchId: currentMatchId,
         playerId: playerId
       }, {
-        headers: this.apiService.getAuthenticatedHeaders()
+        headers
       }));
 
       logDraft('✅ [onConfirmationModalConfirm] Draft confirmado com sucesso:', response);
@@ -2992,6 +3008,16 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
         }
       }
 
+      // ✅ CORRIGIDO: Garantir header de idempotência exigido pelo backend
+      const headers: Record<string, string> = {
+        ...this.apiService.getAuthenticatedHeaders()
+      };
+      if (!headers['Idempotency-Key']) {
+        const keyBase = playerId || 'anonymous';
+        const uniqueSuffix = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+        headers['Idempotency-Key'] = `draft-action-change:${this.matchId}:pick:${championId}:${keyBase}:${uniqueSuffix}`;
+      }
+
       const response = await firstValueFrom(this.http.post(`${this.baseUrl}/match/draft-action`, {
         matchId: this.matchId,
         playerId: playerId,
@@ -2999,7 +3025,7 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
         action: 'pick', // Para changePlayerPick sempre é pick
         actionIndex: actionIndex // ✅ CORREÇÃO: Usar phaseIndex correto
       }, {
-        headers: this.apiService.getAuthenticatedHeaders()
+        headers
       }));
 
       logDraft('✅ [changePlayerPick] Pick alterado com sucesso:', response);
@@ -3451,8 +3477,15 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
     }
 
     // ✅ CORREÇÃO: Sempre usar o valor do backend
-    const oldTimeRemaining = this.timeRemaining;
-    this.timeRemaining = data.timeRemaining;
+    const oldTimeRemaining = this._timeRemaining();
+    this._timeRemaining.set(data.timeRemaining);
+    // ✅ CORRIGIDO: Reiniciar timer de countdown quando receber novo valor do backend
+    const currentMatchId = this.matchId() || data.matchId;
+    const isNewMatch = this.currentMatchIdForTimer !== currentMatchId;
+    if (isNewMatch && currentMatchId) {
+      this.currentMatchIdForTimer = currentMatchId;
+      this.startDraftCountdownTimer();
+    }
 
     console.log(`⏰ [updateTimerFromBackend] Timer: ${oldTimeRemaining}s → ${data.timeRemaining}s`);
     console.log(`⏰ [updateTimerFromBackend] Modal visível: ${this.showChampionModal}`);
@@ -3960,6 +3993,38 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
       this.timerUpdateInterval = null;
       console.log('⏰ [stopTimerUpdateInterval] Interval do timer parado');
     }
+    // ✅ NOVO: Parar timer de countdown também
+    if (this.draftCountdownTimer) {
+      clearInterval(this.draftCountdownTimer);
+      this.draftCountdownTimer = undefined;
+      console.log('⏰ [stopTimerUpdateInterval] Timer de countdown parado');
+    }
+  }
+
+  /**
+   * ✅ NOVO: Inicia timer de countdown que decrementa automaticamente
+   */
+  private startDraftCountdownTimer(): void {
+    // Limpar timer anterior se existir
+    if (this.draftCountdownTimer) {
+      clearInterval(this.draftCountdownTimer);
+    }
+
+    // Iniciar novo timer que decrementa a cada segundo
+    this.draftCountdownTimer = window.setInterval(() => {
+      const current = this._timeRemaining();
+      if (current > 0) {
+        this._timeRemaining.set(current - 1);
+        // ✅ CRÍTICO: Marcar para detecção de mudanças com OnPush
+        this.cdr.markForCheck();
+      } else {
+        // Timer chegou a zero, parar
+        if (this.draftCountdownTimer) {
+          clearInterval(this.draftCountdownTimer);
+          this.draftCountdownTimer = undefined;
+        }
+      }
+    }, 1000);
   }
 
   /**

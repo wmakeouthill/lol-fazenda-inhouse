@@ -119,30 +119,6 @@ async def join_queue(
     - Jogador não pode já estar na fila
     - Deve estar conectado ao Discord (se configurado)
     """
-    # region agent log
-    try:
-        with open(r"d:\lol-fazenda-inhouse\.cursor\debug.log", "a", encoding="utf-8") as f:
-            f.write(
-                json.dumps(
-                    {
-                        "sessionId": "debug-session",
-                        "runId": "pre-fix",
-                        "hypothesisId": "H2",
-                        "location": "backend/queue_router.py:100",
-                        "message": "join_queue entered",
-                        "data": {
-                            "summoner_name": request.summoner_name,
-                            "has_idempotency_key": bool(idempotency_key),
-                        },
-                        "timestamp": int(time.time() * 1000),
-                    }
-                )
-                + "\n"
-            )
-    except Exception:
-        # Logging must not break request handling
-        pass
-    # endregion
     # Validar que o header corresponde ao request
     if x_summoner_name.lower() != request.summoner_name.lower():
         raise HTTPException(
@@ -180,59 +156,12 @@ async def join_queue(
     try:
         await service.join_queue(request, require_discord=require_discord)
     except DiscordLinkRequiredError as exc:
-        # region agent log
-        try:
-            with open(r"d:\lol-fazenda-inhouse\.cursor\debug.log", "a", encoding="utf-8") as f:
-                f.write(
-                    json.dumps(
-                        {
-                            "sessionId": "debug-session",
-                            "runId": "pre-fix",
-                            "hypothesisId": "H3",
-                            "location": "backend/queue_router.py:155",
-                            "message": "DiscordLinkRequiredError in join_queue",
-                            "data": {
-                                "summoner_name": request.summoner_name,
-                            },
-                            "timestamp": int(time.time() * 1000),
-                        }
-                    )
-                    + "\n"
-                )
-        except Exception:
-            pass
-        # endregion
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=str(exc),
         ) from exc
     except Exception as exc:
-        # region agent log
-        try:
-            import traceback
-            with open(r"d:\lol-fazenda-inhouse\.cursor\debug.log", "a", encoding="utf-8") as f:
-                f.write(
-                    json.dumps(
-                        {
-                            "sessionId": "debug-session",
-                            "runId": "post-fix",
-                            "hypothesisId": "H5",
-                            "location": "backend/queue_router.py:180",
-                            "message": "Unexpected exception in join_queue",
-                            "data": {
-                                "summoner_name": request.summoner_name,
-                                "exception_type": type(exc).__name__,
-                                "exception_message": str(exc),
-                                "traceback": traceback.format_exc(),
-                            },
-                            "timestamp": int(time.time() * 1000),
-                        }
-                    )
-                    + "\n"
-                )
-        except Exception:
-            pass
-        # endregion
+        import traceback
         logger.error(f"Unexpected error in join_queue: {exc}", exc_info=True)
         raise
     state = await service.get_queue_state()

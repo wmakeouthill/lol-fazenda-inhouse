@@ -200,42 +200,6 @@ def create_app() -> FastAPI:
         origin = request.headers.get("origin")
         allow_origin = _resolve_allow_origin(origin)
 
-        # region agent log
-        try:
-            # Log apenas requests relacionados à fila para depuração
-            path = request.url.path
-            if "/queue/join" in path:
-                import json as _json
-                import time as _time
-                from pathlib import Path as _Path
-
-                log_path = _Path(__file__).resolve().parents[3] / ".cursor" / "debug.log"
-                log_path.parent.mkdir(parents=True, exist_ok=True)
-                with log_path.open("a", encoding="utf-8") as f:
-                    f.write(
-                        _json.dumps(
-                            {
-                                "sessionId": "debug-session",
-                                "runId": "post-fix",
-                                "hypothesisId": "H3",
-                                "location": "backend/main.py:cors_middleware",
-                                "message": "CORS middleware entry",
-                                "data": {
-                                    "method": request.method,
-                                    "path": path,
-                                    "origin": origin,
-                                    "allow_origin": allow_origin,
-                                },
-                                "timestamp": int(_time.time() * 1000),
-                            }
-                        )
-                        + "\n"
-                    )
-        except Exception:
-            # Nunca quebrar a request por causa de log
-            pass
-        # endregion
-
         if request.method == "OPTIONS":
             if allow_origin is None:
                 return Response(status_code=403)

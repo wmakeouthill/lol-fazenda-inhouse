@@ -298,12 +298,6 @@ class DraftService:
                     normalized_expected.split('#')[0] if '#' in normalized_expected else normalized_expected,  # Sem tag
                 ]
                 
-                # #region agent log
-                with open(r'd:\lol-fazenda-inhouse\.cursor\debug.log', 'a', encoding='utf-8') as f:
-                    import json
-                    f.write(json.dumps({"sessionId":"debug-session","runId":"run1","hypothesisId":"F","location":"draft_service.py:275","message":"process_action: validando jogador específico","data":{"match_id":match_id,"action_index":draft.current_action_index,"summoner_name":summoner_name,"expected_player":expected_player,"summoner_variations":summoner_variations,"expected_variations":expected_variations,"matches":any(v in expected_variations for v in summoner_variations)},"timestamp":int(__import__('time').time()*1000)}) + '\n')
-                # #endregion
-                
                 if not any(v in expected_variations for v in summoner_variations):
                     logger.warning(
                         "[Draft] Tentativa de ação por jogador incorreto: match_id=%s action_index=%s expected=%s got=%s",
@@ -349,20 +343,10 @@ class DraftService:
             # CRÍTICO: Reinicia timer ANTES de notificar
             # Isso garante que o timer comece imediatamente após a ação
             if not is_complete:
-                # #region agent log
-                with open(r'd:\lol-fazenda-inhouse\.cursor\debug.log', 'a', encoding='utf-8') as f:
-                    import json
-                    f.write(json.dumps({"sessionId":"debug-session","runId":"run1","hypothesisId":"A","location":"draft_service.py:311","message":"process_action: antes de cancelar bot e restart timer","data":{"match_id":match_id,"action_index":action_index,"next_action_index":draft.current_action_index,"is_complete":is_complete},"timestamp":int(__import__('time').time()*1000)}) + '\n')
-                # #endregion
                 # Cancela timer anterior e bot action pendente
                 await self._cancel_bot_action(match_id)
                 # Reinicia timer para próxima ação
                 await self._restart_timer(match_id)
-                # #region agent log
-                with open(r'd:\lol-fazenda-inhouse\.cursor\debug.log', 'a', encoding='utf-8') as f:
-                    import json
-                    f.write(json.dumps({"sessionId":"debug-session","runId":"run1","hypothesisId":"A","location":"draft_service.py:318","message":"process_action: após restart timer","data":{"match_id":match_id,"action_index":action_index,"next_action_index":draft.current_action_index},"timestamp":int(__import__('time').time()*1000)}) + '\n')
-                # #endregion
 
             # Salva estado
             await state_manager.update_draft(match_id, lambda d: None)  # Trigger save
@@ -386,18 +370,7 @@ class DraftService:
             # CRÍTICO: Notifica atualização IMEDIATAMENTE após resetar timer
             # Isso garante que frontend receba timer resetado e próxima ação
             event_type = "draft_completed" if is_complete else "draft_action"
-            # #region agent log
-            with open(r'd:\lol-fazenda-inhouse\.cursor\debug.log', 'a', encoding='utf-8') as f:
-                import json
-                draft_after = await state_manager.get_draft_state(match_id)
-                f.write(json.dumps({"sessionId":"debug-session","runId":"run1","hypothesisId":"E","location":"draft_service.py:327","message":"process_action: antes de broadcast","data":{"match_id":match_id,"action_index":action_index,"next_action_index":draft.current_action_index,"draft_state_action_index":draft_after.current_action_index if draft_after else None,"timer_remaining":draft_after.timer_remaining if draft_after else None,"event_type":event_type},"timestamp":int(__import__('time').time()*1000)}) + '\n')
-            # #endregion
             await self._broadcast_draft_update(match_id, event_type)
-            # #region agent log
-            with open(r'd:\lol-fazenda-inhouse\.cursor\debug.log', 'a', encoding='utf-8') as f:
-                import json
-                f.write(json.dumps({"sessionId":"debug-session","runId":"run1","hypothesisId":"B","location":"draft_service.py:340","message":"process_action: após broadcast","data":{"match_id":match_id,"action_index":action_index,"event_type":event_type},"timestamp":int(__import__('time').time()*1000)}) + '\n')
-            # #endregion
             
             logger.debug(
                 f"[Draft] Ação processada: match_id={match_id} "
@@ -720,9 +693,8 @@ class DraftService:
             team_players[summoner_name].champion_id = champion_id
             team_players[summoner_name].champion_name = champion_name
         
-        # CRÍTICO: Marca campeão como indisponível
-        if champion_id not in draft.unavailable_champions:
-            draft.unavailable_champions.append(champion_id)
+        # CRÍTICO: unavailable_champions é uma @property calculada de all_bans + all_picks.
+        # O pick já foi adicionado em picks acima; a property já reflete isso. Nada a fazer.
     
     async def _update_draft_phase(self, match_id: int) -> None:
         """Atualiza a fase e time atual do draft."""
@@ -783,12 +755,6 @@ class DraftService:
         
         CRÍTICO: Cancela timer anterior e bot action, depois inicia novo timer.
         """
-        # #region agent log
-        with open(r'd:\lol-fazenda-inhouse\.cursor\debug.log', 'a', encoding='utf-8') as f:
-            import json
-            draft_before = await state_manager.get_draft_state(match_id)
-            f.write(json.dumps({"sessionId":"debug-session","runId":"run1","hypothesisId":"A","location":"draft_service.py:669","message":"_restart_timer: entrada","data":{"match_id":match_id,"current_action_index":draft_before.current_action_index if draft_before else None,"has_active_timer":match_id in self._active_timers},"timestamp":int(__import__('time').time()*1000)}) + '\n')
-        # #endregion
         # Cancela timer anterior
         if match_id in self._active_timers:
             old_timer = self._active_timers.pop(match_id, None)
@@ -810,12 +776,6 @@ class DraftService:
         # Inicia novo timer
         await self._start_timer(match_id)
         
-        # #region agent log
-        with open(r'd:\lol-fazenda-inhouse\.cursor\debug.log', 'a', encoding='utf-8') as f:
-            import json
-            draft_after = await state_manager.get_draft_state(match_id)
-            f.write(json.dumps({"sessionId":"debug-session","runId":"run1","hypothesisId":"A","location":"draft_service.py:694","message":"_restart_timer: após _start_timer","data":{"match_id":match_id,"current_action_index":draft_after.current_action_index if draft_after else None,"has_active_timer":match_id in self._active_timers,"has_bot_action":match_id in self._active_bot_actions},"timestamp":int(__import__('time').time()*1000)}) + '\n')
-        # #endregion
         
         logger.debug(f"[Draft] Timer reiniciado para match {match_id}, action_index={draft.current_action_index if draft else 'N/A'}")
     
@@ -891,12 +851,6 @@ class DraftService:
 
     async def _schedule_bot_action(self, match_id: int) -> None:
         """Agenda ação automática para bots após pequeno delay."""
-        # #region agent log
-        with open(r'd:\lol-fazenda-inhouse\.cursor\debug.log', 'a', encoding='utf-8') as f:
-            import json
-            draft = await state_manager.get_draft_state(match_id)
-            f.write(json.dumps({"sessionId":"debug-session","runId":"run1","hypothesisId":"A","location":"draft_service.py:789","message":"_schedule_bot_action: entrada","data":{"match_id":match_id,"current_action_index":draft.current_action_index if draft else None,"is_complete":draft.is_complete if draft else True},"timestamp":int(__import__('time').time()*1000)}) + '\n')
-        # #endregion
         draft = await state_manager.get_draft_state(match_id)
         if not draft or draft.is_complete:
             return
@@ -933,11 +887,6 @@ class DraftService:
         self._active_bot_actions[match_id] = asyncio.create_task(
             self._delayed_bot_action(match_id, action_index, current_player, delay_seconds)
         )
-        # #region agent log
-        with open(r'd:\lol-fazenda-inhouse\.cursor\debug.log', 'a', encoding='utf-8') as f:
-            import json
-            f.write(json.dumps({"sessionId":"debug-session","runId":"run1","hypothesisId":"A","location":"draft_service.py:824","message":"_schedule_bot_action: bot agendado","data":{"match_id":match_id,"action_index":action_index,"current_player":current_player,"delay_seconds":delay_seconds,"has_active_action":match_id in self._active_bot_actions},"timestamp":int(__import__('time').time()*1000)}) + '\n')
-        # #endregion
 
     async def _delayed_bot_action(
         self,
@@ -947,20 +896,9 @@ class DraftService:
         delay_seconds: int,
     ) -> None:
         """Executa a ação automática do bot após o delay."""
-        # #region agent log
-        with open(r'd:\lol-fazenda-inhouse\.cursor\debug.log', 'a', encoding='utf-8') as f:
-            import json
-            f.write(json.dumps({"sessionId":"debug-session","runId":"run1","hypothesisId":"A","location":"draft_service.py:800","message":"_delayed_bot_action: entrada","data":{"match_id":match_id,"action_index":action_index,"summoner_name":summoner_name,"delay_seconds":delay_seconds},"timestamp":int(__import__('time').time()*1000)}) + '\n')
-        # #endregion
         try:
             await asyncio.sleep(delay_seconds)
 
-            # #region agent log
-            with open(r'd:\lol-fazenda-inhouse\.cursor\debug.log', 'a', encoding='utf-8') as f:
-                import json
-                draft_after_sleep = await state_manager.get_draft_state(match_id)
-                f.write(json.dumps({"sessionId":"debug-session","runId":"run1","hypothesisId":"D","location":"draft_service.py:810","message":"_delayed_bot_action: após sleep","data":{"match_id":match_id,"action_index":action_index,"current_action_index":draft_after_sleep.current_action_index if draft_after_sleep else None,"should_execute":await self._should_execute_bot_action(match_id, action_index, summoner_name)},"timestamp":int(__import__('time').time()*1000)}) + '\n')
-            # #endregion
 
             if not await self._should_execute_bot_action(match_id, action_index, summoner_name):
                 logger.info(
@@ -981,11 +919,6 @@ class DraftService:
             # Isso garante que temos a lista mais atualizada de campeões banidos/pickados
             await self._sync_unavailable_champions_from_db(match_id, draft)
             
-            # #region agent log
-            with open(r'd:\lol-fazenda-inhouse\.cursor\debug.log', 'a', encoding='utf-8') as f:
-                import json
-                f.write(json.dumps({"sessionId":"debug-session","runId":"run1","hypothesisId":"E","location":"draft_service.py:868","message":"_delayed_bot_action: após sync unavailable_champions","data":{"match_id":match_id,"action_index":action_index,"unavailable_count":len(draft.unavailable_champions),"unavailable_ids":list(draft.unavailable_champions)[:10]},"timestamp":int(__import__('time').time()*1000)}) + '\n')
-            # #endregion
             
             # Log para debug
             logger.debug(
@@ -1019,11 +952,6 @@ class DraftService:
                 unavailable_set = draft.unavailable_champions
                 champion_id = champion.get("id") if champion else None
                 
-                # #region agent log
-                with open(r'd:\lol-fazenda-inhouse\.cursor\debug.log', 'a', encoding='utf-8') as f:
-                    import json
-                    f.write(json.dumps({"sessionId":"debug-session","runId":"run1","hypothesisId":"A","location":"draft_service.py:920","message":"_delayed_bot_action: verificando campeão escolhido","data":{"match_id":match_id,"retry_count":retry_count,"champion_id":champion_id,"is_in_unavailable":champion_id in unavailable_set if champion_id else None,"unavailable_count":len(unavailable_set),"unavailable_ids":list(unavailable_set)[:10]},"timestamp":int(__import__('time').time()*1000)}) + '\n')
-                # #endregion
                 
                 if champion and champion_id not in unavailable_set:
                     # Campeão válido encontrado!
@@ -1036,6 +964,8 @@ class DraftService:
                 )
                 retry_count += 1
             
+            if not draft:
+                return
             if not champion or champion.get("id") in draft.unavailable_champions:
                 logger.error(
                     "[Draft] Nenhum campeão disponível para bot após %d tentativas. match_id=%s action_index=%s player=%s unavailable=%s champion_chosen=%s",
@@ -1048,11 +978,6 @@ class DraftService:
                 )
                 return
             
-            # #region agent log
-            with open(r'd:\lol-fazenda-inhouse\.cursor\debug.log', 'a', encoding='utf-8') as f:
-                import json
-                f.write(json.dumps({"sessionId":"debug-session","runId":"run1","hypothesisId":"A","location":"draft_service.py:940","message":"_delayed_bot_action: campeão válido escolhido","data":{"match_id":match_id,"action_index":action_index,"champion_id":champion.get("id"),"champion_name":champion.get("name"),"unavailable_count":len(draft.unavailable_champions)},"timestamp":int(__import__('time').time()*1000)}) + '\n')
-            # #endregion
             
             logger.info(
                 "[Draft] Bot auto-ação executando. match_id=%s action_index=%s player=%s champion_id=%s champion_name=%s",
@@ -1062,11 +987,6 @@ class DraftService:
                 champion.get("id"),
                 champion.get("name"),
             )
-            # #region agent log
-            with open(r'd:\lol-fazenda-inhouse\.cursor\debug.log', 'a', encoding='utf-8') as f:
-                import json
-                f.write(json.dumps({"sessionId":"debug-session","runId":"run1","hypothesisId":"A","location":"draft_service.py:860","message":"_delayed_bot_action: antes de process_action","data":{"match_id":match_id,"action_index":action_index,"summoner_name":summoner_name,"champion_id":champion.get("id")},"timestamp":int(__import__('time').time()*1000)}) + '\n')
-            # #endregion
             await self.process_action(
                 match_id=match_id,
                 summoner_name=summoner_name,
@@ -1074,12 +994,6 @@ class DraftService:
                 champion_id=champion["id"],
                 champion_name=champion.get("name"),
             )
-            # #region agent log
-            with open(r'd:\lol-fazenda-inhouse\.cursor\debug.log', 'a', encoding='utf-8') as f:
-                import json
-                draft_after = await state_manager.get_draft_state(match_id)
-                f.write(json.dumps({"sessionId":"debug-session","runId":"run1","hypothesisId":"A","location":"draft_service.py:875","message":"_delayed_bot_action: após process_action","data":{"match_id":match_id,"action_index":action_index,"next_action_index":draft_after.current_action_index if draft_after else None},"timestamp":int(__import__('time').time()*1000)}) + '\n')
-            # #endregion
         except asyncio.CancelledError:
             raise
         except Exception as exc:
@@ -1217,11 +1131,6 @@ class DraftService:
                         if champion_id and summoner_name:
                             draft.red_picks[summoner_name] = champion_id
                     
-                    # #region agent log
-                    with open(r'd:\lol-fazenda-inhouse\.cursor\debug.log', 'a', encoding='utf-8') as f:
-                        import json
-                        f.write(json.dumps({"sessionId":"debug-session","runId":"run1","hypothesisId":"E","location":"draft_service.py:993","message":"_sync_unavailable_champions_from_db: após sincronizar","data":{"match_id":match_id,"blue_bans":len(draft.blue_bans),"red_bans":len(draft.red_bans),"blue_picks":len(draft.blue_picks),"red_picks":len(draft.red_picks),"unavailable_count":len(draft.unavailable_champions),"unavailable_ids":list(draft.unavailable_champions)[:10]},"timestamp":int(__import__('time').time()*1000)}) + '\n')
-                    # #endregion
                     logger.debug(
                         f"[Draft] Sincronizado unavailable_champions: "
                         f"bans={len(draft.blue_bans + draft.red_bans)} "
@@ -1232,12 +1141,6 @@ class DraftService:
     
     def _get_random_available_champion(self, draft: DraftState) -> dict:
         """Retorna um campeão aleatório disponível."""
-        # #region agent log
-        with open(r'd:\lol-fazenda-inhouse\.cursor\debug.log', 'a', encoding='utf-8') as f:
-            import json
-            unavailable_list = list(draft.unavailable_champions)
-            f.write(json.dumps({"sessionId":"debug-session","runId":"run1","hypothesisId":"A","location":"draft_service.py:1125","message":"_get_random_available_champion: entrada","data":{"all_champions_count":len(self._all_champions),"unavailable_count":len(unavailable_list),"unavailable_ids":unavailable_list[:10]},"timestamp":int(__import__('time').time()*1000)}) + '\n')
-        # #endregion
         
         if not self._all_champions:
             # Fallback extremo
@@ -1248,11 +1151,6 @@ class DraftService:
             if c.get("id") not in draft.unavailable_champions
         ]
         
-        # #region agent log
-        with open(r'd:\lol-fazenda-inhouse\.cursor\debug.log', 'a', encoding='utf-8') as f:
-            import json
-            f.write(json.dumps({"sessionId":"debug-session","runId":"run1","hypothesisId":"A","location":"draft_service.py:1135","message":"_get_random_available_champion: após filtrar","data":{"available_count":len(available),"unavailable_count":len(draft.unavailable_champions)},"timestamp":int(__import__('time').time()*1000)}) + '\n')
-        # #endregion
         
         if not available:
             logger.warning(
@@ -1263,11 +1161,6 @@ class DraftService:
         
         chosen = random.choice(available)
         
-        # #region agent log
-        with open(r'd:\lol-fazenda-inhouse\.cursor\debug.log', 'a', encoding='utf-8') as f:
-            import json
-            f.write(json.dumps({"sessionId":"debug-session","runId":"run1","hypothesisId":"A","location":"draft_service.py:1145","message":"_get_random_available_champion: campeão escolhido","data":{"champion_id":chosen.get("id"),"champion_name":chosen.get("name"),"is_in_unavailable":chosen.get("id") in draft.unavailable_champions},"timestamp":int(__import__('time').time()*1000)}) + '\n')
-        # #endregion
         
         return chosen
 
@@ -1320,11 +1213,6 @@ class DraftService:
         CRÍTICO: Publica evento no event_bus que será capturado pelo event_bridge
         e enviado via WebSocket para o frontend.
         """
-        # #region agent log
-        with open(r'd:\lol-fazenda-inhouse\.cursor\debug.log', 'a', encoding='utf-8') as f:
-            import json
-            f.write(json.dumps({"sessionId":"debug-session","runId":"run1","hypothesisId":"B","location":"draft_service.py:1255","message":"_broadcast_draft_update: entrada","data":{"match_id":match_id,"event_type":event_type,"event_name":f"draft.{event_type}"},"timestamp":int(__import__('time').time()*1000)}) + '\n')
-        # #endregion
         
         logger.info(
             f"[Draft] _broadcast_draft_update: match_id={match_id} event_type={event_type} "
@@ -1354,11 +1242,6 @@ class DraftService:
             f"para match_id={match_id}"
         )
         
-        # #region agent log
-        with open(r'd:\lol-fazenda-inhouse\.cursor\debug.log', 'a', encoding='utf-8') as f:
-            import json
-            f.write(json.dumps({"sessionId":"debug-session","runId":"run1","hypothesisId":"B","location":"draft_service.py:1280","message":"_broadcast_draft_update: evento publicado","data":{"match_id":match_id,"event_type":event_type,"event_name":event_name},"timestamp":int(__import__('time').time()*1000)}) + '\n')
-        # #endregion
 
 
 # Factory function para dependency injection

@@ -507,27 +507,7 @@ export class ApiService {
     } else {
       // Erro do lado do servidor
       if (error.url && error.url.includes('/queue/join')) {
-        // #region agent log
-        fetch('http://127.0.0.1:7242/ingest/1c9fdd08-b1e1-44bf-90ef-023a6eec95c9', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            sessionId: 'debug-session',
-            runId: 'pre-fix',
-            hypothesisId: 'H1',
-            location: 'frontend/api.service.ts:500',
-            message: 'queue/join HTTP error',
-            data: {
-              status: error.status,
-              statusText: error.statusText,
-              message: error.message,
-              url: error.url || null,
-              errorType: (error as any).name || null
-            },
-            timestamp: Date.now()
-          })
-        }).catch(() => { });
-        // #endregion
+        // Log removido após debug
       }
 
       if (error.status === 503 && error.error?.error?.includes('Riot API')) {
@@ -794,28 +774,6 @@ export class ApiService {
       const uniqueSuffix = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
       headers['Idempotency-Key'] = `queue-join:${keyBase}:${uniqueSuffix}`;
     }
-
-    // #region agent log
-    fetch('http://127.0.0.1:7242/ingest/1c9fdd08-b1e1-44bf-90ef-023a6eec95c9', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        sessionId: 'debug-session',
-        runId: 'post-fix',
-        hypothesisId: 'H2',
-        location: 'frontend/api.service.ts:743',
-        message: 'joinQueue HTTP call',
-        data: {
-          baseUrl: this.baseUrl,
-          isElectron: this.isElectron(),
-          hasPlayer: !!player,
-          hasSummonerName: !!summonerName,
-          hasIdempotencyHeader: !!(headers as any)['Idempotency-Key']
-        },
-        timestamp: Date.now()
-      })
-    }).catch(() => { });
-    // #endregion
 
     return this.http.post(`${this.baseUrl}/queue/join`, payload, {
       headers

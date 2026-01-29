@@ -88,34 +88,6 @@ def setup_exception_handlers(app: FastAPI) -> None:
         logger.error(f"[ValidationError] Erros detalhados: {json.dumps(exc.errors(), indent=2, ensure_ascii=False)}")
         logger.error(f"[ValidationError] Body recebido: {json.dumps(body_json, indent=2, ensure_ascii=False) if isinstance(body_json, dict) else body_json}")
         
-        # region agent log
-        try:
-            log_path = Path(__file__).resolve().parents[3] / ".cursor" / "debug.log"
-            log_path.parent.mkdir(parents=True, exist_ok=True)
-            with log_path.open("a", encoding="utf-8") as f:
-                f.write(
-                    json.dumps(
-                        {
-                            "sessionId": "debug-session",
-                            "runId": "post-fix",
-                            "hypothesisId": "H6",
-                            "location": "backend/exception_handlers.py:RequestValidationError",
-                            "message": "RequestValidationError caught",
-                            "data": {
-                                "method": request.method,
-                                "path": request.url.path,
-                                "errors": exc.errors(),
-                                "body_received": body_json,
-                            },
-                            "timestamp": int(time.time() * 1000),
-                        }
-                    )
-                    + "\n"
-                )
-        except Exception:
-            pass
-        # endregion
-        
         origin = request.headers.get("origin")
         response = JSONResponse(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -202,35 +174,6 @@ def setup_exception_handlers(app: FastAPI) -> None:
         # Log do erro (em produção, enviar para sistema de monitoramento)
         print(f"Unhandled exception: {exc}")
         logger.error(f"Unhandled exception: {exc}", exc_info=True)
-        
-        # region agent log
-        try:
-            log_path = Path(__file__).resolve().parents[3] / ".cursor" / "debug.log"
-            log_path.parent.mkdir(parents=True, exist_ok=True)
-            with log_path.open("a", encoding="utf-8") as f:
-                f.write(
-                    json.dumps(
-                        {
-                            "sessionId": "debug-session",
-                            "runId": "post-fix",
-                            "hypothesisId": "H7",
-                            "location": "backend/exception_handlers.py:Exception",
-                            "message": "Unhandled exception caught",
-                            "data": {
-                                "method": request.method,
-                                "path": request.url.path,
-                                "exception_type": type(exc).__name__,
-                                "exception_message": str(exc),
-                                "traceback": traceback.format_exc(),
-                            },
-                            "timestamp": int(time.time() * 1000),
-                        }
-                    )
-                    + "\n"
-                )
-        except Exception:
-            pass
-        # endregion
         
         origin = request.headers.get("origin")
         response = JSONResponse(
