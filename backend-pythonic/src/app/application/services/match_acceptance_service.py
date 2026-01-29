@@ -152,6 +152,26 @@ class MatchAcceptanceService:
         Returns:
             Resultado da aceitação
         """
+        # #region agent log
+        try:
+            import json, time as _time
+            with open(r"d:\lol-fazenda-inhouse\.cursor\debug.log", "a", encoding="utf-8") as _f:
+                _f.write(json.dumps({
+                    "sessionId": "debug-session",
+                    "runId": "pre-fix",
+                    "hypothesisId": "A1",
+                    "location": "match_acceptance_service.accept:155",
+                    "message": "accept called",
+                    "data": {
+                        "matchId": match_id,
+                        "summonerName": summoner_name,
+                    },
+                    "timestamp": int(_time.time() * 1000),
+                }) + "\n")
+        except Exception:
+            pass
+        # #endregion agent log
+
         async with self._lock:
             state = await state_manager.get_acceptance_state(match_id)
             if not state:
@@ -201,6 +221,30 @@ class MatchAcceptanceService:
                 all_accepted=state.all_accepted,
                 any_declined=state.any_declined,
             )
+
+            # #region agent log
+            try:
+                import json, time as _time
+                with open(r"d:\lol-fazenda-inhouse\.cursor\debug.log", "a", encoding="utf-8") as _f:
+                    _f.write(json.dumps({
+                        "sessionId": "debug-session",
+                        "runId": "pre-fix",
+                        "hypothesisId": "A2",
+                        "location": "match_acceptance_service.accept:193",
+                        "message": "accept state after update",
+                        "data": {
+                            "matchId": match_id,
+                            "summonerName": summoner_name,
+                            "acceptedCount": accepted_count,
+                            "totalCount": total_count,
+                            "allAccepted": state.all_accepted,
+                            "pendingPlayers": pending,
+                        },
+                        "timestamp": int(_time.time() * 1000),
+                    }) + "\n")
+            except Exception:
+                pass
+            # #endregion agent log
             
             # CRÍTICO: Notifica atualização de aceitação IMEDIATAMENTE (em tempo real)
             # Isso garante que cada aceitação seja propagada individualmente
@@ -857,6 +901,24 @@ class MatchAcceptanceService:
             
             # PASSO 1: Atualiza banco PRIMEIRO (fonte de verdade)
             await self._update_match_status_to_draft(match_id)
+            # #region agent log
+            try:
+                import json, time as _time
+                with open(r"d:\lol-fazenda-inhouse\.cursor\debug.log", "a", encoding="utf-8") as _f:
+                    _f.write(json.dumps({
+                        "sessionId": "debug-session",
+                        "runId": "pre-fix",
+                        "hypothesisId": "A3",
+                        "location": "match_acceptance_service._complete_acceptance:858",
+                        "message": "after update_match_status_to_draft",
+                        "data": {
+                            "matchId": match_id,
+                        },
+                        "timestamp": int(_time.time() * 1000),
+                    }) + "\n")
+            except Exception:
+                pass
+            # #endregion agent log
             
             # PASSO 2: Notifica que todos aceitaram (via WebSocket)
             await event_bus.publish("match.all_accepted", {

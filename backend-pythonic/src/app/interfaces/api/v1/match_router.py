@@ -39,12 +39,16 @@ from app.interfaces.api.v1.dependencies.services import (
     get_vote_service,
     get_draft_service,
     get_idempotency_service,
+    get_draft_confirmation_service,
 )
 from app.application.services.idempotency_service import (
     IdempotencyService,
     IdempotencyConflictError,
 )
-from app.infrastructure.database.session import get_session
+from app.application.services.draft_confirmation_service import DraftConfirmationService
+from app.infrastructure.database.session import get_session, AsyncSessionLocal
+from app.application.services.draft_persistence_service import DraftPersistenceService
+from app.infrastructure.cache.state_manager import state_manager
 
 router = APIRouter()
 compat_router = APIRouter()
@@ -479,3 +483,271 @@ async def get_custom_matches_count(
         "success": True,
         "count": total,
     }
+
+
+class ConfirmFinalDraftRequest(BaseModel):
+    """Request para confirmação final do draft."""
+    playerId: str = Field(..., alias="playerId")
+    
+    model_config = {"populate_by_name": True}
+
+
+@router.post("/{match_id}/confirm-final-draft")
+async def confirm_final_draft(
+    match_id: int,
+    payload: ConfirmFinalDraftRequest,
+    response: Response,
+    idempotency_key: str | None = Header(None, alias="Idempotency-Key"),
+    confirmation_service: DraftConfirmationService = Depends(get_draft_confirmation_service),
+    idempotency_service: IdempotencyService = Depends(get_idempotency_service),
+):
+    """
+    Confirma o draft final para um jogador.
+    
+    Quando todos os 10 jogadores confirmarem, a partida transiciona para IN_PROGRESS.
+    """
+    # #region agent log
+    try:
+        import json, time as _time
+        with open(r"d:\lol-fazenda-inhouse\.cursor\debug.log", "a", encoding="utf-8") as _f:
+            _f.write(json.dumps({
+                "sessionId": "debug-session",
+                "runId": "pre-fix",
+                "hypothesisId": "H1",
+                "location": "match_router.confirm_final_draft:503",
+                "message": "confirm_final_draft called",
+                "data": {
+                    "matchId": match_id,
+                    "playerId": payload.playerId,
+                    "hasIdempotencyKey": bool(idempotency_key),
+                },
+                "timestamp": int(_time.time() * 1000),
+            }) + "\n")
+    except Exception:
+        pass
+    # #endregion agent log
+
+    # Fluxo sem Idempotency-Key (compatibilidade)
+    if not idempotency_key:
+        logger.warning(
+            "[Idempotency] confirm-final-draft sem Idempotency-Key. match_id=%s player=%s",
+            match_id,
+            payload.playerId,
+        )
+        try:
+            result = await confirmation_service.confirm(match_id, payload.playerId)
+        except MatchNotFoundError as exc:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+        response_body = {
+            "confirmations": result.confirmations,
+            "confirmedCount": result.confirmed_count,
+            "totalPlayers": result.total_players,
+            "allConfirmed": result.all_confirmed,
+            "confirmationData": result.confirmation_data,
+            "gameData": result.game_data,
+        }
+        return response_body
+
+    # Fluxo com Idempotency-Key (preferencial)
+    try:
+        idempotency_result = await idempotency_service.begin(
+            scope="draft.confirm",
+            key=idempotency_key,
+            payload={
+                "action": "draft.confirm",
+                "match_id": match_id,
+                "player_id": payload.playerId,
+            },
+        )
+    except IdempotencyConflictError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+
+    if idempotency_result.is_replay and idempotency_result.response_body is not None:
+        logger.info(
+            "[Idempotency] replay draft.confirm key=%s match_id=%s player=%s",
+            idempotency_key,
+            match_id,
+            payload.playerId,
+        )
+        # #region agent log
+        try:
+            import json, time as _time
+            with open(r"d:\lol-fazenda-inhouse\.cursor\debug.log", "a", encoding="utf-8") as _f:
+                _f.write(json.dumps({
+                    "sessionId": "debug-session",
+                    "runId": "pre-fix",
+                    "hypothesisId": "H2",
+                    "location": "match_router.confirm_final_draft:520",
+                    "message": "idempotency replay",
+                    "data": {
+                        "matchId": match_id,
+                        "playerId": payload.playerId,
+                    },
+                    "timestamp": int(_time.time() * 1000),
+                }) + "\n")
+        except Exception:
+            pass
+        # #endregion agent log
+        if idempotency_result.response_status is not None:
+            response.status_code = idempotency_result.response_status
+        return idempotency_result.response_body
+
+    try:
+        result = await confirmation_service.confirm(match_id, payload.playerId)
+    except MatchNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+    response_body = {
+        "confirmations": result.confirmations,
+        "confirmedCount": result.confirmed_count,
+        "totalPlayers": result.total_players,
+        "allConfirmed": result.all_confirmed,
+        "confirmationData": result.confirmation_data,
+        "gameData": result.game_data,
+    }
+    # #region agent log
+    try:
+        import json, time as _time
+        with open(r"d:\lol-fazenda-inhouse\.cursor\debug.log", "a", encoding="utf-8") as _f:
+            _f.write(json.dumps({
+                "sessionId": "debug-session",
+                "runId": "pre-fix",
+                "hypothesisId": "H3",
+                "location": "match_router.confirm_final_draft:536",
+                "message": "confirm_final_draft result",
+                "data": {
+                    "matchId": match_id,
+                    "playerId": payload.playerId,
+                    "confirmedCount": result.confirmed_count,
+                    "totalPlayers": result.total_players,
+                    "allConfirmed": result.all_confirmed,
+                },
+                "timestamp": int(_time.time() * 1000),
+            }) + "\n")
+    except Exception:
+        pass
+    # #endregion agent log
+
+    await idempotency_service.complete(
+        idempotency_result.request,
+        status_code=status.HTTP_200_OK,
+        response_body=response_body,
+    )
+    
+    logger.info(
+        "[Idempotency] completed draft.confirm key=%s match_id=%s player=%s confirmed=%d/%d",
+        idempotency_key,
+        match_id,
+        payload.playerId,
+        result.confirmed_count,
+        result.total_players,
+    )
+    
+    return response_body
+
+
+@router.get("/{match_id}/confirmation-status")
+async def get_confirmation_status(
+    match_id: int,
+    confirmation_service: DraftConfirmationService = Depends(get_draft_confirmation_service),
+):
+    """
+    Retorna status atual de confirmação do draft.
+    
+    Retorna lista de jogadores que confirmaram e se todos já confirmaram.
+    """
+    try:
+        result = await confirmation_service.get_status(match_id)
+    except MatchNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+    return {
+        "confirmations": result.confirmations,
+        "confirmedCount": result.confirmed_count,
+        "totalPlayers": result.total_players,
+        "allConfirmed": result.all_confirmed,
+        "confirmationData": result.confirmation_data,
+        "gameData": result.game_data,
+    }
+
+
+@router.get("/{match_id}/draft-session")
+async def get_draft_session(match_id: int):
+    """
+    Retorna uma foto completa da sessão de draft para sincronização do frontend.
+    
+    Compatível com o fluxo Angular atual, que espera:
+    - actions/phases
+    - currentAction/currentIndex
+    - timeRemaining/timerSeconds
+    - teams/players com picks/bans
+    """
+    # #region agent log
+    try:
+        import json, time as _time
+        with open(r"d:\lol-fazenda-inhouse\.cursor\debug.log", "a", encoding="utf-8") as _f:
+            _f.write(json.dumps({
+                "sessionId": "debug-session",
+                "runId": "pre-fix",
+                "hypothesisId": "DS1",
+                "location": "match_router.get_draft_session:640",
+                "message": "get_draft_session called",
+                "data": {"matchId": match_id},
+                "timestamp": int(_time.time() * 1000),
+            }) + "\n")
+    except Exception:
+        pass
+    # #endregion agent log
+
+    async with AsyncSessionLocal() as session:
+        persistence_service = DraftPersistenceService(session)
+        pick_ban_data = await persistence_service.get_pick_ban_data(match_id)
+
+        if not pick_ban_data:
+            return {"exists": False}
+
+        # Garantir consistência de phases/actions (similar ao event_bridge)
+        if "phases" not in pick_ban_data or not pick_ban_data.get("phases"):
+            if "actions" in pick_ban_data and pick_ban_data["actions"]:
+                pick_ban_data["phases"] = list(pick_ban_data["actions"])
+            else:
+                pick_ban_data["phases"] = []
+
+        if "actions" not in pick_ban_data or not pick_ban_data.get("actions"):
+            if "phases" in pick_ban_data and pick_ban_data["phases"]:
+                pick_ban_data["actions"] = list(pick_ban_data["phases"])
+            else:
+                pick_ban_data["actions"] = []
+
+    # Enriquecer com estado volátil do draft (timer, ação atual)
+    draft_state = await state_manager.get_draft_state(match_id)
+    if draft_state:
+        pick_ban_data["timeRemaining"] = draft_state.timer_remaining
+        pick_ban_data["timerSeconds"] = draft_state.timer_seconds
+        pick_ban_data["currentAction"] = draft_state.current_action_index
+        pick_ban_data["currentIndex"] = draft_state.current_action_index
+
+    # #region agent log
+    try:
+        import json, time as _time
+        with open(r"d:\lol-fazenda-inhouse\.cursor\debug.log", "a", encoding="utf-8") as _f:
+            _f.write(json.dumps({
+                "sessionId": "debug-session",
+                "runId": "pre-fix",
+                "hypothesisId": "DS2",
+                "location": "match_router.get_draft_session:678",
+                "message": "get_draft_session returning",
+                "data": {
+                    "matchId": match_id,
+                    "hasDraftState": draft_state is not None,
+                    "currentAction": pick_ban_data.get("currentAction"),
+                    "phasesCount": len(pick_ban_data.get("phases", [])),
+                },
+                "timestamp": int(_time.time() * 1000),
+            }) + "\n")
+    except Exception:
+        pass
+    # #endregion agent log
+
+    return pick_ban_data

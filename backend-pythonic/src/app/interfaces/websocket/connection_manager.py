@@ -60,6 +60,8 @@ class WebSocketMessageType(str, Enum):
     DRAFT_UPDATE = "draft_update"
     DRAFT_UPDATED = "draft_updated"
     DRAFT_STARTED_EVENT = "draft_started"
+    DRAFT_CONFIRMATION_UPDATE = "draft_confirmation_update"
+    DRAFT_CONFIRMED = "draft_confirmed"
     
     # Vote
     VOTE_REQUIRED = "VOTE_REQUIRED"

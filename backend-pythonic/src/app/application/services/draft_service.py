@@ -504,6 +504,120 @@ class DraftService:
             match_id, summoner_name, DraftActionType.PICK, champion_id, champion_name
         )
     
+    async def change_pick(
+        self,
+        match_id: int,
+        summoner_name: str,
+        champion_id: int,
+        champion_name: Optional[str] = None,
+    ) -> dict[str, Any]:
+        """
+        Edita um pick já realizado no modal de confirmação.
+        
+        Args:
+            match_id: ID da partida
+            summoner_name: Nome do jogador
+            champion_id: Novo campeão escolhido
+            champion_name: Nome do campeão (opcional)
+            
+        Returns:
+            pick_ban_data atualizado
+            
+        Raises:
+            DraftNotFoundError: Draft não encontrado
+            InvalidDraftActionError: Draft não está completo ou jogador não tem pick
+        """
+        async with self._lock:
+            draft = await state_manager.get_draft_state(match_id)
+            if not draft:
+                raise DraftNotFoundError(match_id)
+            
+            # Valida que draft está completo
+            if not draft.is_complete:
+                raise InvalidDraftActionError("Draft deve estar completo para editar picks")
+            
+            # Busca ação do jogador
+            async with AsyncSessionLocal() as session:
+                persistence_service = DraftPersistenceService(session)
+                pick_ban_data = await persistence_service.get_pick_ban_data(match_id)
+                
+                if not pick_ban_data:
+                    raise DraftNotFoundError(match_id)
+                
+                # Encontra ação do jogador
+                actions = pick_ban_data.get("actions", [])
+                player_action = None
+                
+                for action in actions:
+                    if action.get("byPlayer") == summoner_name and action.get("type") == "pick":
+                        player_action = action
+                        break
+                
+                if not player_action:
+                    raise InvalidDraftActionError(f"Jogador {summoner_name} não tem pick para editar")
+                
+                # Busca nome do campeão se não fornecido
+                if not champion_name:
+                    from app.infrastructure.external.champion_service import get_champion_service
+                    champion_service = get_champion_service()
+                    champion = await champion_service.get_by_id(champion_id)
+                    champion_name = champion.name if champion else f"Champion_{champion_id}"
+                
+                # Valida campeão disponível (não pode estar banido ou pickado por outro)
+                old_champion_id = player_action.get("championId")
+                team = self._get_player_team(draft, summoner_name)
+                
+                # Remove campeão antigo da lista de unavailable temporariamente para validar
+                if old_champion_id and team:
+                    picks = draft.blue_picks if team == TeamSide.BLUE else draft.red_picks
+                    if summoner_name in picks:
+                        del picks[summoner_name]
+                
+                # Valida novo campeão disponível
+                if champion_id in draft.unavailable_champions:
+                    # Re-adiciona campeão antigo se estava disponível
+                    if old_champion_id and team:
+                        picks = draft.blue_picks if team == TeamSide.BLUE else draft.red_picks
+                        picks[summoner_name] = old_champion_id
+                    raise ChampionNotAvailableError(champion_id)
+                
+                # Atualiza ação no pick_ban_data
+                player_action["championId"] = champion_id
+                player_action["championName"] = champion_name
+                
+                # Atualiza pick no estado do draft
+                team = self._get_player_team(draft, summoner_name)
+                if team:
+                    picks = draft.blue_picks if team == TeamSide.BLUE else draft.red_picks
+                    picks[summoner_name] = champion_id
+                
+                # Atualiza player no teams
+                teams = pick_ban_data.get("teams", {})
+                team_key = "blue" if team == TeamSide.BLUE else "red"
+                team_players = teams.get(team_key, {}).get("players", [])
+                for player in team_players:
+                    if player.get("summonerName") == summoner_name:
+                        player["championId"] = champion_id
+                        player["championName"] = champion_name
+                        break
+                
+                # Recalcula unavailable_champions (já está atualizado no draft state)
+                # Atualiza pick_ban_data
+                await persistence_service._update_pick_ban_data(match_id, pick_ban_data)
+                
+                # Salva estado do draft
+                await state_manager.update_draft(match_id, lambda d: None)
+                
+                # Broadcast atualização
+                await self._broadcast_draft_update(match_id, "draft_action")
+                
+                logger.info(
+                    f"[Draft] Pick editado: match_id={match_id} "
+                    f"player={summoner_name} old_champion={old_champion_id} new_champion={champion_id}"
+                )
+                
+                return pick_ban_data
+    
     async def auto_pick_random(self, match_id: int) -> DraftActionResult:
         """
         Faz pick/ban automático quando timer expira.

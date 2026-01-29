@@ -4,9 +4,12 @@ Draft Router
 Endpoints para gerenciamento do draft de campeões.
 """
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from typing import Optional
+from fastapi import APIRouter, Depends, Header, HTTPException, Response, status
+from pydantic import BaseModel, Field
 
 from app.application.services.draft_service import DraftService
+from app.application.services.idempotency_service import IdempotencyService
 from app.domain.enums.draft_action_type import DraftActionType, TeamSide
 from app.domain.schemas.draft_schema import (
     DraftAction,
@@ -15,8 +18,14 @@ from app.domain.schemas.draft_schema import (
     DraftTeamState,
 )
 from app.infrastructure.external.champion_service import ChampionService
-from app.interfaces.api.v1.dependencies.services import get_draft_service
+from app.interfaces.api.v1.dependencies.services import (
+    get_draft_service,
+    get_idempotency_service,
+)
 from app.infrastructure.external.champion_service import get_champion_service
+import logging
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
@@ -200,3 +209,90 @@ async def get_draft_timer(
 ):
     """Retorna o tempo restante da ação atual do draft."""
     return {"match_id": match_id, "timer_seconds": await service.get_timer(match_id)}
+
+
+class ChangePickRequest(BaseModel):
+    """Request para edição de pick no modal de confirmação."""
+    playerId: str = Field(..., alias="playerId")
+    championId: int = Field(..., alias="championId", ge=1)
+    confirmed: Optional[bool] = Field(True, description="Se a edição foi confirmada")
+    
+    model_config = {"populate_by_name": True}
+
+
+@router.post("/{match_id}/changePick")
+async def change_pick(
+    match_id: int,
+    payload: ChangePickRequest,
+    response: Response,
+    idempotency_key: str = Header(..., alias="Idempotency-Key"),
+    service: DraftService = Depends(get_draft_service),
+    idempotency_service: IdempotencyService = Depends(get_idempotency_service),
+):
+    """
+    Edita um pick já realizado no modal de confirmação.
+    
+    Atualiza a ação do draft e recalcula dados (picks/bans, unavailable champions).
+    """
+    from app.application.services.idempotency_service import IdempotencyConflictError
+    
+    try:
+        idempotency_result = await idempotency_service.begin(
+            scope="draft.changePick",
+            key=idempotency_key,
+            payload={
+                "action": "draft.changePick",
+                "match_id": match_id,
+                "player_id": payload.playerId,
+                "champion_id": payload.championId,
+            },
+        )
+    except IdempotencyConflictError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+
+    if idempotency_result.is_replay and idempotency_result.response_body is not None:
+        logger.info(
+            "[Idempotency] replay draft.changePick key=%s match_id=%s player=%s champion_id=%s",
+            idempotency_key,
+            match_id,
+            payload.playerId,
+            payload.championId,
+        )
+        if idempotency_result.response_status is not None:
+            response.status_code = idempotency_result.response_status
+        return idempotency_result.response_body
+
+    try:
+        result = await service.change_pick(
+            match_id=match_id,
+            summoner_name=payload.playerId,
+            champion_id=payload.championId,
+        )
+    except Exception as exc:
+        logger.error(
+            f"[DraftChangePick] Erro ao editar pick: match_id={match_id} "
+            f"player={payload.playerId} champion_id={payload.championId} error={exc}",
+            exc_info=True
+        )
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Erro ao editar pick: {str(exc)}"
+        ) from exc
+
+    response_body = result
+
+    await idempotency_service.complete(
+        idempotency_result.request,
+        status_code=status.HTTP_200_OK,
+        response_body=response_body,
+    )
+
+    logger.info(
+        "[Idempotency] completed draft.changePick key=%s match_id=%s player=%s champion_id=%s",
+        idempotency_key,
+        match_id,
+        payload.playerId,
+        payload.championId,
+    )
+
+    return response_body

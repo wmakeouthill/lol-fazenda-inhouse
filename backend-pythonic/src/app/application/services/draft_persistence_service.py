@@ -411,6 +411,88 @@ class DraftPersistenceService:
         
         return UnifiedMatchData.from_json_dict(pick_ban_data)
     
+    async def update_confirmations(
+        self,
+        match_id: int,
+        summoner_name: str,
+    ) -> dict[str, Any]:
+        """
+        Atualiza confirmações do draft.
+        
+        Args:
+            match_id: ID da partida
+            summoner_name: Nome do invocador que confirmou
+            
+        Returns:
+            pick_ban_data atualizado
+        """
+        pick_ban_data = await self.get_pick_ban_data(match_id)
+        if not pick_ban_data:
+            raise ValueError(f"Match {match_id} não tem pick_ban_data")
+        
+        # Inicializa estrutura de confirmações se não existir
+        if "confirmations" not in pick_ban_data:
+            pick_ban_data["confirmations"] = []
+        
+        # Adiciona confirmação se ainda não confirmou
+        if summoner_name not in pick_ban_data["confirmations"]:
+            pick_ban_data["confirmations"].append(summoner_name)
+        
+        # Atualiza contadores
+        confirmed_count = len(pick_ban_data["confirmations"])
+        pick_ban_data["confirmedCount"] = confirmed_count
+        pick_ban_data["totalPlayers"] = 10
+        pick_ban_data["allConfirmed"] = confirmed_count >= 10
+        
+        await self._update_pick_ban_data(match_id, pick_ban_data)
+        return pick_ban_data
+    
+    async def build_draft_results(
+        self,
+        match_id: int,
+    ) -> dict[str, Any]:
+        """
+        Constrói estrutura completa de resultados do draft.
+        
+        Args:
+            match_id: ID da partida
+            
+        Returns:
+            Dict com team1 e team2 contendo picks completos (championId, championName, lane)
+        """
+        pick_ban_data = await self.get_pick_ban_data(match_id)
+        if not pick_ban_data:
+            raise ValueError(f"Match {match_id} não tem pick_ban_data")
+        
+        teams = pick_ban_data.get("teams", {})
+        blue_team = teams.get("blue", {})
+        red_team = teams.get("red", {})
+        
+        # Monta resultados do time azul
+        team1_results = []
+        for player in blue_team.get("players", []):
+            team1_results.append({
+                "summonerName": player.get("summonerName"),
+                "championId": player.get("championId"),
+                "championName": player.get("championName"),
+                "lane": player.get("assignedLane"),
+            })
+        
+        # Monta resultados do time vermelho
+        team2_results = []
+        for player in red_team.get("players", []):
+            team2_results.append({
+                "summonerName": player.get("summonerName"),
+                "championId": player.get("championId"),
+                "championName": player.get("championName"),
+                "lane": player.get("assignedLane"),
+            })
+        
+        return {
+            "team1": team1_results,
+            "team2": team2_results,
+        }
+    
     async def _update_pick_ban_data(
         self,
         match_id: int,

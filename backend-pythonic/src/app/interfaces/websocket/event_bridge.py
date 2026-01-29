@@ -30,10 +30,13 @@ def register_realtime_event_bridges() -> None:
     event_bus.subscribe("match.player_declined", _handle_acceptance_progress)
     event_bus.subscribe("match.all_accepted", _handle_all_accepted)
     event_bus.subscribe("match.cancelled", _handle_match_cancelled)
+    event_bus.subscribe("match.started", _handle_match_started)
     event_bus.subscribe("draft.timer", _handle_draft_timer)
     event_bus.subscribe("draft.draft_started", _handle_draft_started)
     event_bus.subscribe("draft.draft_action", _handle_draft_action)
     event_bus.subscribe("draft.draft_completed", _handle_draft_action)
+    event_bus.subscribe("draft.confirmation_update", _handle_draft_confirmation_update)
+    event_bus.subscribe("draft.confirmed", _handle_draft_confirmed)
 
 
 async def _get_match_players(match_id: int) -> list[str]:
@@ -330,3 +333,83 @@ async def _handle_draft_action(data: dict) -> None:
             f"currentPlayer={pick_ban_data.get('currentPlayer')} "
             f"timeRemaining={pick_ban_data.get('timeRemaining')}"
         )
+
+
+async def _handle_draft_confirmation_update(data: dict) -> None:
+    """
+    Propaga atualização de confirmação do draft via WebSocket.
+    
+    Enviado quando um jogador confirma o draft final.
+    """
+    match_id = data.get("match_id") or data.get("matchId")
+    if match_id is None:
+        return
+    
+    payload = {
+        "matchId": match_id,
+        "confirmations": data.get("confirmations", []),
+        "confirmedCount": data.get("confirmedCount", 0),
+        "totalPlayers": data.get("totalPlayers", 10),
+        "allConfirmed": data.get("allConfirmed", False),
+    }
+    
+    message = WebSocketMessage(
+        type=WebSocketMessageType.DRAFT_CONFIRMATION_UPDATE,
+        data=payload,
+    )
+    
+    await _send_to_match_players(match_id, message)
+    logger.info(
+        f"[EventBridge] Draft confirmation update: match_id={match_id} "
+        f"confirmed={payload['confirmedCount']}/{payload['totalPlayers']}"
+    )
+
+
+async def _handle_draft_confirmed(data: dict) -> None:
+    """
+    Propaga confirmação completa do draft via WebSocket.
+    
+    Enviado quando todos os jogadores confirmaram e o jogo inicia.
+    """
+    match_id = data.get("match_id") or data.get("matchId")
+    if match_id is None:
+        return
+    
+    payload = {
+        "matchId": match_id,
+        "gameData": data.get("gameData"),
+        "confirmationData": data.get("confirmationData"),
+        "session": data.get("session"),
+    }
+    
+    message = WebSocketMessage(
+        type=WebSocketMessageType.DRAFT_CONFIRMED,
+        data=payload,
+    )
+    
+    await _send_to_match_players(match_id, message)
+    logger.info(f"[EventBridge] Draft confirmed: match_id={match_id} - jogo iniciado")
+
+
+async def _handle_match_started(data: dict) -> None:
+    """
+    Propaga evento de início da partida via WebSocket.
+    
+    Enviado quando a partida transiciona para IN_PROGRESS.
+    """
+    match_id = data.get("match_id") or data.get("matchId")
+    if match_id is None:
+        return
+    
+    payload = {
+        "matchId": match_id,
+        "gameData": data.get("gameData"),
+    }
+    
+    message = WebSocketMessage(
+        type=WebSocketMessageType.MATCH_STARTED,
+        data=payload,
+    )
+    
+    await _send_to_match_players(match_id, message)
+    logger.info(f"[EventBridge] Match started: match_id={match_id}")

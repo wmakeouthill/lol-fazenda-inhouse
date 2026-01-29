@@ -8,6 +8,7 @@ from fastapi import Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.application.services.draft_service import get_draft_service as get_draft_service_singleton
+from app.application.services.draft_confirmation_service import DraftConfirmationService
 from app.application.services.match_history_service import (
     MatchHistoryService,
     get_match_history_service as get_match_history_service_factory,
@@ -163,3 +164,11 @@ async def get_draft_service(
         for c in champions
     ])
     return draft_service
+
+
+def get_draft_confirmation_service(
+    idempotency_service: IdempotencyService = Depends(get_idempotency_service),
+    match_service: MatchService = Depends(get_match_service),
+) -> DraftConfirmationService:
+    """Retorna DraftConfirmationService."""
+    return DraftConfirmationService(idempotency_service, match_service)
