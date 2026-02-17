@@ -11,6 +11,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const WebSocket = require("ws");
 const ipcMain = electron?.ipcMain || electron?.default?.ipcMain;
+const GrpcManager = require("./src/grpc/grpc_manager");
 
 if (!app || !BrowserWindow) {
   let electronPath = null;
@@ -103,7 +104,7 @@ function sanitizeForLog(value) {
 function appendLogLine(line, logFile = LOG_FILE) {
   // ✅ Salvar logs em arquivo especificado
   if (!logFile) return;
-  
+
   try {
     const timestamp = new Date().toISOString();
     const logLine = `[${timestamp}] ${line}\n`;
@@ -202,17 +203,17 @@ function createWindow(frontendUrl, isDev) {
 // ✅ Função para obter URL do frontend das variáveis de ambiente
 function getFrontendUrl() {
   const HARDCODED_FRONTEND_URL = "http://localhost:4200";
-  
+
   // Se ELECTRON_FRONTEND_URL está definida, usar ela
   const raw =
     process.env && process.env["ELECTRON_FRONTEND_URL"]
       ? String(process.env["ELECTRON_FRONTEND_URL"]).trim()
       : null;
-  
+
   if (raw) {
     return normalizeFrontendUrl(raw) || HARDCODED_FRONTEND_URL;
   }
-  
+
   // Usar URL padrão
   return HARDCODED_FRONTEND_URL;
 }
@@ -220,20 +221,20 @@ function getFrontendUrl() {
 // ✅ Função para obter URL do backend das variáveis de ambiente
 async function pickBackendUrl() {
   const HARDCODED_BACKEND_URL = "http://localhost:8080";
-  
+
   // Se ELECTRON_BACKEND_URL ou BACKEND_URL está definida, usar ela
   const raw =
     process.env &&
-    (process.env["ELECTRON_BACKEND_URL"] || process.env["BACKEND_URL"])
+      (process.env["ELECTRON_BACKEND_URL"] || process.env["BACKEND_URL"])
       ? String(
-          process.env["ELECTRON_BACKEND_URL"] || process.env["BACKEND_URL"]
-        ).replace(/\/+$/, "")
+        process.env["ELECTRON_BACKEND_URL"] || process.env["BACKEND_URL"]
+      ).replace(/\/+$/, "")
       : null;
-  
+
   if (raw) {
     return raw;
   }
-  
+
   // Usar URL padrão
   return HARDCODED_BACKEND_URL.replace(/\/+$/, "");
 }
@@ -620,8 +621,7 @@ function sendRegisterLcuConnection(info, result) {
   try {
     wsClient.send(JSON.stringify(registerLcuConnection));
     safeLog(
-      `🎯 LCU connection registrada para ${summonerName} (profileIcon: ${
-        result.profileIconId || "N/A"
+      `🎯 LCU connection registrada para ${summonerName} (profileIcon: ${result.profileIconId || "N/A"
       })`
     );
   } catch (error) {
@@ -676,6 +676,25 @@ async function handleProactiveLcuStatus(info) {
 async function startWebSocketGateway(backendBase) {
   console.log("[electron] === startWebSocketGateway CHAMADO ===");
   console.log("[electron] backendBase:", backendBase);
+
+  // Iniciar gRPC Manager
+  try {
+    let grpcUrl;
+    try {
+      const parsed = new URL(backendBase);
+      grpcUrl = parsed.hostname + ":50052";
+    } catch (e) {
+      // Fallback simple parse if URL is invalid
+      grpcUrl = backendBase.replace("http://", "").replace("https://", "").split(":")[0] + ":50052";
+    }
+
+    console.log("[electron] Iniciando gRPC Manager em:", grpcUrl);
+    // Ajustar path se estiver rodando do dist ou src
+    // O GrpcManager já lida com proto path relativo
+    GrpcManager.init(grpcUrl);
+  } catch (err) {
+    console.error("[electron] Erro ao iniciar gRPC:", err);
+  }
 
   try {
     await closeExistingWebSocket();
@@ -1684,8 +1703,8 @@ async function sendProactiveIdentification(reason) {
 
     safeLog(
       "🔗 [Player-Sessions] [ELECTRON] Enviando identificação proativa (motivo: " +
-        reason +
-        ")"
+      reason +
+      ")"
     );
 
     const lockfileInfo = readLockfileInfo();
@@ -1734,7 +1753,7 @@ function initializeProactiveMonitoring() {
 
           safeLog(
             "🔗 [Player-Sessions] [ELECTRON] Monitoramento proativo ativo para: " +
-              currentSummonerInfo.summonerName
+            currentSummonerInfo.summonerName
           );
           proactiveMonitoringEnabled = true;
         })
@@ -1767,10 +1786,10 @@ function checkAndRebindOnSummonerEvent(eventType, eventData) {
     if (summonerMentioned) {
       safeLog(
         "🔗 [Player-Sessions] [PROACTIVE-MONITOR] Evento '" +
-          eventType +
-          "' menciona summoner atual (" +
-          currentSummonerInfo.summonerName +
-          ") - revinculando..."
+        eventType +
+        "' menciona summoner atual (" +
+        currentSummonerInfo.summonerName +
+        ") - revinculando..."
       );
       sendProactiveIdentification("event_" + eventType);
       return true;
@@ -1799,21 +1818,21 @@ function checkSummonerMention(data) {
   try {
     // ✅ CORREÇÃO: Verificar campos ESPECÍFICOS que indicam que o evento é para este jogador
     // NÃO fazer busca genérica no JSON inteiro (causa falsos positivos)
-    
+
     // 1. Verificar se há campo "summonerName" ou "playerId" no nível raiz
     if (data.summonerName || data.playerId || data.targetPlayer) {
       const targetName = (data.summonerName || data.playerId || data.targetPlayer || "").toLowerCase();
       const currentName = currentSummonerInfo.summonerName.toLowerCase();
       const currentGameName = currentSummonerInfo.gameName.toLowerCase();
-      
+
       return targetName === currentName || targetName === currentGameName;
     }
-    
+
     // 2. Verificar se há campo "puuid" específico
     if (data.puuid) {
       return data.puuid.toLowerCase() === currentSummonerInfo.puuid.toLowerCase();
     }
-    
+
     // 3. Se não há campos específicos, NÃO reidentificar
     // (evita falsos positivos em listas de jogadores)
     return false;
@@ -1861,8 +1880,7 @@ async function verifyIfRequestIsForThisPlayer(requestedSummonerName) {
       `🔍 [Player-Sessions] [ELECTRON] Atual LCU: "${currentSummonerName}" → "${currentNormalized}"`
     );
     safeLog(
-      `🔍 [Player-Sessions] [ELECTRON] É para este jogador: ${
-        isMatch ? "SIM" : "NÃO"
+      `🔍 [Player-Sessions] [ELECTRON] É para este jogador: ${isMatch ? "SIM" : "NÃO"
       }`
     );
 
@@ -2966,12 +2984,12 @@ async function handleDraftConfirmedEvent(json) {
 async function handleDraftConfirmationUpdateEvent(json) {
   try {
     const data = json.data || json;
-    
+
     safeLog("📊 [draft-confirmation-update] ===== CONFIRMAÇÃO DO DRAFT ATUALIZADA =====");
     safeLog("📊 [draft-confirmation-update] MatchId:", data.matchId);
     safeLog("📊 [draft-confirmation-update] Confirmados:", data.confirmedCount, "/", data.totalPlayers);
     safeLog("📊 [draft-confirmation-update] Todos confirmaram:", data.allConfirmed);
-    
+
     // ✅ SEMPRE enviar para o frontend (todos na partida devem ver o progresso)
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.send("draft-confirmation-update", data);
@@ -3031,7 +3049,7 @@ async function handleGameStartedEvent(json) {
         gameData: gameData, // ✅ Preservar gameData na estrutura esperada pelo frontend
         status: gameData.status || "in_progress"
       };
-      
+
       mainWindow.webContents.send("game-started", frontendData);
       safeLog(
         "🎮 [game-started] ✅ Game_started enviado para o frontend via IPC",
@@ -3605,8 +3623,7 @@ async function identifyPlayerToBackend(lockfileInfo) {
       now - lastIdentificationTimestamp < IDENTIFICATION_COOLDOWN
     ) {
       safeLog(
-        `⏭️ [Electron] Identificação ignorada - mesma sessão identificada há ${
-          Math.round((now - lastIdentificationTimestamp) / 1000)
+        `⏭️ [Electron] Identificação ignorada - mesma sessão identificada há ${Math.round((now - lastIdentificationTimestamp) / 1000)
         }s`,
         customSessionId
       );
@@ -3654,11 +3671,11 @@ async function identifyPlayerToBackend(lockfileInfo) {
       // LCU connection info
       lcuInfo: lockfileInfo
         ? {
-            host: lockfileInfo.host || "127.0.0.1",
-            port: lockfileInfo.port,
-            protocol: lockfileInfo.protocol || "https",
-            authToken: btoa(`riot:${lockfileInfo.password}`),
-          }
+          host: lockfileInfo.host || "127.0.0.1",
+          port: lockfileInfo.port,
+          protocol: lockfileInfo.protocol || "https",
+          authToken: btoa(`riot:${lockfileInfo.password}`),
+        }
         : null,
     };
 

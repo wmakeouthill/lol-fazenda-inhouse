@@ -1,0 +1,53 @@
+syntax = "proto3";
+package lol_fazenda.gateway.v1;
+
+option java_package = "br.lol.fazenda.grpc.gateway.v1";
+option go_package = "github.com/lol-fazenda/grpc/gateway/v1";
+
+service DraftService {
+  rpc PickChampion(PickChampionRequest) returns (PickChampionResponse);
+  rpc BanChampion(BanChampionRequest) returns (BanChampionResponse);
+  rpc SelectLane(SelectLaneRequest) returns (SelectLaneResponse);
+  rpc ConfirmDraft(ConfirmDraftRequest) returns (ConfirmDraftResponse);
+}
+
+message PickChampionRequest {
+  string summoner_name = 1;
+  int32 match_id = 2;
+  int32 champion_id = 3;
+}
+
+message PickChampionResponse {
+  bool success = 1;
+  string message = 2;
+}
+
+message BanChampionRequest {
+  string summoner_name = 1;
+  int32 match_id = 2;
+  int32 champion_id = 3;
+}
+
+message BanChampionResponse {
+  bool success = 1;
+  string message = 2;
+}
+
+message SelectLaneRequest {
+  string summoner_name = 1;
+  int32 match_id = 2;
+  string lane = 3;
+}
+
+message SelectLaneResponse {
+  bool success = 1;
+}
+
+message ConfirmDraftRequest {
+  string summoner_name = 1;
+  int32 match_id = 2;
+}
+
+message ConfirmDraftResponse {
+  bool success = 1;
+}

@@ -1,0 +1,42 @@
+syntax = "proto3";
+package lol_fazenda.gateway.v1;
+
+import "lol_fazenda/gateway/v1/gateway.proto";
+
+option java_package = "br.lol.fazenda.grpc.gateway.v1";
+option go_package = "github.com/lol-fazenda/grpc/gateway/v1";
+
+service SessionService {
+  // Cliente chama para identificar e abrir stream de eventos.
+  rpc OpenEventStream(OpenEventStreamRequest) returns (stream GatewayEvent);
+  
+  // Hearthbeat para manter conexão viva e medir latência
+  rpc Heartbeat(HeartbeatRequest) returns (HeartbeatResponse);
+  
+  // Confirmação de identidade (integrado com LCU local)
+  rpc ConfirmIdentity(ConfirmIdentityRequest) returns (ConfirmIdentityResponse);
+}
+
+message OpenEventStreamRequest {
+  string summoner_name = 1;
+  optional string custom_session_id = 2;
+}
+
+message HeartbeatRequest {
+  int64 timestamp_ms = 1;
+}
+
+message HeartbeatResponse {
+  int64 server_timestamp_ms = 1;
+  bool pong = 2;
+}
+
+message ConfirmIdentityRequest {
+  string summoner_name = 1;
+  string token = 2; // Token ou dados da LCU para validação
+}
+
+message ConfirmIdentityResponse {
+  bool success = 1;
+  string message = 2;
+}

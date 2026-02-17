@@ -10,8 +10,12 @@
     "electron:react": "cross-env ELECTRON_FRONTEND_URL=http://localhost:3000 ELECTRON_FRONTEND_NAME=React ELECTRON_DEV=1 electron . --dev"
   },
   "devDependencies": {
+    "cross-env": "^7.0.3",
     "electron": "^28.0.0",
-    "ws": "^8.14.2",
-    "cross-env": "^7.0.3"
+    "ws": "^8.14.2"
+  },
+  "dependencies": {
+    "@grpc/grpc-js": "^1.14.3",
+    "@grpc/proto-loader": "^0.8.0"
   }
 }

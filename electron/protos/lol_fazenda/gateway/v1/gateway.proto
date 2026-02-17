@@ -1,0 +1,14 @@
+syntax = "proto3";
+package lol_fazenda.gateway.v1;
+
+option java_package = "br.lol.fazenda.grpc.gateway.v1";
+option go_package = "github.com/lol-fazenda/grpc/gateway/v1";
+
+// Evento genérico enviado pelo stream do servidor para o cliente
+message GatewayEvent {
+  string event_type = 1;      // ex: "match_found", "draft_started", "queue_update"
+  int64 timestamp_ms = 2;     // Timestamp em milissegundos
+  string message_id = 3;      // ID único da mensagem/evento
+  string payload_json = 4;    // JSON com o payload do evento (transição suave)
+  optional int32 match_id = 5;// ID da partida, quando aplicável
+}

@@ -1,0 +1,57 @@
+syntax = "proto3";
+package lol_fazenda.gateway.v1;
+
+option java_package = "br.lol.fazenda.grpc.gateway.v1";
+option go_package = "github.com/lol-fazenda/grpc/gateway/v1";
+
+service DiscordService {
+  rpc GetStatus(GetDiscordStatusRequest) returns (GetDiscordStatusResponse);
+  rpc GetOnlineUsers(GetDiscordOnlineUsersRequest) returns (GetDiscordOnlineUsersResponse);
+  rpc MoveToTeams(MoveDiscordToTeamsRequest) returns (MoveDiscordToTeamsResponse);
+  rpc MoveToLobby(MoveDiscordToLobbyRequest) returns (MoveDiscordToLobbyResponse);
+  rpc GetVoiceChannels(GetVoiceChannelsRequest) returns (GetVoiceChannelsResponse);
+}
+
+message GetDiscordStatusRequest {}
+message GetDiscordStatusResponse {
+  bool ready = 1;
+  string bot_name = 2;
+}
+
+message GetDiscordOnlineUsersRequest {}
+message GetDiscordOnlineUsersResponse {
+  repeated DiscordUser users = 1;
+}
+
+message DiscordUser {
+  string id = 1;
+  string username = 2;
+  string status = 3;
+}
+
+message MoveDiscordToTeamsRequest {
+  int32 match_id = 1;
+}
+message MoveDiscordToTeamsResponse {
+  bool success = 1;
+  int32 moved_count = 2;
+}
+
+message MoveDiscordToLobbyRequest {
+  int32 match_id = 1;
+}
+message MoveDiscordToLobbyResponse {
+  bool success = 1;
+  int32 moved_count = 2;
+}
+
+message GetVoiceChannelsRequest {}
+message GetVoiceChannelsResponse {
+  repeated VoiceChannel channels = 1;
+}
+
+message VoiceChannel {
+  string id = 1;
+  string name = 2;
+  repeated string members = 3;
+}
