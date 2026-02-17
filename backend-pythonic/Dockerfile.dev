@@ -23,8 +23,16 @@ ENV POETRY_NO_INTERACTION=1 \
 COPY pyproject.toml ./
 COPY poetry.lock* ./
 
-# Instalar dependências
-RUN poetry install --no-root --no-interaction && rm -rf $POETRY_CACHE_DIR
+# Instalar dependências (atualizar lock se necessário, ou instalar sem lock)
+RUN if poetry lock --no-update 2>/dev/null; then \
+        poetry install --no-root --no-interaction; \
+    else \
+        echo "Lock file desatualizado, instalando sem lock..." && \
+        mv poetry.lock poetry.lock.backup 2>/dev/null || true && \
+        poetry install --no-root --no-interaction && \
+        mv poetry.lock.backup poetry.lock 2>/dev/null || true; \
+    fi && \
+    rm -rf $POETRY_CACHE_DIR
 
 # Copiar código-fonte (será sobrescrito por volume em dev)
 COPY . .
