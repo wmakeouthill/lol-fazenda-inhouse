@@ -162,6 +162,82 @@ function normalizeFrontendUrl(raw) {
   return trimmed.replace(/\/+$/, "");
 }
 
+function createWindow(frontendUrl, isDev) {
+  const preloadPath = path.join(__dirname, "preload.js");
+  const window = new BrowserWindow({
+    width: 1280,
+    height: 720,
+    show: true,
+    webPreferences: {
+      preload: preloadPath,
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+    },
+  });
+
+  window.on("closed", () => {
+    if (mainWindow === window) {
+      mainWindow = null;
+    }
+  });
+
+  try {
+    window.loadURL(frontendUrl);
+  } catch (error) {
+    safeLog("Falha ao carregar frontend URL", frontendUrl, error);
+  }
+
+  if (isDev) {
+    try {
+      window.webContents.openDevTools({ mode: "detach" });
+    } catch (error) {
+      safeLog("Falha ao abrir DevTools", error);
+    }
+  }
+
+  return window;
+}
+
+// ✅ Função para obter URL do frontend das variáveis de ambiente
+function getFrontendUrl() {
+  const HARDCODED_FRONTEND_URL = "http://localhost:4200";
+  
+  // Se ELECTRON_FRONTEND_URL está definida, usar ela
+  const raw =
+    process.env && process.env["ELECTRON_FRONTEND_URL"]
+      ? String(process.env["ELECTRON_FRONTEND_URL"]).trim()
+      : null;
+  
+  if (raw) {
+    return normalizeFrontendUrl(raw) || HARDCODED_FRONTEND_URL;
+  }
+  
+  // Usar URL padrão
+  return HARDCODED_FRONTEND_URL;
+}
+
+// ✅ Função para obter URL do backend das variáveis de ambiente
+async function pickBackendUrl() {
+  const HARDCODED_BACKEND_URL = "http://localhost:8080";
+  
+  // Se ELECTRON_BACKEND_URL ou BACKEND_URL está definida, usar ela
+  const raw =
+    process.env &&
+    (process.env["ELECTRON_BACKEND_URL"] || process.env["BACKEND_URL"])
+      ? String(
+          process.env["ELECTRON_BACKEND_URL"] || process.env["BACKEND_URL"]
+        ).replace(/\/+$/, "")
+      : null;
+  
+  if (raw) {
+    return raw;
+  }
+  
+  // Usar URL padrão
+  return HARDCODED_BACKEND_URL.replace(/\/+$/, "");
+}
+
 function normalizeSummonerName(value) {
   if (!value) return null;
   return String(value).toLowerCase().trim();
