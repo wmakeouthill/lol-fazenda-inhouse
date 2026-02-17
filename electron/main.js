@@ -3684,32 +3684,124 @@ ipcMain.handle("game-action-leave-queue", async (event, queueData) => {
 
 // === DRAFT ACTIONS ===
 ipcMain.handle("game-action-pick-champion", async (event, pickData) => {
-  return await validateAndSendGameAction("pick_champion", pickData);
+  console.log("[electron] 🎮 [IPC] game-action-pick-champion (gRPC)", pickData);
+  try {
+    if (!GrpcManager.isConnected) throw new Error("Servidor gRPC não conectado");
+    const response = await GrpcManager.pickChampion(
+      pickData.summonerName || pickData.playerId,
+      pickData.matchId,
+      pickData.championId
+    );
+    return { success: response.success, message: response.message };
+  } catch (error) {
+    console.error("[electron] ❌ Erro ao escolher campeão (gRPC):", error);
+    return { success: false, error: error.message };
+  }
 });
 
 ipcMain.handle("game-action-ban-champion", async (event, banData) => {
-  return await validateAndSendGameAction("ban_champion", banData);
+  console.log("[electron] 🎮 [IPC] game-action-ban-champion (gRPC)", banData);
+  try {
+    if (!GrpcManager.isConnected) throw new Error("Servidor gRPC não conectado");
+    const response = await GrpcManager.banChampion(
+      banData.summonerName || banData.playerId,
+      banData.matchId,
+      banData.championId
+    );
+    return { success: response.success, message: response.message };
+  } catch (error) {
+    console.error("[electron] ❌ Erro ao banir campeão (gRPC):", error);
+    return { success: false, error: error.message };
+  }
 });
 
 ipcMain.handle("game-action-select-lane", async (event, laneData) => {
-  return await validateAndSendGameAction("select_lane", laneData);
+  console.log("[electron] 🎮 [IPC] game-action-select-lane (gRPC)", laneData);
+  try {
+    if (!GrpcManager.isConnected) throw new Error("Servidor gRPC não conectado");
+    const response = await GrpcManager.selectLane(
+      laneData.summonerName || laneData.playerId,
+      laneData.matchId,
+      laneData.lane
+    );
+    return { success: response.success };
+  } catch (error) {
+    console.error("[electron] ❌ Erro ao selecionar lane (gRPC):", error);
+    return { success: false, error: error.message };
+  }
 });
 
 ipcMain.handle("game-action-confirm-draft", async (event, draftData) => {
-  return await validateAndSendGameAction("confirm_draft", draftData);
+  console.log("[electron] 🎮 [IPC] game-action-confirm-draft (gRPC)", draftData);
+  try {
+    if (!GrpcManager.isConnected) throw new Error("Servidor gRPC não conectado");
+    const response = await GrpcManager.confirmDraft(
+      draftData.summonerName || draftData.playerId,
+      draftData.matchId
+    );
+    return { success: response.success };
+  } catch (error) {
+    console.error("[electron] ❌ Erro ao confirmar draft (gRPC):", error);
+    return { success: false, error: error.message };
+  }
 });
 
 // === GAME IN PROGRESS ACTIONS ===
 ipcMain.handle("game-action-vote-winner", async (event, voteData) => {
-  return await validateAndSendGameAction("vote_winner", voteData);
+  console.log("[electron] 🎮 [IPC] game-action-vote-winner (gRPC)", voteData);
+  try {
+    if (!GrpcManager.isConnected) throw new Error("Servidor gRPC não conectado");
+    // Normaliza winner: "team1" -> "blue", "team2" -> "red"
+    let winner = voteData.winner;
+    if (winner === "team1") winner = "blue";
+    if (winner === "team2") winner = "red";
+    
+    const response = await GrpcManager.voteWinner(
+      voteData.summonerName || voteData.playerId,
+      voteData.matchId,
+      winner
+    );
+    return { success: response.success };
+  } catch (error) {
+    console.error("[electron] ❌ Erro ao votar vencedor (gRPC):", error);
+    return { success: false, error: error.message };
+  }
 });
 
 ipcMain.handle("game-action-report-result", async (event, resultData) => {
-  return await validateAndSendGameAction("report_result", resultData);
+  console.log("[electron] 🎮 [IPC] game-action-report-result (gRPC)", resultData);
+  try {
+    if (!GrpcManager.isConnected) throw new Error("Servidor gRPC não conectado");
+    // Normaliza winner: "team1" -> "blue", "team2" -> "red"
+    let winner = resultData.winner;
+    if (winner === "team1") winner = "blue";
+    if (winner === "team2") winner = "red";
+    
+    const response = await GrpcManager.reportResult(
+      resultData.summonerName || resultData.playerId,
+      resultData.matchId,
+      winner
+    );
+    return { success: response.success };
+  } catch (error) {
+    console.error("[electron] ❌ Erro ao reportar resultado (gRPC):", error);
+    return { success: false, error: error.message };
+  }
 });
 
 ipcMain.handle("game-action-surrender", async (event, surrenderData) => {
-  return await validateAndSendGameAction("surrender", surrenderData);
+  console.log("[electron] 🎮 [IPC] game-action-surrender (gRPC)", surrenderData);
+  try {
+    if (!GrpcManager.isConnected) throw new Error("Servidor gRPC não conectado");
+    const response = await GrpcManager.surrender(
+      surrenderData.summonerName || surrenderData.playerId,
+      surrenderData.matchId
+    );
+    return { success: response.success };
+  } catch (error) {
+    console.error("[electron] ❌ Erro ao render-se (gRPC):", error);
+    return { success: false, error: error.message };
+  }
 });
 
 // === SPECTATOR ACTIONS (OPCIONAL - só se tiver ações de moderação) ===

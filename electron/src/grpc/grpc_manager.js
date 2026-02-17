@@ -29,7 +29,10 @@ class GrpcManager {
       const protoFiles = [
         path.join(this.protoBaseDir, 'session.proto'),
         path.join(this.protoBaseDir, 'queue.proto'),
-        path.join(this.protoBaseDir, 'match.proto')
+        path.join(this.protoBaseDir, 'match.proto'),
+        path.join(this.protoBaseDir, 'draft.proto'),
+        path.join(this.protoBaseDir, 'game.proto'),
+        path.join(this.protoBaseDir, 'discord.proto')
       ];
 
       this.definitions = protoLoader.loadSync(protoFiles, {
@@ -74,6 +77,24 @@ class GrpcManager {
 
     const MatchService = this.protoDescriptor.lol_fazenda.gateway.v1.MatchService;
     this.matchClient = new MatchService(
+      this.backendUrl,
+      grpc.credentials.createInsecure()
+    );
+
+    const DraftService = this.protoDescriptor.lol_fazenda.gateway.v1.DraftService;
+    this.draftClient = new DraftService(
+      this.backendUrl,
+      grpc.credentials.createInsecure()
+    );
+
+    const GameService = this.protoDescriptor.lol_fazenda.gateway.v1.GameService;
+    this.gameClient = new GameService(
+      this.backendUrl,
+      grpc.credentials.createInsecure()
+    );
+
+    const DiscordService = this.protoDescriptor.lol_fazenda.gateway.v1.DiscordService;
+    this.discordClient = new DiscordService(
       this.backendUrl,
       grpc.credentials.createInsecure()
     );
@@ -276,6 +297,198 @@ class GrpcManager {
       };
 
       this.matchClient.VoteGameId(request, (error, response) => {
+        if (error) return reject(error);
+        resolve(response);
+      });
+    });
+  }
+
+  // === Draft Service Methods ===
+
+  pickChampion(summonerName, matchId, championId) {
+    return new Promise((resolve, reject) => {
+      if (!this.draftClient) return reject(new Error("Draft Client not initialized"));
+
+      const request = {
+        summoner_name: summonerName,
+        match_id: matchId,
+        champion_id: championId
+      };
+
+      this.draftClient.PickChampion(request, (error, response) => {
+        if (error) return reject(error);
+        resolve(response);
+      });
+    });
+  }
+
+  banChampion(summonerName, matchId, championId) {
+    return new Promise((resolve, reject) => {
+      if (!this.draftClient) return reject(new Error("Draft Client not initialized"));
+
+      const request = {
+        summoner_name: summonerName,
+        match_id: matchId,
+        champion_id: championId
+      };
+
+      this.draftClient.BanChampion(request, (error, response) => {
+        if (error) return reject(error);
+        resolve(response);
+      });
+    });
+  }
+
+  selectLane(summonerName, matchId, lane) {
+    return new Promise((resolve, reject) => {
+      if (!this.draftClient) return reject(new Error("Draft Client not initialized"));
+
+      const request = {
+        summoner_name: summonerName,
+        match_id: matchId,
+        lane: lane
+      };
+
+      this.draftClient.SelectLane(request, (error, response) => {
+        if (error) return reject(error);
+        resolve(response);
+      });
+    });
+  }
+
+  confirmDraft(summonerName, matchId) {
+    return new Promise((resolve, reject) => {
+      if (!this.draftClient) return reject(new Error("Draft Client not initialized"));
+
+      const request = {
+        summoner_name: summonerName,
+        match_id: matchId
+      };
+
+      this.draftClient.ConfirmDraft(request, (error, response) => {
+        if (error) return reject(error);
+        resolve(response);
+      });
+    });
+  }
+
+  // === Game Service Methods ===
+
+  voteWinner(summonerName, matchId, winner) {
+    return new Promise((resolve, reject) => {
+      if (!this.gameClient) return reject(new Error("Game Client not initialized"));
+
+      const request = {
+        summoner_name: summonerName,
+        match_id: matchId,
+        winner: winner // "blue" ou "red"
+      };
+
+      this.gameClient.VoteWinner(request, (error, response) => {
+        if (error) return reject(error);
+        resolve(response);
+      });
+    });
+  }
+
+  reportResult(summonerName, matchId, winner) {
+    return new Promise((resolve, reject) => {
+      if (!this.gameClient) return reject(new Error("Game Client not initialized"));
+
+      const request = {
+        summoner_name: summonerName,
+        match_id: matchId,
+        winner: winner // "blue" ou "red"
+      };
+
+      this.gameClient.ReportResult(request, (error, response) => {
+        if (error) return reject(error);
+        resolve(response);
+      });
+    });
+  }
+
+  surrender(summonerName, matchId) {
+    return new Promise((resolve, reject) => {
+      if (!this.gameClient) return reject(new Error("Game Client not initialized"));
+
+      const request = {
+        summoner_name: summonerName,
+        match_id: matchId
+      };
+
+      this.gameClient.Surrender(request, (error, response) => {
+        if (error) return reject(error);
+        resolve(response);
+      });
+    });
+  }
+
+  // === Discord Service Methods ===
+
+  getDiscordStatus() {
+    return new Promise((resolve, reject) => {
+      if (!this.discordClient) return reject(new Error("Discord Client not initialized"));
+
+      const request = {};
+
+      this.discordClient.GetStatus(request, (error, response) => {
+        if (error) return reject(error);
+        resolve(response);
+      });
+    });
+  }
+
+  getDiscordOnlineUsers() {
+    return new Promise((resolve, reject) => {
+      if (!this.discordClient) return reject(new Error("Discord Client not initialized"));
+
+      const request = {};
+
+      this.discordClient.GetOnlineUsers(request, (error, response) => {
+        if (error) return reject(error);
+        resolve(response);
+      });
+    });
+  }
+
+  moveDiscordToTeams(matchId) {
+    return new Promise((resolve, reject) => {
+      if (!this.discordClient) return reject(new Error("Discord Client not initialized"));
+
+      const request = {
+        match_id: matchId
+      };
+
+      this.discordClient.MoveToTeams(request, (error, response) => {
+        if (error) return reject(error);
+        resolve(response);
+      });
+    });
+  }
+
+  moveDiscordToLobby(matchId) {
+    return new Promise((resolve, reject) => {
+      if (!this.discordClient) return reject(new Error("Discord Client not initialized"));
+
+      const request = {
+        match_id: matchId
+      };
+
+      this.discordClient.MoveToLobby(request, (error, response) => {
+        if (error) return reject(error);
+        resolve(response);
+      });
+    });
+  }
+
+  getDiscordVoiceChannels() {
+    return new Promise((resolve, reject) => {
+      if (!this.discordClient) return reject(new Error("Discord Client not initialized"));
+
+      const request = {};
+
+      this.discordClient.GetVoiceChannels(request, (error, response) => {
         if (error) return reject(error);
         resolve(response);
       });

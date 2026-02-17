@@ -11,7 +11,6 @@ class MockPlayerRepository:
             puuid="mock-puuid",
             summoner_id="mock-summoner-id",
             summoner_name=name,
-            summoner_name=name,
             # game_name e tag_line são properties derivadas
             # profile_icon_id e summoner_level não existem na entidade
             profile_icon_url="http://mock/icon.png",

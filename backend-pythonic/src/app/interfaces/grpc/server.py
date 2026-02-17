@@ -25,6 +25,9 @@ try:
     from app.interfaces.grpc.servicers.session_servicer import SessionServicer
     from app.interfaces.grpc.servicers.queue_servicer import QueueServicer
     from app.interfaces.grpc.servicers.match_servicer import MatchServicer
+    from app.interfaces.grpc.servicers.draft_servicer import DraftServicer
+    from app.interfaces.grpc.servicers.game_servicer import GameServicer
+    from app.interfaces.grpc.servicers.discord_servicer import DiscordServicer
 except ImportError:
     # This might happen during initial setup before compilation
     pass
@@ -56,6 +59,18 @@ class GrpcServer:
             
             match_servicer = MatchServicer()
             match_pb2_grpc.add_MatchServiceServicer_to_server(match_servicer, self._server)
+            
+            # Draft Service (Fase 3)
+            draft_servicer = DraftServicer()
+            draft_pb2_grpc.add_DraftServiceServicer_to_server(draft_servicer, self._server)
+            
+            # Game Service (Fase 5)
+            game_servicer = GameServicer()
+            game_pb2_grpc.add_GameServiceServicer_to_server(game_servicer, self._server)
+            
+            # Discord Service (Fase 4)
+            discord_servicer = DiscordServicer()
+            discord_pb2_grpc.add_DiscordServiceServicer_to_server(discord_servicer, self._server)
             
         except NameError:
             logger.warning("gRPC Generated classes not found. Did you run compile_protos.py?")
