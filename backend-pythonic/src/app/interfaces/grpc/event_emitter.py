@@ -77,26 +77,15 @@ class GrpcEventEmitter:
         ]
         
         for event_type in events:
-            event_bus.subscribe(event_type, self._handle_event_bus_message)
+            # Cria um handler específico par cada tipo de evento para capturar o event_type no closure
+            handler = self._create_handler(event_type)
+            event_bus.subscribe(event_type, handler)
             
         self._subscribed_events = True
         logger.info("GrpcEventEmitter subscribed to event_bus")
 
-    async def _handle_event_bus_message(self, data: dict):
-        """
-        Callback genérico para eventos do event_bus.
-        Identifica destinatários e encaminha para as filas gRPC.
-        """
-        # Determina o tipo do evento (ainda não temos info do tópico no callback do event_bus simples
-        # Assumindo que 'data' contém 'event_type' ou inferindo do contexto?
-        # O event_bus atual (pelo que vi em event_bridge.py) usa callbacks específicos.
-        # Aqui, para simplificar, teríamos que registrar callbacks específicos ou 
-        # alterar o event_bus para passar o tópico.
-        # POR ORA: Vamos registrar callbacks específicos que encapsulam o tipo.
-        pass
-
-    # Para contornar a limitação acima, vamos criar um factory de handlers
     def _create_handler(self, event_type: str):
+        """Cria um handler que captura o event_type."""
         async def handler(data: dict):
             await self.emit(event_type, data)
         return handler

@@ -692,6 +692,11 @@ async function startWebSocketGateway(backendBase) {
     // Ajustar path se estiver rodando do dist ou src
     // O GrpcManager já lida com proto path relativo
     GrpcManager.init(grpcUrl);
+
+    // Inicia stream se tiver info de sessão (polling ou esperar conectar)
+    // Como o connect é assíncrono (não tem await), vamos tentar iniciar o stream 
+    // quando tivermos dados, ou periodicamente checar.
+    // Melhor: Expor um método no GrpcManager para definir callback de evento
   } catch (err) {
     console.error("[electron] Erro ao iniciar gRPC:", err);
   }
@@ -721,6 +726,28 @@ async function connectWebSocketGateway(backendBase) {
 
   wsClient = createGatewayWebSocket(wsUrl, sessionInfo);
   attachGatewayEventHandlers(backendBase, wsUrl);
+
+  // Iniciar Stream gRPC se possível
+  if (sessionInfo.summonerName && GrpcManager.isConnected) {
+    console.log("[electron] 🔒 Iniciando gRPC Event Stream para:", sessionInfo.summonerName);
+    GrpcManager.startStream(sessionInfo.summonerName, sessionInfo.customSessionId, (event) => {
+      console.log("[electron] 📨 [GRPC] Evento recebido:", event.event_type);
+      // Encaminha para o renderer
+      sendToRenderer("gateway:event", event, null);
+    });
+  } else if (sessionInfo.summonerName) {
+    // Se gRPC ainda não conectou (heartbeat pending), tentar em breve
+    // Hack simples: tenta em 1s
+    setTimeout(() => {
+      if (GrpcManager.isConnected) {
+        console.log("[electron] 🔒 Iniciando gRPC Event Stream (delayed) para:", sessionInfo.summonerName);
+        GrpcManager.startStream(sessionInfo.summonerName, sessionInfo.customSessionId, (event) => {
+          console.log("[electron] 📨 [GRPC] Evento recebido:", event.event_type);
+          sendToRenderer("gateway:event", event, null);
+        });
+      }
+    }, 1000);
+  }
 }
 
 // ✅ NOVO: Seleção manual da pasta do League of Legends
