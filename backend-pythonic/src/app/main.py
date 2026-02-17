@@ -130,8 +130,20 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     task_manager.register(DraftTimeoutTask(draft_service))
     task_manager.register(GameMonitoringTask(monitoring_service))
     task_manager.register(ChampionRefreshTask(champion_service))
+    task_manager.register(ChampionRefreshTask(champion_service))
     await task_manager.start_all()
     print("✅ Background tasks iniciadas")
+
+    # === gRPC Server ===
+    from app.interfaces.grpc.server import start_grpc_server, stop_grpc_server
+    from app.interfaces.grpc.event_emitter import grpc_event_emitter
+    
+    # Inscreve o emitter nos eventos
+    grpc_event_emitter.subscribe_to_event_bus()
+    
+    # Inicia servidor gRPC (não-bloqueante)
+    await start_grpc_server()
+
     
     print("✅ Backend inicializado com sucesso!")
     
@@ -149,6 +161,9 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     
     # Fechar todas as conexões WebSocket
     await ws_manager.disconnect_all()
+    
+    # Parar servidor gRPC
+    await stop_grpc_server()
 
     # Fecha pool do banco
     await engine.dispose()

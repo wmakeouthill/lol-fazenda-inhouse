@@ -1,0 +1,22 @@
+syntax = "proto3";
+package lol_fazenda.gateway.v1;
+
+option java_package = "br.lol.fazenda.grpc.gateway.v1";
+option go_package = "github.com/lol-fazenda/grpc/gateway/v1";
+
+service LcuProxyService {
+  // Envia requisição para a LCU do cliente e retorna resposta
+  rpc Request(LcuRequest) returns (LcuResponse);
+}
+
+message LcuRequest {
+  string method = 1; // GET, POST, PUT, DELETE, PATCH
+  string endpoint = 2;
+  string body_json = 3;
+}
+
+message LcuResponse {
+  int32 status_code = 1;
+  string body_json = 2;
+  string error_message = 3;
+}
