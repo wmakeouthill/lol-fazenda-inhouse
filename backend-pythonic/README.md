@@ -49,6 +49,28 @@ docker-compose up -d
 docker-compose up -d backend
 ```
 
+### Rebuild das imagens (sem cache)
+
+> Útil quando você altera código do backend Python/gRPC ou dos frontends e quer garantir que a imagem Docker não use cache antigo.
+
+```bash
+# Backend Python + gRPC (serviço backend-python do docker-compose.dev.yml)
+docker-compose -f docker-compose.dev.yml build --no-cache backend-python
+docker-compose -f docker-compose.dev.yml up -d backend-python
+
+# Frontend Angular (dev server em http://localhost:4200)
+docker-compose -f docker-compose.dev.yml build --no-cache frontend-angular
+docker-compose -f docker-compose.dev.yml up -d frontend-angular
+
+# Frontend React (dev server em http://localhost:3000)
+docker-compose -f docker-compose.dev.yml build --no-cache frontend-react
+docker-compose -f docker-compose.dev.yml up -d frontend-react
+
+# Rebuild completo de todas as imagens de desenvolvimento
+docker-compose -f docker-compose.dev.yml build --no-cache
+docker-compose -f docker-compose.dev.yml up -d
+```
+
 ## 📚 Documentação
 
 - [Plano de Migração](./MIGRATION-PLAN.md)

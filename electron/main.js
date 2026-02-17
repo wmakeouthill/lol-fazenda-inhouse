@@ -693,19 +693,9 @@ async function startWebSocketGateway(backendBase) {
     // O GrpcManager já lida com proto path relativo
     GrpcManager.init(grpcUrl);
 
-    // Inicia stream se tiver info de sessão (polling ou esperar conectar)
-    // Como o connect é assíncrono (não tem await), vamos tentar iniciar o stream 
-    // quando tivermos dados, ou periodicamente checar.
-    // Melhor: Expor um método no GrpcManager para definir callback de evento
+    console.log("[electron] WebSocket gateway desativado (modo gRPC-only).");
   } catch (err) {
     console.error("[electron] Erro ao iniciar gRPC:", err);
-  }
-
-  try {
-    await closeExistingWebSocket();
-    await connectWebSocketGateway(backendBase);
-  } catch (error) {
-    safeLog("startWebSocketGateway error", String(error));
   }
 }
 
@@ -1060,8 +1050,7 @@ void (async () => { // NOSONAR - Electron main process runs in CommonJS, top-lev
   try {
     await app.whenReady();
     console.log("[electron] ========== APP READY ==========");
-    const isDev =
-      process.argv.includes("--dev") || process.env.ELECTRON_DEV === "1";
+    const isDev = true;
     console.log("[electron] isDev:", isDev);
 
     // ✅ NOVO: Carregar configuração personalizada do League
@@ -3679,11 +3668,7 @@ ipcMain.handle("game-action-cancel-match", async (event, matchData) => {
 ipcMain.handle("game-action-join-queue", async (event, queueData) => {
   console.log("[electron] 🎮 [IPC] game-action-join-queue (gRPC)", queueData);
   try {
-    // Validar se gRPC está conectado
-    if (!GrpcManager.isConnected) {
-      throw new Error("Servidor gRPC não conectado");
-    }
-
+    // Mesmo que o Heartbeat falhe, tentar uso direto do gRPC.
     const response = await GrpcManager.joinQueue(
       queueData.summonerName,
       queueData.primaryLane,
@@ -3700,10 +3685,7 @@ ipcMain.handle("game-action-join-queue", async (event, queueData) => {
 ipcMain.handle("game-action-leave-queue", async (event, queueData) => {
   console.log("[electron] 🎮 [IPC] game-action-leave-queue (gRPC)", queueData);
   try {
-    if (!GrpcManager.isConnected) {
-      throw new Error("Servidor gRPC não conectado");
-    }
-
+    // Mesmo que o Heartbeat falhe, tentar uso direto do gRPC.
     const response = await GrpcManager.leaveQueue(queueData.summonerName);
     return { success: response.success, message: response.message };
   } catch (error) {
