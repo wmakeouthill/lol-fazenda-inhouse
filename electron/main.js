@@ -727,23 +727,72 @@ async function connectWebSocketGateway(backendBase) {
   wsClient = createGatewayWebSocket(wsUrl, sessionInfo);
   attachGatewayEventHandlers(backendBase, wsUrl);
 
+  // ✅ Mapeamento de eventos gRPC para handlers existentes
+  const GRPC_EVENT_MAPPING = {
+    "queue.queue_update": "queue_update",
+    "queue.player_joined": "player_joined_queue",
+    "queue.player_left": "player_left_queue",
+    "match.found": "match_found",
+    "match.acceptance_progress": "acceptance_progress",
+    "match.timer": "acceptance_timer", // Verificar nome exato no backend
+    "match.player_accepted": "player_accepted",
+    "match.player_declined": "player_declined",
+    "match.cancelled": "match_cancelled",
+    "draft.starting": "draft_starting",
+    "draft.started": "draft_started",
+    "draft.update": "draft_update",
+    "draft.timer": "draft_timer",
+    "draft.pick": "pick_champion",
+    "draft.ban": "ban_champion",
+    "draft.confirmed": "draft_confirmed",
+    "game.started": "game_started",
+    "game.cancelled": "game_cancelled"
+  };
+
   // Iniciar Stream gRPC se possível
   if (sessionInfo.summonerName && GrpcManager.isConnected) {
     console.log("[electron] 🔒 Iniciando gRPC Event Stream para:", sessionInfo.summonerName);
+
     GrpcManager.startStream(sessionInfo.summonerName, sessionInfo.customSessionId, (event) => {
       console.log("[electron] 📨 [GRPC] Evento recebido:", event.event_type);
-      // Encaminha para o renderer
-      sendToRenderer("gateway:event", event, null);
+
+      const mappedType = GRPC_EVENT_MAPPING[event.event_type] || event.event_type;
+      const handler = WEB_SOCKET_HANDLERS.get(mappedType);
+
+      if (handler) {
+        console.log(`[electron] 🔄 [GRPC] Dispatching to WS handler: ${mappedType}`);
+        // Payload gRPC já vem como objeto JS
+        // Adicionamos type para compatibilidade com handlers que checam json.type
+        const json = { type: mappedType, ...event.payload };
+        // Alguns handlers esperam timestamp
+        if (!json.timestamp) json.timestamp = Date.now();
+
+        handler(json);
+      } else {
+        console.log(`[electron] ⚠️ [GRPC] No WS handler found for: ${event.event_type} (mapped: ${mappedType})`);
+        // Fallback: Enviar para renderer como evento genérico
+        sendToRenderer("gateway:event", event, null);
+      }
     });
   } else if (sessionInfo.summonerName) {
     // Se gRPC ainda não conectou (heartbeat pending), tentar em breve
-    // Hack simples: tenta em 1s
     setTimeout(() => {
       if (GrpcManager.isConnected) {
         console.log("[electron] 🔒 Iniciando gRPC Event Stream (delayed) para:", sessionInfo.summonerName);
         GrpcManager.startStream(sessionInfo.summonerName, sessionInfo.customSessionId, (event) => {
           console.log("[electron] 📨 [GRPC] Evento recebido:", event.event_type);
-          sendToRenderer("gateway:event", event, null);
+
+          const mappedType = GRPC_EVENT_MAPPING[event.event_type] || event.event_type;
+          const handler = WEB_SOCKET_HANDLERS.get(mappedType);
+
+          if (handler) {
+            console.log(`[electron] 🔄 [GRPC] Dispatching to WS handler: ${mappedType}`);
+            const json = { type: mappedType, ...event.payload };
+            if (!json.timestamp) json.timestamp = Date.now();
+            handler(json);
+          } else {
+            sendToRenderer("gateway:event", event, null);
+          }
         });
       }
     }, 1000);
@@ -3554,25 +3603,83 @@ async function validateAndSendGameAction(actionType, actionData) {
 // ✅ NOVO: Handlers IPC para TODAS as ações do frontend (SEGURANÇA TOTAL)
 
 // === MATCH ACTIONS ===
+// === MATCH ACTIONS ===
 ipcMain.handle("game-action-accept-match", async (event, matchData) => {
-  return await validateAndSendGameAction("accept_match", matchData);
+  console.log("[electron] 🎮 [IPC] game-action-accept-match (gRPC)", matchData);
+  try {
+    if (!GrpcManager.isConnected) throw new Error("Servidor gRPC não conectado");
+    const response = await GrpcManager.acceptMatch(matchData.matchId, matchData.summonerName);
+    return { success: response.success, accepted_count: response.accepted_count, total_players: response.total_players };
+  } catch (error) {
+    console.error("[electron] ❌ Erro ao aceitar partida (gRPC):", error);
+    return { success: false, error: error.message };
+  }
 });
 
 ipcMain.handle("game-action-decline-match", async (event, matchData) => {
-  return await validateAndSendGameAction("decline_match", matchData);
+  console.log("[electron] 🎮 [IPC] game-action-decline-match (gRPC)", matchData);
+  try {
+    if (!GrpcManager.isConnected) throw new Error("Servidor gRPC não conectado");
+    const response = await GrpcManager.declineMatch(matchData.matchId, matchData.summonerName);
+    return { success: response.success };
+  } catch (error) {
+    console.error("[electron] ❌ Erro ao recusar partida (gRPC):", error);
+    return { success: false, error: error.message };
+  }
 });
 
 ipcMain.handle("game-action-cancel-match", async (event, matchData) => {
-  return await validateAndSendGameAction("cancel_match", matchData);
+  console.log("[electron] 🎮 [IPC] game-action-cancel-match (gRPC)", matchData);
+  try {
+    if (!GrpcManager.isConnected) throw new Error("Servidor gRPC não conectado");
+
+    // Validar se matchData tem os campos necessários
+    // match.proto CancelMatchRequest: match_id, reason
+    const reason = matchData.reason || "Cancelado pelo usuário";
+
+    const response = await GrpcManager.cancelMatch(matchData.matchId, reason);
+    return { success: response.success };
+  } catch (error) {
+    console.error("[electron] ❌ Erro ao cancelar partida (gRPC):", error);
+    return { success: false, error: error.message };
+  }
 });
 
 // === QUEUE ACTIONS ===
 ipcMain.handle("game-action-join-queue", async (event, queueData) => {
-  return await validateAndSendGameAction("join_queue", queueData);
+  console.log("[electron] 🎮 [IPC] game-action-join-queue (gRPC)", queueData);
+  try {
+    // Validar se gRPC está conectado
+    if (!GrpcManager.isConnected) {
+      throw new Error("Servidor gRPC não conectado");
+    }
+
+    const response = await GrpcManager.joinQueue(
+      queueData.summonerName,
+      queueData.primaryLane,
+      queueData.secondaryLane,
+      queueData.region
+    );
+    return { success: response.success, message: response.message, position: response.position };
+  } catch (error) {
+    console.error("[electron] ❌ Erro ao entrar na fila (gRPC):", error);
+    return { success: false, error: error.message || "Erro desconhecido ao entrar na fila" };
+  }
 });
 
 ipcMain.handle("game-action-leave-queue", async (event, queueData) => {
-  return await validateAndSendGameAction("leave_queue", queueData);
+  console.log("[electron] 🎮 [IPC] game-action-leave-queue (gRPC)", queueData);
+  try {
+    if (!GrpcManager.isConnected) {
+      throw new Error("Servidor gRPC não conectado");
+    }
+
+    const response = await GrpcManager.leaveQueue(queueData.summonerName);
+    return { success: response.success, message: response.message };
+  } catch (error) {
+    console.error("[electron] ❌ Erro ao sair da fila (gRPC):", error);
+    return { success: false, error: error.message || "Erro desconhecido ao sair da fila" };
+  }
 });
 
 // === DRAFT ACTIONS ===

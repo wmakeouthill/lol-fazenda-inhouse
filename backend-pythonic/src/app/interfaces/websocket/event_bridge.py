@@ -37,6 +37,11 @@ def register_realtime_event_bridges() -> None:
     event_bus.subscribe("draft.draft_completed", _handle_draft_action)
     event_bus.subscribe("draft.confirmation_update", _handle_draft_confirmation_update)
     event_bus.subscribe("draft.confirmed", _handle_draft_confirmed)
+    
+    # Queue
+    event_bus.subscribe("queue.player_joined", _handle_queue_player_joined)
+    event_bus.subscribe("queue.player_left", _handle_queue_player_left)
+    event_bus.subscribe("queue.queue_update", _handle_queue_update)
 
 
 async def _get_match_players(match_id: int) -> list[str]:
@@ -431,3 +436,55 @@ async def _handle_match_started(data: dict) -> None:
     
     await _send_to_match_players(match_id, message)
     logger.info(f"[EventBridge] Match started: match_id={match_id}")
+
+
+async def _handle_queue_player_joined(data: dict) -> None:
+    """Propaga entrada de jogador na fila via WebSocket."""
+    summoner_name = data.get("summonerName") or data.get("summoner_name")
+    if not summoner_name:
+        return
+        
+    # Notifica o próprio jogador (se conectado via WS)
+    await ws_manager.send_to_summoner(
+        summoner_name, 
+        WebSocketMessage(
+            type=WebSocketMessageType.QUEUE_PLAYER_JOINED,
+            data={"summonerName": summoner_name, "position": data.get("position"), "queueSize": data.get("queueSize")}
+        )
+    )
+
+async def _handle_queue_player_left(data: dict) -> None:
+    """Propaga saída de jogador da fila via WebSocket."""
+    summoner_name = data.get("summonerName") or data.get("summoner_name")
+    if not summoner_name:
+        return
+
+    # Notifica o próprio jogador
+    await ws_manager.send_to_summoner(
+        summoner_name, 
+        WebSocketMessage(
+            type=WebSocketMessageType.QUEUE_PLAYER_LEFT,
+            data={"summonerName": summoner_name}
+        )
+    )
+
+async def _handle_queue_update(data: dict) -> None:
+    """Propaga atualização geral da fila."""
+    # O QueueBroadcastTask já envia via WS diretamente, mas se o evento vier de outro lugar:
+    # Verificamos se quem disparou já tratou o WS (o QueueHandler dispara WS direto).
+    # Como estamos migrando, o QueueServicer vai disparar este evento.
+    # Para evitar duplicidade se o QueueBroadcastTask já estiver rodando e enviando,
+    # precisamos de cuidado. Mas o QueueBroadcastTask usa "queue.status" no bus e envia WS direto.
+    # O QueueServicer vai emitir "queue.queue_update" explicitamente para atualização imediata.
+    
+    # Se o data vier do QueueBroadcastTask (que usa queue.status), o formato é diferente?
+    # QueueBroadcastTask emite "queue.status". Aqui subscrevemos "queue.queue_update".
+    # Então não há conflito com o broadcast periódico.
+    
+    await ws_manager.broadcast_to_group(
+        "queue",
+        WebSocketMessage(
+            type=WebSocketMessageType.QUEUE_UPDATE,
+            data=data
+        )
+    )

@@ -11,9 +11,8 @@ class GrpcManager {
     this.reconnectTimer = null;
     this.backendUrl = 'localhost:50052'; // Default gRPC port
 
-    // Protos path
-    // Em produção, os recursos podem estar em lugares diferentes, mas por enquanto assumimos desenvolvimento
-    this.protoPath = path.join(__dirname, '..', '..', 'protos', 'lol_fazenda', 'gateway', 'v1', 'session.proto');
+    // Protos path base
+    this.protoBaseDir = path.join(__dirname, '..', '..', 'protos', 'lol_fazenda', 'gateway', 'v1');
     this.definitions = null;
     this.protoDescriptor = null;
   }
@@ -24,10 +23,16 @@ class GrpcManager {
       this.backendUrl = backendUrl.replace(/^grpc:\/\//, '');
     }
 
-    console.log(`[GrpcManager] Initializing with proto path: ${this.protoPath}`);
+    console.log(`[GrpcManager] Initializing gRPC client...`);
 
     try {
-      this.definitions = protoLoader.loadSync(this.protoPath, {
+      const protoFiles = [
+        path.join(this.protoBaseDir, 'session.proto'),
+        path.join(this.protoBaseDir, 'queue.proto'),
+        path.join(this.protoBaseDir, 'match.proto')
+      ];
+
+      this.definitions = protoLoader.loadSync(protoFiles, {
         keepCase: true,
         longs: String,
         enums: String,
@@ -39,11 +44,11 @@ class GrpcManager {
       });
 
       this.protoDescriptor = grpc.loadPackageDefinition(this.definitions);
-      console.log('[GrpcManager] Proto loaded successfully');
+      console.log('[GrpcManager] Protos loaded successfully');
 
       this.connect();
     } catch (error) {
-      console.error('[GrpcManager] Failed to load proto:', error);
+      console.error('[GrpcManager] Failed to load protos:', error);
     }
   }
 
@@ -56,6 +61,19 @@ class GrpcManager {
 
     const SessionService = this.protoDescriptor.lol_fazenda.gateway.v1.SessionService;
     this.client = new SessionService(
+      this.backendUrl,
+      grpc.credentials.createInsecure()
+    );
+
+
+    const QueueService = this.protoDescriptor.lol_fazenda.gateway.v1.QueueService;
+    this.queueClient = new QueueService(
+      this.backendUrl,
+      grpc.credentials.createInsecure()
+    );
+
+    const MatchService = this.protoDescriptor.lol_fazenda.gateway.v1.MatchService;
+    this.matchClient = new MatchService(
       this.backendUrl,
       grpc.credentials.createInsecure()
     );
@@ -163,6 +181,105 @@ class GrpcManager {
     });
 
     return this.stream;
+  }
+
+  joinQueue(summonerName, primaryLane, secondaryLane, region = 'br1') {
+    return new Promise((resolve, reject) => {
+      if (!this.queueClient) return reject(new Error("Queue Client not initialized"));
+
+      const request = {
+        summoner_name: summonerName,
+        primary_lane: primaryLane,
+        secondary_lane: secondaryLane,
+        region: region
+      };
+
+      this.queueClient.JoinQueue(request, (error, response) => {
+        if (error) return reject(error);
+        resolve(response);
+      });
+    });
+  }
+
+  leaveQueue(summonerName) {
+    return new Promise((resolve, reject) => {
+      if (!this.queueClient) return reject(new Error("Queue Client not initialized"));
+
+      const request = {
+        summoner_name: summonerName
+      };
+
+      this.queueClient.LeaveQueue(request, (error, response) => {
+        if (error) return reject(error);
+        resolve(response);
+      });
+    });
+  }
+
+  acceptMatch(matchId, summonerName) {
+    return new Promise((resolve, reject) => {
+      if (!this.matchClient) return reject(new Error("Match Client not initialized"));
+
+      const request = {
+        match_id: matchId,
+        summoner_name: summonerName
+      };
+
+      this.matchClient.AcceptMatch(request, (error, response) => {
+        if (error) return reject(error);
+        resolve(response);
+      });
+    });
+  }
+
+  declineMatch(matchId, summonerName) {
+    return new Promise((resolve, reject) => {
+      if (!this.matchClient) return reject(new Error("Match Client not initialized"));
+
+      const request = {
+        match_id: matchId,
+        summoner_name: summonerName
+      };
+
+      this.matchClient.DeclineMatch(request, (error, response) => {
+        if (error) return reject(error);
+        resolve(response);
+      });
+    });
+  }
+
+  cancelMatch(matchId, summonerName, reason) {
+    return new Promise((resolve, reject) => {
+      if (!this.matchClient) return reject(new Error("Match Client not initialized"));
+
+      const request = {
+        match_id: matchId,
+        summoner_name: summonerName,
+        reason: reason
+      };
+
+      this.matchClient.CancelMatch(request, (error, response) => {
+        if (error) return reject(error);
+        resolve(response);
+      });
+    });
+  }
+
+  voteGameId(matchId, summonerName, gameId) {
+    return new Promise((resolve, reject) => {
+      if (!this.matchClient) return reject(new Error("Match Client not initialized"));
+
+      const request = {
+        match_id: matchId,
+        summoner_name: summonerName,
+        game_id: gameId
+      };
+
+      this.matchClient.VoteGameId(request, (error, response) => {
+        if (error) return reject(error);
+        resolve(response);
+      });
+    });
   }
 }
 

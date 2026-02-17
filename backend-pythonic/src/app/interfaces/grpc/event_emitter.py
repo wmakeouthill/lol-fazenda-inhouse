@@ -109,6 +109,9 @@ class GrpcEventEmitter:
         if "players" in payload and isinstance(payload["players"], list):
             recipients.update(payload["players"])
             
+        if "recipients" in payload and isinstance(payload["recipients"], list):
+            recipients.update(payload["recipients"])
+            
         # TODO: Implementar lógica completa de broadcast por match_id (consultar cache)
         # Por enquanto, assume que quem publica o evento já enriquece com destinatários
         # ou implementaremos a consulta ao StateManager aqui também.

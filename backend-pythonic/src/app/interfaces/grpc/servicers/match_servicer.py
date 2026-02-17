@@ -1,0 +1,160 @@
+
+import logging
+import grpc
+from app.infrastructure.cache.concurrency import event_bus
+from app.infrastructure.database.session import AsyncSessionLocal
+from app.infrastructure.repositories.match_repository_impl import SQLAlchemyMatchRepository
+from app.infrastructure.repositories.player_repository_impl import SQLAlchemyPlayerRepository
+from app.application.services.match_service import MatchService
+from app.application.services.match_acceptance_service import get_match_acceptance_service, AcceptanceResult
+from app.application.services.match_vote_service import get_match_vote_service, VoteResult
+from app.domain.exceptions import (
+    MatchNotFoundError,
+    PlayerNotInMatchError,
+    AcceptanceExpiredError,
+    AcceptanceAlreadyProcessedError,
+    ValidationError
+)
+from app.interfaces.grpc.generated.lol_fazenda.gateway.v1 import match_pb2
+from app.interfaces.grpc.generated.lol_fazenda.gateway.v1 import match_pb2_grpc
+
+logger = logging.getLogger(__name__)
+
+class MatchServicer(match_pb2_grpc.MatchServiceServicer):
+    """
+    Implementação do serviço de Match gRPC.
+    """
+
+    async def AcceptMatch(self, request, context):
+        """Aceita uma partida encontrada."""
+        match_id = request.match_id
+        summoner_name = request.summoner_name
+        
+        try:
+            service = get_match_acceptance_service()
+            result: AcceptanceResult = await service.accept(match_id, summoner_name)
+            
+            return match_pb2.AcceptMatchResponse(
+                success=result.success,
+                accepted_count=result.accepted_count,
+                total_players=result.total_count
+            )
+
+        except MatchNotFoundError:
+            context.set_code(grpc.StatusCode.NOT_FOUND)
+            context.set_details(f"Partida {match_id} não encontrada ou expirada")
+            return match_pb2.AcceptMatchResponse(success=False)
+        except PlayerNotInMatchError:
+            context.set_code(grpc.StatusCode.PERMISSION_DENIED)
+            context.set_details(f"Invocador {summoner_name} não está nesta partida")
+            return match_pb2.AcceptMatchResponse(success=False)
+        except AcceptanceExpiredError:
+            context.set_code(grpc.StatusCode.DEADLINE_EXCEEDED)
+            context.set_details("Tempo de aceitação expirado")
+            return match_pb2.AcceptMatchResponse(success=False)
+        except AcceptanceAlreadyProcessedError:
+             context.set_code(grpc.StatusCode.ALREADY_EXISTS)
+             context.set_details("Aceitação já processada para este jogador")
+             return match_pb2.AcceptMatchResponse(success=False)
+        except Exception as e:
+            logger.error(f"Erro ao aceitar partida: {e}", exc_info=True)
+            context.set_code(grpc.StatusCode.INTERNAL)
+            context.set_details(str(e))
+            return match_pb2.AcceptMatchResponse(success=False)
+
+    async def DeclineMatch(self, request, context):
+        """Recusa uma partida encontrada."""
+        match_id = request.match_id
+        summoner_name = request.summoner_name
+        
+        try:
+            service = get_match_acceptance_service()
+            await service.decline(match_id, summoner_name)
+            
+            return match_pb2.DeclineMatchResponse(success=True)
+
+        except MatchNotFoundError:
+            context.set_code(grpc.StatusCode.NOT_FOUND)
+            context.set_details(f"Partida {match_id} não encontrada ou expirada")
+            return match_pb2.DeclineMatchResponse(success=False)
+        except PlayerNotInMatchError:
+             context.set_code(grpc.StatusCode.PERMISSION_DENIED)
+             context.set_details(f"Invocador {summoner_name} não está nesta partida")
+             return match_pb2.DeclineMatchResponse(success=False)
+        except Exception as e:
+            logger.error(f"Erro ao recusar partida: {e}", exc_info=True)
+            context.set_code(grpc.StatusCode.INTERNAL)
+            context.set_details(str(e))
+            return match_pb2.DeclineMatchResponse(success=False)
+
+    async def CancelMatch(self, request, context):
+        """Cancela uma partida (Admin ou Sistema)."""
+        match_id = request.match_id
+        reason = request.reason or "Cancelado via gRPC"
+        
+        # Tenta cancelar via AcceptanceService primeiro (se estiver na fase de aceitação)
+        try:
+            acceptance_service = get_match_acceptance_service()
+            if await acceptance_service.cancel(match_id, reason):
+                return match_pb2.CancelMatchResponse(success=True)
+        except Exception:
+            # Ignora erro aqui e tenta cancelar via MatchService (DB)
+            pass
+
+        # Se não estava em aceitação ou falhou, cancela via MatchService (DB)
+        async with AsyncSessionLocal() as session:
+            service = MatchService(
+                SQLAlchemyMatchRepository(session),
+                SQLAlchemyPlayerRepository(session),
+            )
+            try:
+                await service.cancel(match_id, reason)
+                await session.commit()
+                return match_pb2.CancelMatchResponse(success=True)
+            
+            except MatchNotFoundError:
+                await session.rollback()
+                context.set_code(grpc.StatusCode.NOT_FOUND)
+                context.set_details(f"Partida {match_id} não encontrada")
+                return match_pb2.CancelMatchResponse(success=False)
+            except Exception as e:
+                await session.rollback()
+                logger.error(f"Erro ao cancelar partida: {e}", exc_info=True)
+                context.set_code(grpc.StatusCode.INTERNAL)
+                context.set_details(str(e))
+                return match_pb2.CancelMatchResponse(success=False)
+
+    async def VoteGameId(self, request, context):
+        """Vota para vincular um Game ID do LCU à partida."""
+        match_id = request.match_id
+        summoner_name = request.summoner_name
+        game_id = request.game_id
+        
+        try:
+            service = get_match_vote_service()
+            result: VoteResult = await service.vote(match_id, summoner_name, game_id)
+            
+            return match_pb2.VoteGameIdResponse(
+                success=result.success,
+                current_votes=result.current_votes,
+                required_votes=int(result.total_players * 0.6), # Estimativa, idealmente viria do result/session
+                has_consensus=result.has_consensus
+            )
+
+        except MatchNotFoundError:
+            context.set_code(grpc.StatusCode.NOT_FOUND)
+            context.set_details(f"Sessão de votação para partida {match_id} não encontrada")
+            return match_pb2.VoteGameIdResponse(success=False)
+        except PlayerNotInMatchError:
+             context.set_code(grpc.StatusCode.PERMISSION_DENIED)
+             context.set_details(f"Invocador {summoner_name} não pode votar nesta partida")
+             return match_pb2.VoteGameIdResponse(success=False)
+        except ValidationError as e:
+             context.set_code(grpc.StatusCode.FAILED_PRECONDITION)
+             context.set_details(str(e))
+             return match_pb2.VoteGameIdResponse(success=False)
+        except Exception as e:
+            logger.error(f"Erro ao votar: {e}", exc_info=True)
+            context.set_code(grpc.StatusCode.INTERNAL)
+            context.set_details(str(e))
+            return match_pb2.VoteGameIdResponse(success=False)

@@ -95,24 +95,24 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     print("🚀 Iniciando LoL Matchmaking Backend...")
     
     # Inicializa cache de campeões
-    champion_service = get_champion_service()
-    try:
-        count = await champion_service.initialize()
-        print(f"✅ Cache de campeões carregado: {count} campeões")
-        champion_service.start_auto_refresh()
-    except Exception as e:
-        print(f"⚠️ Erro ao carregar campeões: {e}")
+    # champion_service = get_champion_service()
+    # try:
+    #     count = await champion_service.initialize()
+    #     print(f"✅ Cache de campeões carregado: {count} campeões")
+    #     champion_service.start_auto_refresh()
+    # except Exception as e:
+    #     print(f"⚠️ Erro ao carregar campeões: {e}")
     
     # Verifica conexão com banco
-    async with engine.connect() as connection:
-        await connection.execute(text("SELECT 1"))
+    # async with engine.connect() as connection:
+    #     await connection.execute(text("SELECT 1"))
 
     # Seed inicial (somente em desenvolvimento)
-    if settings.is_development:
-        async with AsyncSessionLocal() as session:
-            seeder = DatabaseSeederService(session)
-            await seeder.seed_settings()
-            await session.commit()
+    # if settings.is_development:
+    #     async with AsyncSessionLocal() as session:
+    #         seeder = DatabaseSeederService(session)
+    #         await seeder.seed_settings()
+    #         await session.commit()
 
     # Registra e inicia background tasks
     task_manager = get_task_manager()
@@ -122,16 +122,16 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
     register_realtime_event_bridges()
 
-    task_manager.register(QueueBroadcastTask())
-    task_manager.register(MatchmakingOrchestratorTask())  # ← NOVO: Matchmaking automático
-    task_manager.register(CleanupTask())
-    task_manager.register(DiscordBroadcastTask())
-    task_manager.register(MatchAcceptanceTimeoutTask(acceptance_service))
-    task_manager.register(DraftTimeoutTask(draft_service))
-    task_manager.register(GameMonitoringTask(monitoring_service))
-    task_manager.register(ChampionRefreshTask(champion_service))
-    task_manager.register(ChampionRefreshTask(champion_service))
-    await task_manager.start_all()
+    # task_manager.register(QueueBroadcastTask())
+    # task_manager.register(MatchmakingOrchestratorTask())  # ← NOVO: Matchmaking automático
+    # task_manager.register(CleanupTask())
+    # task_manager.register(DiscordBroadcastTask())
+    # task_manager.register(MatchAcceptanceTimeoutTask(acceptance_service))
+    # task_manager.register(DraftTimeoutTask(draft_service))
+    # task_manager.register(GameMonitoringTask(monitoring_service))
+    # # task_manager.register(ChampionRefreshTask(champion_service))
+    # # task_manager.register(ChampionRefreshTask(champion_service))
+    # await task_manager.start_all()
     print("✅ Background tasks iniciadas")
 
     # === gRPC Server ===
@@ -142,6 +142,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     grpc_event_emitter.subscribe_to_event_bus()
     
     # Inicia servidor gRPC (não-bloqueante)
+    print("🚀 Chamando start_grpc_server()...")
     await start_grpc_server()
 
     
@@ -157,7 +158,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     print("✅ Background tasks paradas")
     
     # Para auto-refresh de campeões
-    champion_service.stop_auto_refresh()
+    # champion_service.stop_auto_refresh()
     
     # Fechar todas as conexões WebSocket
     await ws_manager.disconnect_all()

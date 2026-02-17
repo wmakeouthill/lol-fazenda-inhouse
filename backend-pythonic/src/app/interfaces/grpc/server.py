@@ -23,6 +23,8 @@ try:
         lcu_pb2_grpc,
     )
     from app.interfaces.grpc.servicers.session_servicer import SessionServicer
+    from app.interfaces.grpc.servicers.queue_servicer import QueueServicer
+    from app.interfaces.grpc.servicers.match_servicer import MatchServicer
 except ImportError:
     # This might happen during initial setup before compilation
     pass
@@ -49,9 +51,11 @@ class GrpcServer:
             session_pb2_grpc.add_SessionServiceServicer_to_server(session_servicer, self._server)
             
             # Outros serviços serão adicionados nas próximas fases
-            # queue_pb2_grpc.add_QueueServiceServicer_to_server(QueueServicer(), self._server)
-            # match_pb2_grpc.add_MatchServiceServicer_to_server(MatchServicer(), self._server)
-            # ...
+            queue_servicer = QueueServicer()
+            queue_pb2_grpc.add_QueueServiceServicer_to_server(queue_servicer, self._server)
+            
+            match_servicer = MatchServicer()
+            match_pb2_grpc.add_MatchServiceServicer_to_server(match_servicer, self._server)
             
         except NameError:
             logger.warning("gRPC Generated classes not found. Did you run compile_protos.py?")
@@ -63,6 +67,7 @@ class GrpcServer:
         addr = f"[::]:{self._port}"
         self._server.add_insecure_port(addr)
         logger.info(f"Starting gRPC server on {addr}")
+        print(f"🚀 GrpcServer.start() chamado para {addr}")
         await self._server.start()
         
         # O servidor roda em background, await self._server.wait_for_termination() bloquearia
