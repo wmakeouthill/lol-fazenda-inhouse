@@ -50,6 +50,7 @@ services:
       # Configuração do servidor
       HOST: 0.0.0.0
       PORT: 8080
+      GRPC_PORT: 50052
       DEBUG: "true"
       ENVIRONMENT: development
 
@@ -69,7 +70,8 @@ services:
       # na tela de configurações do app, não via .env
       SECRET_KEY: ${SECRET_KEY:-dev-secret-key-change-in-production}
     ports:
-      - "8080:8080" # API
+      - "8080:8080" # API REST
+      - "50052:50052" # gRPC
     depends_on:
       postgres:
         condition: service_healthy

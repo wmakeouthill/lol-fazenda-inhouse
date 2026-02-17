@@ -37,6 +37,7 @@ class Settings(BaseSettings):
     # === Server ===
     HOST: str = "0.0.0.0"
     PORT: int = 8080
+    GRPC_PORT: int = 50052
     WORKERS: int = 1
     
     # === Database ===
