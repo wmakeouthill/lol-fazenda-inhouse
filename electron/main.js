@@ -729,15 +729,24 @@ async function connectWebSocketGateway(backendBase) {
 
   // ✅ Mapeamento de eventos gRPC para handlers existentes
   const GRPC_EVENT_MAPPING = {
+    // Queue
     "queue.queue_update": "queue_update",
     "queue.player_joined": "player_joined_queue",
     "queue.player_left": "player_left_queue",
-    "match.found": "match_found",
+
+    // Match / acceptance
+    // Backend publica evento no event_bus como "match.match_found"
+    // e o payload normalmente tem phase="match_found".
+    // O frontend espera o tipo simples "match_found".
+    "match.match_found": "match_found",
+    "match.found": "match_found", // fallback para futuros ajustes de nome
     "match.acceptance_progress": "acceptance_progress",
     "match.timer": "acceptance_timer", // Verificar nome exato no backend
     "match.player_accepted": "player_accepted",
     "match.player_declined": "player_declined",
     "match.cancelled": "match_cancelled",
+
+    // Draft
     "draft.starting": "draft_starting",
     "draft.started": "draft_started",
     "draft.update": "draft_update",
@@ -745,6 +754,8 @@ async function connectWebSocketGateway(backendBase) {
     "draft.pick": "pick_champion",
     "draft.ban": "ban_champion",
     "draft.confirmed": "draft_confirmed",
+
+    // Game
     "game.started": "game_started",
     "game.cancelled": "game_cancelled"
   };

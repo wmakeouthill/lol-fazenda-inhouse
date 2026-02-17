@@ -69,7 +69,12 @@ class GrpcEventEmitter:
         # Lista de eventos para monitorar (os mesmos do WebSocket)
         events = [
             # Match
-            "match.match_found", "match.acceptance_timer", "match.acceptance_progress", 
+            # IMPORTANTE: o serviço de aceitação publica "match.found"
+            # e o frontend espera "match_found". O Electron faz o mapeamento
+            # via GRPC_EVENT_MAPPING, então aqui precisamos assinar o nome
+            # exato publicado no event_bus.
+            "match.found",
+            "match.acceptance_timer", "match.acceptance_progress", 
             "match.all_accepted", "match.cancelled", "match.started", 
             "match.vote_cast", "match.vote_result",
             

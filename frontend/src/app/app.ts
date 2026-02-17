@@ -23,6 +23,7 @@ import { CurrentSummonerService } from './services/current-summoner.service';
 import { ElectronEventsService } from './services/electron-events.service';
 import { GlobalNotificationService } from './services/global-notification.service';
 import { DataDragonService } from './services/data-dragon.service';
+import { ElectronGameActionsService } from './services/electron-game-actions.service';
 import { Player, QueueStatus, LCUStatus, QueuePreferences } from './interfaces';
 import type { Notification } from './interfaces';
 import { logApp } from './utils/app-logger';
@@ -195,6 +196,7 @@ export class App implements OnInit, OnDestroy {
   private readonly cdr = inject(ChangeDetectorRef);
   private readonly audioService = inject(AudioService);
   public readonly dataDragon = inject(DataDragonService);
+  private readonly electronGameActions = inject(ElectronGameActionsService);
 
   constructor() {
     console.log(`[App] Constructor`);
@@ -2833,9 +2835,28 @@ export class App implements OnInit, OnDestroy {
       const playerIdentifier = this.currentPlayer.displayName || this.currentPlayer.summonerName;
       console.log('📞 [App] Usando identificador:', playerIdentifier);
 
-      // ✅ CORRIGIDO: Priorizar summonerName/displayName ao invés de playerId
-      await firstValueFrom(this.apiService.leaveQueue(undefined, playerIdentifier));
-      console.log('✅ [App] Solicitação de saída da fila enviada');
+      if (this.isElectron) {
+        // ✅ NOVO: Sair da fila via Electron + gRPC (gateway único)
+        const queueData: any = {
+          summonerName: playerIdentifier,
+          playerId: this.currentPlayer.id ?? null,
+          timestamp: Date.now()
+        };
+
+        const result: any = await this.electronGameActions.leaveQueue(queueData);
+        console.log('✅ [App] Resultado sair da fila via Electron:', result);
+
+        if (!result || result.success === false) {
+          const errorMessage = result?.error || 'Falha ao sair da fila (gRPC)';
+          console.error('❌ [App] Erro ao sair da fila via Electron:', errorMessage);
+          this.addNotification('error', 'Erro', errorMessage);
+          return;
+        }
+      } else {
+        // Fallback para ambiente web puro (sem Electron)
+        await firstValueFrom(this.apiService.leaveQueue(undefined, playerIdentifier));
+        console.log('✅ [App] Solicitação de saída da fila enviada (HTTP)');
+      }
 
       // ✅ REFATORADO: Usar signal para mudança instantânea na UI
       this._isInQueueSignal.set(false);
