@@ -29,15 +29,25 @@ class GrpcEventEmitter:
     def __init__(self):
         # summoner_name -> Set[asyncio.Queue]
         self._listeners: Dict[str, Set[asyncio.Queue]] = {}
+        # summoner_name -> dict com metadados da sessão
+        self._session_metadata: Dict[str, dict] = {}
         self._lock = asyncio.Lock()
         self._subscribed_events = False
 
-    async def register_listener(self, summoner_name: str, queue: asyncio.Queue):
+    async def register_listener(self, summoner_name: str, queue: asyncio.Queue, custom_session_id: str = ""):
         """Registra um novo listener (stream) para um summoner."""
+        import time
         async with self._lock:
             if summoner_name not in self._listeners:
                 self._listeners[summoner_name] = set()
             self._listeners[summoner_name].add(queue)
+            
+            # Armazena metadados da sessão
+            self._session_metadata[summoner_name] = {
+                "custom_session_id": custom_session_id,
+                "connected_at_ms": int(time.time() * 1000),
+                "last_activity_ms": int(time.time() * 1000),
+            }
             
         logger.info(f"gRPC Listener registered for {summoner_name}")
 
@@ -73,7 +83,10 @@ class GrpcEventEmitter:
             
             # Game
             "game.started", "game.ended", "game.stats_update", "game.lp_update",
-            "game.loading"
+            "game.loading",
+            
+            # LCU
+            "lcu.request", "lcu.connected", "lcu.disconnected"
         ]
         
         for event_type in events:
@@ -133,10 +146,29 @@ class GrpcEventEmitter:
         )
         
         async with self._lock:
+            import time
             for summoner in recipients:
                 if summoner in self._listeners:
+                    # Atualiza última atividade
+                    if summoner in self._session_metadata:
+                        self._session_metadata[summoner]["last_activity_ms"] = int(time.time() * 1000)
+                    
                     for queue in self._listeners[summoner]:
                         await queue.put(gateway_event)
+    
+    def get_active_sessions(self) -> list[dict]:
+        """Retorna lista de sessões ativas."""
+        import time
+        sessions = []
+        for summoner_name, metadata in self._session_metadata.items():
+            if summoner_name in self._listeners and self._listeners[summoner_name]:
+                sessions.append({
+                    "summoner_name": summoner_name,
+                    "custom_session_id": metadata.get("custom_session_id"),
+                    "connected_at_ms": metadata.get("connected_at_ms", int(time.time() * 1000)),
+                    "last_activity_ms": metadata.get("last_activity_ms", int(time.time() * 1000)),
+                })
+        return sessions
 
 # Singleton
 grpc_event_emitter = GrpcEventEmitter()

@@ -25,7 +25,7 @@ _sym_db = _symbol_database.Default()
 from lol_fazenda.gateway.v1 import gateway_pb2 as lol__fazenda_dot_gateway_dot_v1_dot_gateway__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n$lol_fazenda/gateway/v1/session.proto\x12\x16lol_fazenda.gateway.v1\x1a$lol_fazenda/gateway/v1/gateway.proto\"e\n\x16OpenEventStreamRequest\x12\x15\n\rsummoner_name\x18\x01 \x01(\t\x12\x1e\n\x11\x63ustom_session_id\x18\x02 \x01(\tH\x00\x88\x01\x01\x42\x14\n\x12_custom_session_id\"(\n\x10HeartbeatRequest\x12\x14\n\x0ctimestamp_ms\x18\x01 \x01(\x03\">\n\x11HeartbeatResponse\x12\x1b\n\x13server_timestamp_ms\x18\x01 \x01(\x03\x12\x0c\n\x04pong\x18\x02 \x01(\x08\">\n\x16\x43onfirmIdentityRequest\x12\x15\n\rsummoner_name\x18\x01 \x01(\t\x12\r\n\x05token\x18\x02 \x01(\t\";\n\x17\x43onfirmIdentityResponse\x12\x0f\n\x07success\x18\x01 \x01(\x08\x12\x0f\n\x07message\x18\x02 \x01(\t2\xd1\x02\n\x0eSessionService\x12i\n\x0fOpenEventStream\x12..lol_fazenda.gateway.v1.OpenEventStreamRequest\x1a$.lol_fazenda.gateway.v1.GatewayEvent0\x01\x12`\n\tHeartbeat\x12(.lol_fazenda.gateway.v1.HeartbeatRequest\x1a).lol_fazenda.gateway.v1.HeartbeatResponse\x12r\n\x0f\x43onfirmIdentity\x12..lol_fazenda.gateway.v1.ConfirmIdentityRequest\x1a/.lol_fazenda.gateway.v1.ConfirmIdentityResponseBH\n\x1e\x62r.lol.fazenda.grpc.gateway.v1Z&github.com/lol-fazenda/grpc/gateway/v1b\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n$lol_fazenda/gateway/v1/session.proto\x12\x16lol_fazenda.gateway.v1\x1a$lol_fazenda/gateway/v1/gateway.proto\"e\n\x16OpenEventStreamRequest\x12\x15\n\rsummoner_name\x18\x01 \x01(\t\x12\x1e\n\x11\x63ustom_session_id\x18\x02 \x01(\tH\x00\x88\x01\x01\x42\x14\n\x12_custom_session_id\"(\n\x10HeartbeatRequest\x12\x14\n\x0ctimestamp_ms\x18\x01 \x01(\x03\">\n\x11HeartbeatResponse\x12\x1b\n\x13server_timestamp_ms\x18\x01 \x01(\x03\x12\x0c\n\x04pong\x18\x02 \x01(\x08\">\n\x16\x43onfirmIdentityRequest\x12\x15\n\rsummoner_name\x18\x01 \x01(\t\x12\r\n\x05token\x18\x02 \x01(\t\";\n\x17\x43onfirmIdentityResponse\x12\x0f\n\x07success\x18\x01 \x01(\x08\x12\x0f\n\x07message\x18\x02 \x01(\t\"\x1a\n\x18GetActiveSessionsRequest\"g\n\x19GetActiveSessionsResponse\x12\x35\n\x08sessions\x18\x01 \x03(\x0b\x32#.lol_fazenda.gateway.v1.SessionInfo\x12\x13\n\x0btotal_count\x18\x02 \x01(\x05\"\x8d\x01\n\x0bSessionInfo\x12\x15\n\rsummoner_name\x18\x01 \x01(\t\x12\x1e\n\x11\x63ustom_session_id\x18\x02 \x01(\tH\x00\x88\x01\x01\x12\x17\n\x0f\x63onnected_at_ms\x18\x03 \x01(\x03\x12\x18\n\x10last_activity_ms\x18\x04 \x01(\x03\x42\x14\n\x12_custom_session_id2\xcb\x03\n\x0eSessionService\x12i\n\x0fOpenEventStream\x12..lol_fazenda.gateway.v1.OpenEventStreamRequest\x1a$.lol_fazenda.gateway.v1.GatewayEvent0\x01\x12`\n\tHeartbeat\x12(.lol_fazenda.gateway.v1.HeartbeatRequest\x1a).lol_fazenda.gateway.v1.HeartbeatResponse\x12r\n\x0f\x43onfirmIdentity\x12..lol_fazenda.gateway.v1.ConfirmIdentityRequest\x1a/.lol_fazenda.gateway.v1.ConfirmIdentityResponse\x12x\n\x11GetActiveSessions\x12\x30.lol_fazenda.gateway.v1.GetActiveSessionsRequest\x1a\x31.lol_fazenda.gateway.v1.GetActiveSessionsResponseBH\n\x1e\x62r.lol.fazenda.grpc.gateway.v1Z&github.com/lol-fazenda/grpc/gateway/v1b\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -43,6 +43,12 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_CONFIRMIDENTITYREQUEST']._serialized_end=373
   _globals['_CONFIRMIDENTITYRESPONSE']._serialized_start=375
   _globals['_CONFIRMIDENTITYRESPONSE']._serialized_end=434
-  _globals['_SESSIONSERVICE']._serialized_start=437
-  _globals['_SESSIONSERVICE']._serialized_end=774
+  _globals['_GETACTIVESESSIONSREQUEST']._serialized_start=436
+  _globals['_GETACTIVESESSIONSREQUEST']._serialized_end=462
+  _globals['_GETACTIVESESSIONSRESPONSE']._serialized_start=464
+  _globals['_GETACTIVESESSIONSRESPONSE']._serialized_end=567
+  _globals['_SESSIONINFO']._serialized_start=570
+  _globals['_SESSIONINFO']._serialized_end=711
+  _globals['_SESSIONSERVICE']._serialized_start=714
+  _globals['_SESSIONSERVICE']._serialized_end=1173
 # @@protoc_insertion_point(module_scope)

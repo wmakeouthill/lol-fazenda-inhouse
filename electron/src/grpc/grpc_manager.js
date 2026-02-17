@@ -32,7 +32,8 @@ class GrpcManager {
         path.join(this.protoBaseDir, 'match.proto'),
         path.join(this.protoBaseDir, 'draft.proto'),
         path.join(this.protoBaseDir, 'game.proto'),
-        path.join(this.protoBaseDir, 'discord.proto')
+        path.join(this.protoBaseDir, 'discord.proto'),
+        path.join(this.protoBaseDir, 'lcu.proto')
       ];
 
       this.definitions = protoLoader.loadSync(protoFiles, {
@@ -95,6 +96,12 @@ class GrpcManager {
 
     const DiscordService = this.protoDescriptor.lol_fazenda.gateway.v1.DiscordService;
     this.discordClient = new DiscordService(
+      this.backendUrl,
+      grpc.credentials.createInsecure()
+    );
+
+    const LcuProxyService = this.protoDescriptor.lol_fazenda.gateway.v1.LcuProxyService;
+    this.lcuClient = new LcuProxyService(
       this.backendUrl,
       grpc.credentials.createInsecure()
     );
@@ -489,6 +496,45 @@ class GrpcManager {
       const request = {};
 
       this.discordClient.GetVoiceChannels(request, (error, response) => {
+        if (error) return reject(error);
+        resolve(response);
+      });
+    });
+  }
+
+  // === LCU Proxy Service Methods ===
+
+  sendLcuResponse(method, endpoint, bodyJson) {
+    return new Promise((resolve, reject) => {
+      if (!this.lcuClient) return reject(new Error("LCU Client not initialized"));
+
+      // O proto LcuRequest tem: method, endpoint, body_json
+      // Mas na prática, quando o Electron recebe lcu_request do stream,
+      // ele executa e responde. O método Request pode ser usado para enviar
+      // requisições LCU do Electron para o backend processar.
+      // Por enquanto, deixamos vazio pois o fluxo atual é via eventos no stream.
+      const request = {
+        method: method || "GET",
+        endpoint: endpoint || "",
+        body_json: bodyJson ? JSON.stringify(bodyJson) : ""
+      };
+
+      this.lcuClient.Request(request, (error, response) => {
+        if (error) return reject(error);
+        resolve(response);
+      });
+    });
+  }
+
+  // === Session Service Additional Methods ===
+
+  getActiveSessions() {
+    return new Promise((resolve, reject) => {
+      if (!this.client) return reject(new Error("Session Client not initialized"));
+
+      const request = {};
+
+      this.client.GetActiveSessions(request, (error, response) => {
         if (error) return reject(error);
         resolve(response);
       });

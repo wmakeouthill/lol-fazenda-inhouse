@@ -50,6 +50,11 @@ class SessionServiceStub(object):
                 request_serializer=lol__fazenda_dot_gateway_dot_v1_dot_session__pb2.ConfirmIdentityRequest.SerializeToString,
                 response_deserializer=lol__fazenda_dot_gateway_dot_v1_dot_session__pb2.ConfirmIdentityResponse.FromString,
                 _registered_method=True)
+        self.GetActiveSessions = channel.unary_unary(
+                '/lol_fazenda.gateway.v1.SessionService/GetActiveSessions',
+                request_serializer=lol__fazenda_dot_gateway_dot_v1_dot_session__pb2.GetActiveSessionsRequest.SerializeToString,
+                response_deserializer=lol__fazenda_dot_gateway_dot_v1_dot_session__pb2.GetActiveSessionsResponse.FromString,
+                _registered_method=True)
 
 
 class SessionServiceServicer(object):
@@ -76,6 +81,13 @@ class SessionServiceServicer(object):
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def GetActiveSessions(self, request, context):
+        """Lista sessões ativas (conexões gRPC)
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
 
 def add_SessionServiceServicer_to_server(servicer, server):
     rpc_method_handlers = {
@@ -93,6 +105,11 @@ def add_SessionServiceServicer_to_server(servicer, server):
                     servicer.ConfirmIdentity,
                     request_deserializer=lol__fazenda_dot_gateway_dot_v1_dot_session__pb2.ConfirmIdentityRequest.FromString,
                     response_serializer=lol__fazenda_dot_gateway_dot_v1_dot_session__pb2.ConfirmIdentityResponse.SerializeToString,
+            ),
+            'GetActiveSessions': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetActiveSessions,
+                    request_deserializer=lol__fazenda_dot_gateway_dot_v1_dot_session__pb2.GetActiveSessionsRequest.FromString,
+                    response_serializer=lol__fazenda_dot_gateway_dot_v1_dot_session__pb2.GetActiveSessionsResponse.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
@@ -176,6 +193,33 @@ class SessionService(object):
             '/lol_fazenda.gateway.v1.SessionService/ConfirmIdentity',
             lol__fazenda_dot_gateway_dot_v1_dot_session__pb2.ConfirmIdentityRequest.SerializeToString,
             lol__fazenda_dot_gateway_dot_v1_dot_session__pb2.ConfirmIdentityResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def GetActiveSessions(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/lol_fazenda.gateway.v1.SessionService/GetActiveSessions',
+            lol__fazenda_dot_gateway_dot_v1_dot_session__pb2.GetActiveSessionsRequest.SerializeToString,
+            lol__fazenda_dot_gateway_dot_v1_dot_session__pb2.GetActiveSessionsResponse.FromString,
             options,
             channel_credentials,
             insecure,

@@ -28,6 +28,7 @@ try:
     from app.interfaces.grpc.servicers.draft_servicer import DraftServicer
     from app.interfaces.grpc.servicers.game_servicer import GameServicer
     from app.interfaces.grpc.servicers.discord_servicer import DiscordServicer
+    from app.interfaces.grpc.servicers.lcu_servicer import LcuProxyServicer
 except ImportError:
     # This might happen during initial setup before compilation
     pass
@@ -71,6 +72,10 @@ class GrpcServer:
             # Discord Service (Fase 4)
             discord_servicer = DiscordServicer()
             discord_pb2_grpc.add_DiscordServiceServicer_to_server(discord_servicer, self._server)
+            
+            # LCU Proxy Service (Fase 5)
+            lcu_servicer = LcuProxyServicer()
+            lcu_pb2_grpc.add_LcuProxyServiceServicer_to_server(lcu_servicer, self._server)
             
         except NameError:
             logger.warning("gRPC Generated classes not found. Did you run compile_protos.py?")

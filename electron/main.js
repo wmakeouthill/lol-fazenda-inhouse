@@ -1347,23 +1347,42 @@ async function handleLcuRequestMessage(json) {
     safeLog("ws gateway calling performLcuRequest for", json.path);
     const result = await performLcuRequest(
       json.method || "GET",
-      json.path,
-      json.body
+      json.path || json.endpoint,
+      json.body || json.body_json
     );
     safeLog(
       "ws gateway performLcuRequest success for",
-      json.path,
+      json.path || json.endpoint,
       "result type:",
       typeof result
     );
+    
+    // Por enquanto, respostas LCU continuam via WebSocket/eventos
+    // O método Request do LcuProxyService pode ser usado no futuro para outros propósitos
     const resp = { type: "lcu_response", id: json.id, status: 200, body: result };
-    wsClient.send(JSON.stringify(resp));
-    safeLog("ws gateway sent lcu_response for", json.id);
+    if (wsClient && wsClient.readyState === WebSocket.OPEN) {
+      wsClient.send(JSON.stringify(resp));
+      safeLog("ws gateway sent lcu_response for", json.id);
+    } else {
+      // Usar WebSocket como fallback
+      const resp = { type: "lcu_response", id: json.id, status: 200, body: result };
+      if (wsClient && wsClient.readyState === WebSocket.OPEN) {
+        wsClient.send(JSON.stringify(resp));
+        safeLog("ws gateway sent lcu_response for", json.id);
+      }
+    }
   } catch (err) {
     safeLog("lcu_request handler error", String(err));
+    
+    // Por enquanto, respostas LCU continuam via WebSocket/eventos
     const resp = { type: "lcu_response", id: json.id, status: 500, error: String(err) };
-    wsClient.send(JSON.stringify(resp));
-    safeLog("ws gateway sent lcu_response error for", json.id);
+    if (wsClient && wsClient.readyState === WebSocket.OPEN) {
+      const resp = { type: "lcu_response", id: json.id, status: 500, error: String(err) };
+      if (wsClient && wsClient.readyState === WebSocket.OPEN) {
+        wsClient.send(JSON.stringify(resp));
+        safeLog("ws gateway sent lcu_response error for", json.id);
+      }
+    }
   }
 }
 
