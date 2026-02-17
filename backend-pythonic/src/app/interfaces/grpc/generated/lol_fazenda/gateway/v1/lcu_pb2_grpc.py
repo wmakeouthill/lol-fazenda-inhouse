@@ -39,6 +39,11 @@ class LcuProxyServiceStub(object):
                 request_serializer=lol__fazenda_dot_gateway_dot_v1_dot_lcu__pb2.LcuRequest.SerializeToString,
                 response_deserializer=lol__fazenda_dot_gateway_dot_v1_dot_lcu__pb2.LcuResponse.FromString,
                 _registered_method=True)
+        self.SendLcuResponse = channel.unary_unary(
+                '/lol_fazenda.gateway.v1.LcuProxyService/SendLcuResponse',
+                request_serializer=lol__fazenda_dot_gateway_dot_v1_dot_lcu__pb2.SendLcuResponseRequest.SerializeToString,
+                response_deserializer=lol__fazenda_dot_gateway_dot_v1_dot_lcu__pb2.SendLcuResponseResponse.FromString,
+                _registered_method=True)
 
 
 class LcuProxyServiceServicer(object):
@@ -51,6 +56,13 @@ class LcuProxyServiceServicer(object):
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def SendLcuResponse(self, request, context):
+        """Electron envia a resposta de uma requisição LCU solicitada via evento no stream
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
 
 def add_LcuProxyServiceServicer_to_server(servicer, server):
     rpc_method_handlers = {
@@ -58,6 +70,11 @@ def add_LcuProxyServiceServicer_to_server(servicer, server):
                     servicer.Request,
                     request_deserializer=lol__fazenda_dot_gateway_dot_v1_dot_lcu__pb2.LcuRequest.FromString,
                     response_serializer=lol__fazenda_dot_gateway_dot_v1_dot_lcu__pb2.LcuResponse.SerializeToString,
+            ),
+            'SendLcuResponse': grpc.unary_unary_rpc_method_handler(
+                    servicer.SendLcuResponse,
+                    request_deserializer=lol__fazenda_dot_gateway_dot_v1_dot_lcu__pb2.SendLcuResponseRequest.FromString,
+                    response_serializer=lol__fazenda_dot_gateway_dot_v1_dot_lcu__pb2.SendLcuResponseResponse.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
@@ -87,6 +104,33 @@ class LcuProxyService(object):
             '/lol_fazenda.gateway.v1.LcuProxyService/Request',
             lol__fazenda_dot_gateway_dot_v1_dot_lcu__pb2.LcuRequest.SerializeToString,
             lol__fazenda_dot_gateway_dot_v1_dot_lcu__pb2.LcuResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def SendLcuResponse(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/lol_fazenda.gateway.v1.LcuProxyService/SendLcuResponse',
+            lol__fazenda_dot_gateway_dot_v1_dot_lcu__pb2.SendLcuResponseRequest.SerializeToString,
+            lol__fazenda_dot_gateway_dot_v1_dot_lcu__pb2.SendLcuResponseResponse.FromString,
             options,
             channel_credentials,
             insecure,

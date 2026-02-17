@@ -3,11 +3,11 @@ Main FastAPI Application
 
 Ponto de entrada da aplicação. Configura:
 - Routers (endpoints REST)
-- WebSocket handlers
 - Exception handlers
 - Middleware (CORS, logging)
 - Eventos de startup/shutdown
 - Background tasks
+- gRPC (eventos em tempo real; WebSocket desativado na Fase 7)
 """
 
 from contextlib import asynccontextmanager
@@ -56,8 +56,6 @@ from app.interfaces.api.v1.routers import (
     riot_router,
 )
 from app.interfaces.api.exception_handlers import setup_exception_handlers
-from app.interfaces.websocket.connection_manager import ws_manager
-from app.interfaces.websocket.event_bridge import register_realtime_event_bridges
 
 
 def _setup_file_logging() -> None:
@@ -88,7 +86,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     
     Shutdown:
     - Parar background tasks
-    - Fechar conexões WebSocket
+    - Parar servidor gRPC
     - Limpar recursos
     """
     # === STARTUP ===
@@ -120,7 +118,8 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     draft_service = get_draft_service()
     monitoring_service = get_game_monitoring_service()
 
-    register_realtime_event_bridges()
+    # WebSocket/event_bridge desativado: eventos em tempo real apenas via gRPC (Fase 7)
+    # register_realtime_event_bridges()
 
     # task_manager.register(QueueBroadcastTask())
     # task_manager.register(MatchmakingOrchestratorTask())  # ← NOVO: Matchmaking automático
@@ -159,9 +158,6 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     
     # Para auto-refresh de campeões
     # champion_service.stop_auto_refresh()
-    
-    # Fechar todas as conexões WebSocket
-    await ws_manager.disconnect_all()
     
     # Parar servidor gRPC
     await stop_grpc_server()
@@ -274,33 +270,9 @@ def create_app() -> FastAPI:
     app.include_router(logs_router, prefix=api_prefix, tags=["Logs"])
     app.include_router(sync_router, prefix=api_prefix, tags=["Sync"])
     
-    # === WEBSOCKET ===
-    from starlette.websockets import WebSocket as StarletteWebSocket
-    
-    @app.websocket("/ws")
-    async def websocket_endpoint(websocket: StarletteWebSocket):
-        """Endpoint principal de WebSocket."""
-        print(f"🔌 WebSocket handler /ws chamado! Headers: {dict(websocket.headers)}")
-        # Aceita conexão IMEDIATAMENTE antes de qualquer validação
-        await websocket.accept()
-        print("✅ WebSocket /ws aceito!")
-        try:
-            await ws_manager.handle_connection_after_accept(websocket)
-        except Exception as e:
-            print(f"❌ WebSocket error: {e}")
-    
-    @app.websocket("/api/ws")
-    async def websocket_endpoint_api(websocket: StarletteWebSocket):
-        """Endpoint alternativo de WebSocket (compatibilidade)."""
-        print(f"🔌 WebSocket handler /api/ws chamado! Headers: {dict(websocket.headers)}")
-        # Aceita conexão IMEDIATAMENTE antes de qualquer validação
-        await websocket.accept()
-        print("✅ WebSocket /api/ws aceito!")
-        try:
-            await ws_manager.handle_connection_after_accept(websocket)
-        except Exception as e:
-            print(f"❌ WebSocket error: {e}")
-    
+    # WebSocket desativado (Fase 7): toda comunicação em tempo real via gRPC.
+    # Endpoints /ws e /api/ws removidos.
+
     return app
 
 

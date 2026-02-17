@@ -23,3 +23,21 @@ class LcuResponse(_message.Message):
     body_json: str
     error_message: str
     def __init__(self, status_code: _Optional[int] = ..., body_json: _Optional[str] = ..., error_message: _Optional[str] = ...) -> None: ...
+
+class SendLcuResponseRequest(_message.Message):
+    __slots__ = ("request_id", "status_code", "body_json", "error_message")
+    REQUEST_ID_FIELD_NUMBER: _ClassVar[int]
+    STATUS_CODE_FIELD_NUMBER: _ClassVar[int]
+    BODY_JSON_FIELD_NUMBER: _ClassVar[int]
+    ERROR_MESSAGE_FIELD_NUMBER: _ClassVar[int]
+    request_id: str
+    status_code: int
+    body_json: str
+    error_message: str
+    def __init__(self, request_id: _Optional[str] = ..., status_code: _Optional[int] = ..., body_json: _Optional[str] = ..., error_message: _Optional[str] = ...) -> None: ...
+
+class SendLcuResponseResponse(_message.Message):
+    __slots__ = ("received",)
+    RECEIVED_FIELD_NUMBER: _ClassVar[int]
+    received: bool
+    def __init__(self, received: bool = ...) -> None: ...

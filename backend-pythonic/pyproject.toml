@@ -48,7 +48,9 @@ apscheduler = "^3.10.4"
 # gRPC
 grpcio = "^1.60.0"
 grpcio-tools = "^1.60.0"
-protobuf = "^4.25.0"
+# Código gerado atual foi produzido com Protobuf Python Version 6.31.1 (ver *_pb2.py),
+# então o runtime precisa ser >= 6.31.1 para evitar VersionError em ValidateProtobufRuntimeVersion.
+protobuf = "^6.31.1"
 
 [tool.poetry.group.dev.dependencies]
 # Testing

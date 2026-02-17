@@ -119,15 +119,13 @@ export class ApiService {
       protocol: globalThis.window.location.protocol
     });
 
-    // ✅ MELHORADO: Aguardar backend estar pronto antes de conectar WebSocket
+    // ✅ Fase 7 (gRPC-only no Electron):
+    // - Electron usa gRPC/IPC via processo main, NÃO WebSocket direto para o backend.
+    // - Navegador continua usando WebSocket normalmente.
     if (this.isElectron()) {
-      // Em Electron, aguardar um pouco antes de tentar WebSocket
-      console.log('🔄 [ApiService] Aguardando backend estar pronto...');
-      setTimeout(() => {
-        this.waitForBackendAndConnect();
-      }, 3000); // Aguardar 3 segundos
+      console.log('🔄 [ApiService] Modo Electron detectado - WebSocket desativado (gRPC-only).');
     } else {
-      // Em modo web, conectar imediatamente
+      // Em modo web, conectar imediatamente via WebSocket
       this.connectWebSocket();
     }
 
@@ -229,16 +227,19 @@ export class ApiService {
     this._currentSummonerName = summonerName;
     console.log('🆔 [ApiService] SummonerName definido para requisições HTTP:', summonerName);
 
-    const desiredWsSummoner = this.getSummonerNameForWebSocket();
-    if (desiredWsSummoner && desiredWsSummoner !== this._wsSummonerName) {
-      try {
-        if (this.webSocket && (this.webSocket.readyState === WebSocket.OPEN || this.webSocket.readyState === WebSocket.CONNECTING)) {
-          console.log('🔄 [WebSocket] Summoner atualizado, reconectando...');
-          this.webSocket.close();
-        } else {
-          this.connectWebSocket();
-        }
-      } catch { }
+    // Em modo navegador, ainda podemos querer reabrir o WebSocket com novo summoner.
+    if (!this.isElectron()) {
+      const desiredWsSummoner = this.getSummonerNameForWebSocket();
+      if (desiredWsSummoner && desiredWsSummoner !== this._wsSummonerName) {
+        try {
+          if (this.webSocket && (this.webSocket.readyState === WebSocket.OPEN || this.webSocket.readyState === WebSocket.CONNECTING)) {
+            console.log('🔄 [WebSocket] Summoner atualizado, reconectando...');
+            this.webSocket.close();
+          } else {
+            this.connectWebSocket();
+          }
+        } catch { }
+      }
     }
   }
 
@@ -1731,6 +1732,14 @@ export class ApiService {
   }
 
   onWebSocketReady(): Observable<boolean> {
+    // ✅ Fase 7: no Electron, não esperamos mais WebSocket (backend usa gRPC/IPC).
+    if (this.isElectron()) {
+      return new Observable<boolean>(observer => {
+        observer.next(true);
+        observer.complete();
+      });
+    }
+
     return new Observable<boolean>(observer => {
       const maxWaitTime = 15000;
       const checkInterval = 100;
@@ -1753,6 +1762,12 @@ export class ApiService {
   }
 
   private connectWebSocket(): void {
+    // ✅ Fase 7: no Electron, WebSocket direto com backend está desativado.
+    if (this.isElectron()) {
+      console.log('🛑 [WebSocket] Modo Electron - connectWebSocket ignorado (gRPC-only).');
+      return;
+    }
+
     // Avoid attempts if we purposely closed the socket
     if (this.wsManualClose) {
       console.log('🛑 [WebSocket] Conexão manualmente fechada, não reconectando');
@@ -1875,6 +1890,11 @@ export class ApiService {
   }
 
   sendWebSocketMessage(message: any): void {
+    // ✅ Fase 7: no Electron, mensagens em tempo real vão via gRPC/IPC, não WebSocket.
+    if (this.isElectron()) {
+      console.log('ℹ️ [WebSocket] Modo Electron - sendWebSocketMessage ignorado (gRPC-only).', (message as any)?.type || message);
+      return;
+    }
     try {
       const payload = typeof message === 'string' ? message : JSON.stringify(message);
       if (this.webSocket && this.webSocket.readyState === WebSocket.OPEN) {
@@ -1889,6 +1909,12 @@ export class ApiService {
   }
 
   connect(): Observable<any> {
+    // Em Electron, o canal em tempo real é gRPC/IPC; não abrir WebSocket.
+    if (this.isElectron()) {
+      console.log('ℹ️ [WebSocket] Modo Electron - connect() chamado, mas WebSocket está desativado (gRPC-only).');
+      return this.onWebSocketMessage();
+    }
+
     if (!this.isWebSocketConnected()) this.connectWebSocket();
     return this.onWebSocketMessage();
   }

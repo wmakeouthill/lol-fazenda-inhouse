@@ -24,7 +24,7 @@ _sym_db = _symbol_database.Default()
 
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n lol_fazenda/gateway/v1/lcu.proto\x12\x16lol_fazenda.gateway.v1\"A\n\nLcuRequest\x12\x0e\n\x06method\x18\x01 \x01(\t\x12\x10\n\x08\x65ndpoint\x18\x02 \x01(\t\x12\x11\n\tbody_json\x18\x03 \x01(\t\"L\n\x0bLcuResponse\x12\x13\n\x0bstatus_code\x18\x01 \x01(\x05\x12\x11\n\tbody_json\x18\x02 \x01(\t\x12\x15\n\rerror_message\x18\x03 \x01(\t2e\n\x0fLcuProxyService\x12R\n\x07Request\x12\".lol_fazenda.gateway.v1.LcuRequest\x1a#.lol_fazenda.gateway.v1.LcuResponseBH\n\x1e\x62r.lol.fazenda.grpc.gateway.v1Z&github.com/lol-fazenda/grpc/gateway/v1b\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n lol_fazenda/gateway/v1/lcu.proto\x12\x16lol_fazenda.gateway.v1\"A\n\nLcuRequest\x12\x0e\n\x06method\x18\x01 \x01(\t\x12\x10\n\x08\x65ndpoint\x18\x02 \x01(\t\x12\x11\n\tbody_json\x18\x03 \x01(\t\"L\n\x0bLcuResponse\x12\x13\n\x0bstatus_code\x18\x01 \x01(\x05\x12\x11\n\tbody_json\x18\x02 \x01(\t\x12\x15\n\rerror_message\x18\x03 \x01(\t\"k\n\x16SendLcuResponseRequest\x12\x12\n\nrequest_id\x18\x01 \x01(\t\x12\x13\n\x0bstatus_code\x18\x02 \x01(\x05\x12\x11\n\tbody_json\x18\x03 \x01(\t\x12\x15\n\rerror_message\x18\x04 \x01(\t\"+\n\x17SendLcuResponseResponse\x12\x10\n\x08received\x18\x01 \x01(\x08\x32\xd9\x01\n\x0fLcuProxyService\x12R\n\x07Request\x12\".lol_fazenda.gateway.v1.LcuRequest\x1a#.lol_fazenda.gateway.v1.LcuResponse\x12r\n\x0fSendLcuResponse\x12..lol_fazenda.gateway.v1.SendLcuResponseRequest\x1a/.lol_fazenda.gateway.v1.SendLcuResponseResponseBH\n\x1e\x62r.lol.fazenda.grpc.gateway.v1Z&github.com/lol-fazenda/grpc/gateway/v1b\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -36,6 +36,10 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_LCUREQUEST']._serialized_end=125
   _globals['_LCURESPONSE']._serialized_start=127
   _globals['_LCURESPONSE']._serialized_end=203
-  _globals['_LCUPROXYSERVICE']._serialized_start=205
-  _globals['_LCUPROXYSERVICE']._serialized_end=306
+  _globals['_SENDLCURESPONSEREQUEST']._serialized_start=205
+  _globals['_SENDLCURESPONSEREQUEST']._serialized_end=312
+  _globals['_SENDLCURESPONSERESPONSE']._serialized_start=314
+  _globals['_SENDLCURESPONSERESPONSE']._serialized_end=357
+  _globals['_LCUPROXYSERVICE']._serialized_start=360
+  _globals['_LCUPROXYSERVICE']._serialized_end=577
 # @@protoc_insertion_point(module_scope)

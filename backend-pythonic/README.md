@@ -131,7 +131,7 @@ poetry run alembic downgrade -1
 | `/api/queue/leave` | POST | Sair da fila |
 | `/api/player/{name}` | GET | Dados do jogador |
 | `/api/match/{id}` | GET | Dados da partida |
-| `/ws` | WebSocket | Conexão real-time |
+| gRPC :50052 | gRPC | Eventos em tempo real e ações (WebSocket desativado – Fase 7) |
 
 ## 🔐 Autenticação
 

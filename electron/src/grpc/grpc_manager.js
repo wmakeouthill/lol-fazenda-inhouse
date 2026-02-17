@@ -504,22 +504,20 @@ class GrpcManager {
 
   // === LCU Proxy Service Methods ===
 
-  sendLcuResponse(method, endpoint, bodyJson) {
+  /**
+   * Envia a resposta de uma requisição LCU (solicitada via evento lcu_request no stream).
+   * requestId = id do evento; statusCode/bodyJson/errorMessage = resultado da execução local.
+   */
+  sendLcuResponseToBackend(requestId, statusCode, bodyJson, errorMessage) {
     return new Promise((resolve, reject) => {
       if (!this.lcuClient) return reject(new Error("LCU Client not initialized"));
-
-      // O proto LcuRequest tem: method, endpoint, body_json
-      // Mas na prática, quando o Electron recebe lcu_request do stream,
-      // ele executa e responde. O método Request pode ser usado para enviar
-      // requisições LCU do Electron para o backend processar.
-      // Por enquanto, deixamos vazio pois o fluxo atual é via eventos no stream.
       const request = {
-        method: method || "GET",
-        endpoint: endpoint || "",
-        body_json: bodyJson ? JSON.stringify(bodyJson) : ""
+        request_id: String(requestId || ""),
+        status_code: Number(statusCode) || 200,
+        body_json: typeof bodyJson === "string" ? bodyJson : JSON.stringify(bodyJson || {}),
+        error_message: String(errorMessage || "")
       };
-
-      this.lcuClient.Request(request, (error, response) => {
+      this.lcuClient.SendLcuResponse(request, (error, response) => {
         if (error) return reject(error);
         resolve(response);
       });

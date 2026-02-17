@@ -15,6 +15,7 @@ sys.path.append(str(generated_dir))
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
+
 async def verify_grpc():
     print("🚀 Verificando servidor gRPC...")
     
@@ -35,16 +36,17 @@ async def verify_grpc():
     try:
         print("🔧 Testando instanciação do SessionServicer...")
         from app.interfaces.grpc.servicers.session_servicer import SessionServicer
-        servicer = SessionServicer()
+
+        _servicer = SessionServicer()
         print("✅ SessionServicer instanciado com sucesso!")
-    except Exception as e:
+    except Exception as e:  # pylint: disable=broad-except
         print(f"❌ Falha ao instanciar servicer: {e}")
         return
 
     # 3. Teste de conexão real (Client)
     # Requer que o servidor esteja rodando.
     # Vamos tentar conectar na porta padrão.
-    import grpc
+    import grpc  # type: ignore[import-untyped]
     
     port = 50052
     addr = f"localhost:{port}"

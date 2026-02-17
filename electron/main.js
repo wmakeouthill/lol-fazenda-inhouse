@@ -673,27 +673,62 @@ async function handleProactiveLcuStatus(info) {
   }
 }
 
-async function startWebSocketGateway(backendBase) {
-  console.log("[electron] === startWebSocketGateway CHAMADO ===");
-  console.log("[electron] backendBase:", backendBase);
+// ✅ Fase 7: Mapeamento de eventos gRPC → handlers (usado pelo stream)
+const GRPC_EVENT_MAPPING = {
+  "queue.queue_update": "queue_update",
+  "queue.player_joined": "player_joined_queue",
+  "queue.player_left": "player_left_queue",
+  "match.match_found": "match_found",
+  "match.found": "match_found",
+  "match.acceptance_progress": "acceptance_progress",
+  "match.timer": "acceptance_timer",
+  "match.player_accepted": "player_accepted",
+  "match.player_declined": "player_declined",
+  "match.cancelled": "match_cancelled",
+  "draft.starting": "draft_starting",
+  "draft.started": "draft_started",
+  "draft.update": "draft_update",
+  "draft.timer": "draft_timer",
+  "draft.pick": "pick_champion",
+  "draft.ban": "ban_champion",
+  "draft.confirmed": "draft_confirmed",
+  "game.started": "game_started",
+  "game.cancelled": "game_cancelled",
+};
 
-  // Iniciar gRPC Manager
+function startGrpcStreamWhenReady(backendBase) {
+  getPreGeneratedSessionInfo().then((sessionInfo) => {
+    if (!sessionInfo || !sessionInfo.summonerName) return;
+    if (!GrpcManager.isConnected) {
+      setTimeout(() => startGrpcStreamWhenReady(backendBase), 1000);
+      return;
+    }
+    if (GrpcManager.stream) return; // já tem stream ativo
+    console.log("[electron] 🔒 Iniciando gRPC Event Stream para:", sessionInfo.summonerName);
+    GrpcManager.startStream(sessionInfo.summonerName, sessionInfo.customSessionId, (event) => {
+      const mappedType = GRPC_EVENT_MAPPING[event.event_type] || event.event_type;
+      const handler = WEB_SOCKET_HANDLERS.get(mappedType);
+      const json = { type: mappedType, ...event.payload };
+      if (!json.timestamp) json.timestamp = Date.now();
+      if (handler) handler(json);
+      else sendToRenderer("gateway:event", event, null);
+    });
+  });
+}
+
+async function startWebSocketGateway(backendBase) {
+  console.log("[electron] === startWebSocketGateway (gRPC-only) ===");
   try {
     let grpcUrl;
     try {
       const parsed = new URL(backendBase);
       grpcUrl = parsed.hostname + ":50052";
     } catch (e) {
-      // Fallback simple parse if URL is invalid
       grpcUrl = backendBase.replace("http://", "").replace("https://", "").split(":")[0] + ":50052";
     }
-
-    console.log("[electron] Iniciando gRPC Manager em:", grpcUrl);
-    // Ajustar path se estiver rodando do dist ou src
-    // O GrpcManager já lida com proto path relativo
     GrpcManager.init(grpcUrl);
-
-    console.log("[electron] WebSocket gateway desativado (modo gRPC-only).");
+    console.log("[electron] WebSocket desativado (Fase 7). Apenas gRPC.");
+    setTimeout(() => startGrpcStreamWhenReady(backendBase), 1500);
   } catch (err) {
     console.error("[electron] Erro ao iniciar gRPC:", err);
   }
@@ -842,11 +877,9 @@ async function selectLeagueInstallationPath(mainWindow) {
           detail: `Caminho: ${selectedPath}\nLockfile: ${lockfilePath}`,
         });
 
-        if (wsClient && wsClient.readyState === WebSocket.OPEN) {
-          safeLog("🔄 [Electron] Tentando reconectar com novo caminho...");
-          setTimeout(() => {
-            checkLockfileAndConnect();
-          }, 1000);
+        if (GrpcManager.isConnected) {
+          safeLog("🔄 [Electron] Novo caminho configurado - stream pode ser reiniciado.");
+          setTimeout(() => checkLockfileAndConnect(), 1000);
         }
       } else {
         dialog.showErrorBox(
@@ -1357,48 +1390,32 @@ async function handleLcuRequestMessage(json) {
       typeof result
     );
     
-    // Por enquanto, respostas LCU continuam via WebSocket/eventos
-    // O método Request do LcuProxyService pode ser usado no futuro para outros propósitos
-    const resp = { type: "lcu_response", id: json.id, status: 200, body: result };
-    if (wsClient && wsClient.readyState === WebSocket.OPEN) {
-      wsClient.send(JSON.stringify(resp));
-      safeLog("ws gateway sent lcu_response for", json.id);
-    } else {
-      // Usar WebSocket como fallback
-      const resp = { type: "lcu_response", id: json.id, status: 200, body: result };
-      if (wsClient && wsClient.readyState === WebSocket.OPEN) {
-        wsClient.send(JSON.stringify(resp));
-        safeLog("ws gateway sent lcu_response for", json.id);
-      }
-    }
+    // Fase 7: enviar resposta LCU via gRPC
+    const bodyJson = typeof result === "string" ? result : JSON.stringify(result || {});
+    await GrpcManager.sendLcuResponseToBackend(json.id, 200, bodyJson, "");
+    safeLog("lcu_response enviada via gRPC para", json.id);
   } catch (err) {
     safeLog("lcu_request handler error", String(err));
-    
-    // Por enquanto, respostas LCU continuam via WebSocket/eventos
-    const resp = { type: "lcu_response", id: json.id, status: 500, error: String(err) };
-    if (wsClient && wsClient.readyState === WebSocket.OPEN) {
-      const resp = { type: "lcu_response", id: json.id, status: 500, error: String(err) };
-      if (wsClient && wsClient.readyState === WebSocket.OPEN) {
-        wsClient.send(JSON.stringify(resp));
-        safeLog("ws gateway sent lcu_response error for", json.id);
-      }
-    }
+    await GrpcManager.sendLcuResponseToBackend(
+      json.id,
+      500,
+      "{}",
+      String(err)
+    ).catch((e) => safeLog("sendLcuResponseToBackend error", e));
   }
 }
 
 async function handleDiscordRequestMessage(json) {
+  if (!wsClient || wsClient.readyState !== WebSocket.OPEN) {
+    safeLog("discord_request ignorado (gRPC-only)");
+    return;
+  }
   safeLog("ws gateway received discord_request", json.id, json.method, json.path);
   try {
     const result = await performDiscordRequest(
       json.method || "GET",
       json.path,
       json.body
-    );
-    safeLog(
-      "ws gateway performDiscordRequest success for",
-      json.path,
-      "result type:",
-      typeof result
     );
     const resp = {
       type: "discord_response",
@@ -1410,23 +1427,25 @@ async function handleDiscordRequestMessage(json) {
     safeLog("ws gateway sent discord_response for", json.id);
   } catch (err) {
     safeLog("discord_request handler error", String(err));
-    const resp = {
-      type: "discord_response",
-      id: json.id,
-      status: 500,
-      error: String(err),
-    };
-    wsClient.send(JSON.stringify(resp));
-    safeLog("ws gateway sent discord_response error for", json.id);
+    wsClient.send(
+      JSON.stringify({
+        type: "discord_response",
+        id: json.id,
+        status: 500,
+        error: String(err),
+      })
+    );
   }
 }
 
 async function handleDiscordStatusMessage() {
-  safeLog("ws gateway received get_discord_status");
+  if (!wsClient || wsClient.readyState !== WebSocket.OPEN) {
+    safeLog("get_discord_status ignorado (gRPC-only)");
+    return;
+  }
   try {
     const status = await getDiscordStatus();
     wsClient.send(JSON.stringify({ type: "discord_status", data: status }));
-    safeLog("ws gateway sent discord_status");
   } catch (err) {
     safeLog("get_discord_status error", String(err));
     wsClient.send(
@@ -1439,11 +1458,13 @@ async function handleDiscordStatusMessage() {
 }
 
 async function handleDiscordUsersOnlineMessage() {
-  safeLog("ws gateway received get_discord_users_online");
+  if (!wsClient || wsClient.readyState !== WebSocket.OPEN) {
+    safeLog("get_discord_users_online ignorado (gRPC-only)");
+    return;
+  }
   try {
     const users = await getDiscordUsersOnline();
     wsClient.send(JSON.stringify({ type: "discord_users_online", users }));
-    safeLog("ws gateway sent discord_users_online", users.length, "users");
   } catch (err) {
     safeLog("get_discord_users_online error", String(err));
     wsClient.send(
@@ -1458,51 +1479,24 @@ async function handleDiscordUsersOnlineMessage() {
 
 async function handleConfirmIdentityMessage(json, isCritical) {
   const logPrefix = isCritical
-    ? "ws gateway received confirm_identity_critical - ação crítica:"
-    : "ws gateway received confirm_identity";
-  if (isCritical) {
-    safeLog(logPrefix, json.actionType);
-  } else {
-    safeLog(logPrefix);
-  }
+    ? "confirm_identity_critical:"
+    : "confirm_identity:";
+  safeLog(logPrefix, isCritical ? json.actionType : "");
 
   try {
     const summoner = await performLcuRequest(
       "GET",
       "/lol-summoner/v1/current-summoner"
     );
-    const response = {
-      type: isCritical ? "identity_confirmed_critical" : "identity_confirmed",
-      requestId: json.id,
-      summonerName: `${summoner.gameName}#${summoner.tagLine}`,
-      puuid: summoner.puuid,
-      summonerId: summoner.summonerId,
-      timestamp: Date.now(),
-      ...(isCritical ? { actionType: json.actionType } : {}),
-    };
-    wsClient.send(JSON.stringify(response));
+    const summonerName = `${summoner.gameName}#${summoner.tagLine}`;
+    const token = lastKnownCustomSessionId || buildCustomSessionId(summonerName);
+    await GrpcManager.confirmIdentity(summonerName, token);
     safeLog(
-      isCritical
-        ? "✅ [Electron] Identidade CRÍTICA confirmada:"
-        : "✅ [Electron] Identidade confirmada:",
-      response.summonerName,
-      isCritical ? "para ação:" : "",
-      isCritical ? json.actionType : ""
+      isCritical ? "✅ [Electron] Identidade CRÍTICA confirmada:" : "✅ [Electron] Identidade confirmada:",
+      summonerName
     );
   } catch (err) {
-    safeLog(
-      isCritical
-        ? "❌ [Electron] Erro ao confirmar identidade CRÍTICA:"
-        : "❌ [Electron] Erro ao confirmar identidade:",
-      err
-    );
-    wsClient.send(
-      JSON.stringify({
-        type: "identity_confirmation_failed",
-        requestId: json.id,
-        error: "LCU_DISCONNECTED",
-      })
-    );
+    safeLog("❌ [Electron] Erro ao confirmar identidade:", err);
   }
 }
 
@@ -2621,28 +2615,10 @@ async function handleReconnectCheckEvent(json) {
         );
       }
 
-      // ✅ Enviar resposta para o backend
-      if (wsClient && wsClient.readyState === WebSocket.OPEN) {
-        const responseData = {
-          type: "reconnect_check_response",
-          data: {
-            summonerName: currentSummoner,
-            hasActiveMatch: hasActiveMatch,
-            matchData: matchData,
-            timestamp: Date.now(),
-          },
-        };
-
-        wsClient.send(JSON.stringify(responseData));
-        safeLog(
-          "🔄 [reconnect-check] ✅ Resposta enviada para o backend:",
-          hasActiveMatch ? "TEM partida ativa" : "NÃO TEM partida ativa"
-        );
-      } else {
-        safeLog(
-          "🔄 [reconnect-check] ❌ WebSocket não conectado - não foi possível responder"
-        );
-      }
+      // Fase 7: reconnect_check_response não tem RPC gRPC dedicado
+      safeLog(
+        "🔄 [reconnect-check] gRPC-only: resposta reconnect_check não enviada (sem RPC)"
+      );
     } catch (error) {
       safeLog(
         "❌ [reconnect-check] Erro ao verificar partida ativa:",
@@ -3592,27 +3568,11 @@ async function validateAndSendGameAction(actionType, actionData) {
       validatedByElectron: true,
     };
 
-    // ✅ ENVIAR para o backend via WebSocket
-    if (ws && ws.readyState === WebSocket.OPEN) {
-      const message = {
-        type: actionType,
-        data: validatedAction,
-      };
-
-      ws.send(JSON.stringify(message));
-      safeLog(
-        `🔐 [game-action] ✅ Ação ${actionType} enviada para o backend com validação`
-      );
-      safeLog(
-        `🔐 [game-action] ================================================`
-      );
-      return true;
-    } else {
-      safeLog(
-        `🔐 [game-action] ❌ WebSocket não conectado - ação ${actionType} não enviada`
-      );
-      return false;
-    }
+    // Fase 7: mute_spectator, unmute_spectator, ping, heartbeat não têm RPC gRPC dedicado
+    safeLog(
+      `🔐 [game-action] ⚠️ Ação ${actionType} sem RPC gRPC (modo gRPC-only) - ignorada`
+    );
+    return false;
   } catch (error) {
     safeLog(`❌ [game-action] Erro ao validar ação ${actionType}:`, error);
     return false;
@@ -3947,43 +3907,40 @@ async function identifyPlayerToBackend(lockfileInfo) {
     );
     safeLog("🔗 [Player-Sessions] [ELECTRON] LCU Port:", lockfileInfo?.port);
     safeLog(
-      "🔗 [Player-Sessions] [ELECTRON] WebSocket Status:",
-      wsClient?.readyState === WebSocket.OPEN ? "CONECTADO" : "DESCONECTADO"
+      "🔗 [Player-Sessions] [ELECTRON] Gateway Status:",
+      GrpcManager.isConnected ? "gRPC CONECTADO" : "DESCONECTADO"
     );
     safeLog(
       "🔗 [Player-Sessions] ======================================================"
     );
 
-    // 4. ✅ ENVIAR ao backend com sessionId customizado
-    if (wsClient && wsClient.readyState === WebSocket.OPEN) {
-      wsClient.send(JSON.stringify(payload));
+    // 4. ✅ ENVIAR ao backend via gRPC (Fase 7)
+    try {
+      await GrpcManager.confirmIdentity(fullName, customSessionId || "");
       safeLog(
-        `✅ [Electron] Identificação com sessionId customizado enviada: ${fullName} → ${customSessionId}`
+        `✅ [Electron] Identificação enviada via gRPC: ${fullName} → ${customSessionId}`
       );
-
-      // ✅ ATUALIZAR CACHE APÓS IDENTIFICAÇÃO BEM-SUCEDIDA
       lastIdentifiedSession = customSessionId;
       lastIdentificationTimestamp = Date.now();
-      safeLog(
-        "💾 [Electron] Cache de identificação atualizado:",
-        customSessionId
-      );
-
-      // Armazenar dados localmente para detectar mudanças
       lastKnownPuuid = summoner.puuid;
       lastKnownSummoner = fullName;
       lastKnownCustomSessionId = customSessionId;
-
-      // ✅ NOVO: SOLICITAR LISTA DE SESSÕES ATIVAS APÓS IDENTIFICAÇÃO
+      if (!GrpcManager.stream && GrpcManager.isConnected) {
+        GrpcManager.startStream(fullName, customSessionId, (event) => {
+          const mappedType = GRPC_EVENT_MAPPING[event.event_type] || event.event_type;
+          const handler = WEB_SOCKET_HANDLERS.get(mappedType);
+          const json = { type: mappedType, ...event.payload };
+          if (!json.timestamp) json.timestamp = Date.now();
+          if (handler) handler(json);
+          else sendToRenderer("gateway:event", event, null);
+        });
+      }
       setTimeout(() => {
         requestActiveSessionsList();
-        // ✅ NOVO: Habilitar logs unificados [Player-Sessions]
         enableUnifiedLogs();
-      }, 2000); // Aguardar 2s para backend processar
-    } else {
-      safeLog(
-        "❌ [Electron] WebSocket não está conectado, não foi possível enviar identificação"
-      );
+      }, 2000);
+    } catch (err) {
+      safeLog("❌ [Electron] Erro ao identificar via gRPC:", err);
     }
   } catch (err) {
     safeLog("❌ [Electron] Erro ao identificar player:", err);
@@ -4218,48 +4175,31 @@ function stopHeartbeat() {
   }
 }
 
-// ✅ NOVO: Solicitar lista de sessões ativas do backend
+// ✅ Fase 7: Solicitar lista de sessões ativas via gRPC
 function requestActiveSessionsList() {
-  try {
-    if (wsClient && wsClient.readyState === WebSocket.OPEN) {
-      const request = {
-        type: "get_active_sessions",
-        timestamp: Date.now(),
-      };
-
-      wsClient.send(JSON.stringify(request));
-      safeLog("📋 [Electron] Solicitando lista de sessões ativas...");
-    } else {
-      safeLog(
-        "❌ [Electron] WebSocket não conectado para solicitar sessões ativas"
-      );
-    }
-  } catch (error) {
-    safeLog("❌ [Electron] Erro ao solicitar sessões ativas:", error);
+  if (!GrpcManager.isConnected) {
+    safeLog("❌ [Electron] gRPC não conectado para solicitar sessões ativas");
+    return;
   }
+  GrpcManager.getActiveSessions()
+    .then((res) => {
+      safeLog("📋 [Electron] Sessões ativas recebidas via gRPC:", res.total_count);
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send("active_sessions_list", {
+          sessions: res.sessions || [],
+          totalSessions: res.total_count || 0,
+          identifiedSessions: res.total_count || 0,
+          localSessions: res.total_count || 0,
+        });
+      }
+    })
+    .catch((err) => safeLog("❌ [Electron] Erro ao obter sessões ativas:", err));
 }
 
-// ✅ NOVO: Habilitar logs unificados [Player-Sessions]
+// ✅ Fase 7: Logs unificados (opcional; sem endpoint gRPC dedicado)
 function enableUnifiedLogs() {
-  if (wsClient && wsClient.readyState === WebSocket.OPEN) {
-    const request = {
-      type: "enable_unified_logs",
-      timestamp: Date.now(),
-    };
-
-    wsClient.send(JSON.stringify(request));
-    safeLog(
-      "📋 [Player-Sessions] [UNIFIED-LOGS] Habilitando logs unificados..."
-    );
-    safeLog(
-      "⚠️ [Player-Sessions] [UNIFIED-LOGS] Redis desabilitado - usando apenas WebSocket"
-    );
-    unifiedLogsEnabled = true;
-  } else {
-    safeLog(
-      "❌ [Player-Sessions] [UNIFIED-LOGS] WebSocket não conectado para habilitar logs unificados"
-    );
-  }
+  unifiedLogsEnabled = true;
+  safeLog("📋 [Player-Sessions] [UNIFIED-LOGS] Modo gRPC-only - logs locais habilitados.");
 }
 
 // ✅ NOVO: Função para exibir logs unificados no console do Electron
@@ -4367,12 +4307,24 @@ function stopWebSocketHeartbeat() {
   }
 }
 
-// IPC handler so preload/renderer can send a richer identify payload
+// IPC handler so preload/renderer can send a richer identify payload (Fase 7: gRPC)
 ipcMain.handle("lcu:identify", async (_evt, payload) => {
   try {
     lastRendererIdentify = payload;
-    if (wsClient && wsClient.readyState === WebSocket.OPEN) {
-      wsClient.send(JSON.stringify({ type: "identify", data: payload }));
+    if (GrpcManager.isConnected && payload?.playerData?.displayName) {
+      const summonerName = payload.playerData.displayName;
+      const token = payload.customSessionId || buildCustomSessionId(summonerName);
+      await GrpcManager.confirmIdentity(summonerName, token);
+      if (!GrpcManager.stream) {
+        GrpcManager.startStream(summonerName, token, (event) => {
+          const mappedType = GRPC_EVENT_MAPPING[event.event_type] || event.event_type;
+          const handler = WEB_SOCKET_HANDLERS.get(mappedType);
+          const json = { type: mappedType, ...event.payload };
+          if (!json.timestamp) json.timestamp = Date.now();
+          if (handler) handler(json);
+          else sendToRenderer("gateway:event", event, null);
+        });
+      }
     }
     return { success: true };
   } catch (err) {
