@@ -1,10 +1,18 @@
 import logging
 import asyncio
 import time
+import sys
+from pathlib import Path
 from typing import AsyncIterable
 
+# Setup imports path
+# Assumindo que este arquivo está em src/app/interfaces/grpc/servicers/
+generated_dir = Path(__file__).parent.parent / "generated"
+if str(generated_dir) not in sys.path:
+    sys.path.append(str(generated_dir))
+
 try:
-    from app.interfaces.grpc.generated import session_pb2, session_pb2_grpc, gateway_pb2
+    from app.interfaces.grpc.generated.lol_fazenda.gateway.v1 import session_pb2, session_pb2_grpc, gateway_pb2
 except ImportError:
     pass
 

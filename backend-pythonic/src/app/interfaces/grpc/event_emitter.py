@@ -2,11 +2,19 @@ import logging
 import asyncio
 import json
 from typing import Dict, Set
+from pathlib import Path
+import sys
+
+# Adiciona gerados ao path
+generated_dir = Path(__file__).parent / "generated"
+if str(generated_dir) not in sys.path:
+    sys.path.append(str(generated_dir))
+
 from app.infrastructure.cache.concurrency import event_bus
 
 # Try implementation to avoid errors before compilation
 try:
-    from app.interfaces.grpc.generated import gateway_pb2
+    from app.interfaces.grpc.generated.lol_fazenda.gateway.v1 import gateway_pb2
 except ImportError:
     pass
 

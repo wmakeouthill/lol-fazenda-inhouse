@@ -3,10 +3,17 @@ import grpc
 from concurrent import futures
 from app.infrastructure.config.settings import settings
 
+import sys
+from pathlib import Path
+
+# Adiciona o diretório de código gerado ao path para resolver imports absolutos do Protobuf
+generated_dir = Path(__file__).parent / "generated"
+sys.path.append(str(generated_dir))
+
 # Import generated classes (will be available after compilation)
 # We use try/except to avoid errors before compilation if checked by linters
 try:
-    from app.interfaces.grpc.generated import (
+    from app.interfaces.grpc.generated.lol_fazenda.gateway.v1 import (
         session_pb2_grpc,
         queue_pb2_grpc,
         match_pb2_grpc,
