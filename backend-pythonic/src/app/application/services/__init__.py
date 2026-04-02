@@ -28,6 +28,10 @@ from app.application.services.lp_calculation_service import (
     TeamLpResult,
     get_lp_calculation_service,
 )
+from app.application.services.match_completion_service import (
+    MatchCompletionService,
+    MatchCompletionResult,
+)
 from app.application.services.match_acceptance_service import (
     AcceptanceResult,
     AcceptanceStatus,
@@ -96,6 +100,9 @@ __all__ = [
     "MatchLpResult",
     "TeamLpResult",
     "get_lp_calculation_service",
+    # Match completion
+    "MatchCompletionService",
+    "MatchCompletionResult",
     # Match Acceptance
     "AcceptanceResult",
     "AcceptanceStatus",

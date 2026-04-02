@@ -5,6 +5,7 @@ from app.infrastructure.cache.concurrency import event_bus
 from app.infrastructure.database.session import AsyncSessionLocal
 from app.infrastructure.repositories.match_repository_impl import SQLAlchemyMatchRepository
 from app.infrastructure.repositories.player_repository_impl import SQLAlchemyPlayerRepository
+from app.application.services.match_completion_service import MatchCompletionService
 from app.application.services.match_service import MatchService
 from app.application.services.match_vote_flow_service import MatchVoteFlowService
 from app.application.services.match_acceptance_service import get_match_acceptance_service, AcceptanceResult
@@ -140,6 +141,11 @@ class MatchServicer(match_pb2_grpc.MatchServiceServicer):
                     vote_service=get_match_vote_service(),
                     special_user_service=SpecialUserService(session),
                     monitoring_service=get_game_monitoring_service(),
+                    completion_service=MatchCompletionService(
+                        match_repository=SQLAlchemyMatchRepository(session),
+                        player_repository=SQLAlchemyPlayerRepository(session),
+                        monitoring_service=get_game_monitoring_service(),
+                    ),
                 )
                 flow_result = await flow_service.submit_vote(
                     match_id=match_id,

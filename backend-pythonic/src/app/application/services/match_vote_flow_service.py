@@ -16,6 +16,7 @@ from typing import Any, Optional
 import logging
 
 from app.application.services.game_monitoring_service import GameMonitoringService
+from app.application.services.match_completion_service import MatchCompletionService
 from app.application.services.match_vote_service import MatchVoteService, VoteResult
 from app.application.services.special_user_service import SpecialUserService
 from app.domain.entities.match import Match
@@ -65,12 +66,14 @@ class MatchVoteFlowService:
         *,
         lcu_service: Optional[LcuService] = None,
         monitoring_service: Optional[GameMonitoringService] = None,
+        completion_service: Optional[MatchCompletionService] = None,
     ) -> None:
         self._match_repository = match_repository
         self._vote_service = vote_service
         self._special_user_service = special_user_service
         self._lcu_service = lcu_service or get_lcu_service()
         self._monitoring_service = monitoring_service
+        self._completion_service = completion_service
 
     async def submit_vote(
         self,
@@ -99,12 +102,25 @@ class MatchVoteFlowService:
         )
 
         link_result = MatchLinkResult(linked=False, lcu_game_id=lcu_game_id)
+        should_link = False
         if vote_result.has_consensus and vote_result.winning_game_id is not None:
             link_result = await self._link_match(
                 match,
                 vote_result.winning_game_id,
                 linked_by=voter_name,
             )
+            should_link = link_result.linked and link_result.actual_winner is not None
+
+            if should_link and self._completion_service is not None:
+                completion_result = await self._completion_service.complete_match(
+                    match_id=match.id or match_id,
+                    winner=link_result.actual_winner,
+                    reported_by=voter_name,
+                    source="match_vote_consensus",
+                    lcu_match_data=link_result.lcu_match_data,
+                    lcu_game_id=link_result.lcu_game_id,
+                )
+                should_link = completion_result.completed
 
         event_payload = self._build_vote_event_payload(
             match=match,
@@ -113,6 +129,7 @@ class MatchVoteFlowService:
             vote_weight=vote_weight,
             vote_result=vote_result,
             link_result=link_result,
+            should_link=should_link,
         )
         await event_bus.publish("match_vote_update", event_payload)
         await event_bus.publish("match_vote_progress", event_payload)
@@ -132,7 +149,7 @@ class MatchVoteFlowService:
             voter_name=voter_name,
             vote_weight=vote_weight,
             vote_result=vote_result,
-            should_link=link_result.linked,
+            should_link=should_link,
             linked=link_result.linked,
             linked_winner=link_result.winner,
             link_reason=link_result.reason,
@@ -339,6 +356,7 @@ class MatchVoteFlowService:
         vote_weight: int,
         vote_result: VoteResult,
         link_result: MatchLinkResult,
+        should_link: bool,
     ) -> dict[str, Any]:
         payload: dict[str, Any] = {
             "matchId": match.id,
@@ -355,7 +373,7 @@ class MatchVoteFlowService:
             "specialUserVote": vote_weight > 1,
             "votedPlayers": vote_result.voted_players,
             "hasConsensus": vote_result.has_consensus,
-            "shouldLink": link_result.linked,
+            "shouldLink": should_link,
             "linked": link_result.linked,
             "matchStatus": match.status,
         }
@@ -378,7 +396,7 @@ class MatchVoteFlowService:
             "team2": match.team2_players,
             "recipients": match.all_players,
             "linked": True,
-            "shouldLink": True,
+            "shouldLink": match.status == "completed",
             "lcuGameId": link_result.lcu_game_id,
             "winner": link_result.winner,
             "actualWinner": link_result.actual_winner,

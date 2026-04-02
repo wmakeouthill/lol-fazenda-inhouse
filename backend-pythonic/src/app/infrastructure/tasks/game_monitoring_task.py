@@ -8,7 +8,11 @@ import asyncio
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 
+from app.application.services.match_completion_service import MatchCompletionService
 from app.infrastructure.cache.concurrency import event_bus
+from app.infrastructure.database.session import AsyncSessionLocal
+from app.infrastructure.repositories.match_repository_impl import SQLAlchemyMatchRepository
+from app.infrastructure.repositories.player_repository_impl import SQLAlchemyPlayerRepository
 from app.infrastructure.tasks.base import BackgroundTask
 
 if TYPE_CHECKING:
@@ -76,8 +80,8 @@ class GameMonitoringTask(BackgroundTask):
                 
                 if status.get("completed"):
                     # Processa resultado
-                    winner_team = status.get("winner_team", "")
-                    await self._monitoring_service.process_game_result(
+                    winner_team = status.get("winner_team")
+                    await self._complete_match(
                         match_id,
                         winner_team,
                         status.get("game_data"),
@@ -98,6 +102,27 @@ class GameMonitoringTask(BackgroundTask):
                 "task": self.name,
                 "error": str(e),
             })
+
+    async def _complete_match(
+        self,
+        match_id: int,
+        winner_team: str | None,
+        game_data: dict | None,
+    ) -> None:
+        async with AsyncSessionLocal() as session:
+            completion_service = MatchCompletionService(
+                match_repository=SQLAlchemyMatchRepository(session),
+                player_repository=SQLAlchemyPlayerRepository(session),
+                monitoring_service=self._monitoring_service,
+            )
+            await completion_service.complete_match(
+                match_id=match_id,
+                winner=winner_team,
+                reported_by="game_monitoring_task",
+                source="game_monitoring_task",
+                lcu_match_data=game_data if isinstance(game_data, dict) else None,
+            )
+            await session.commit()
     
     def get_stats(self) -> dict:
         """Retorna estatísticas da task."""

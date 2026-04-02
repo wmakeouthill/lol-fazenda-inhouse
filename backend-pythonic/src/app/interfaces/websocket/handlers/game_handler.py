@@ -11,8 +11,8 @@ from datetime import datetime
 from typing import Any, TYPE_CHECKING, Callable, Awaitable, TypeVar
 
 from app.application.services.game_monitoring_service import get_game_monitoring_service
+from app.application.services.match_completion_service import MatchCompletionService
 from app.application.services.match_service import MatchService
-from app.domain.enums.team_side import TeamSide
 from app.infrastructure.database.session import AsyncSessionLocal
 from app.infrastructure.repositories.match_repository_impl import SQLAlchemyMatchRepository
 from app.infrastructure.repositories.player_repository_impl import SQLAlchemyPlayerRepository
@@ -66,6 +66,24 @@ class GameHandler(BaseHandler):
             service = MatchService(
                 SQLAlchemyMatchRepository(session),
                 SQLAlchemyPlayerRepository(session),
+            )
+            try:
+                result = await action(service)
+                await session.commit()
+                return result
+            except Exception:
+                await session.rollback()
+                raise
+
+    async def _run_with_match_completion_service(
+        self,
+        action: Callable[[MatchCompletionService], Awaitable[T]],
+    ) -> T:
+        async with AsyncSessionLocal() as session:
+            service = MatchCompletionService(
+                match_repository=SQLAlchemyMatchRepository(session),
+                player_repository=SQLAlchemyPlayerRepository(session),
+                monitoring_service=self._get_monitoring_service(),
             )
             try:
                 result = await action(service)
@@ -189,12 +207,13 @@ class GameHandler(BaseHandler):
             await self.send_error(message.connection_id, "Vencedor inválido (use 'blue' ou 'red')")
             return
         
-        monitoring_service = self._get_monitoring_service()
-        winner_side = TeamSide.BLUE if winner == "blue" else TeamSide.RED
-
-        await monitoring_service.finalize_game(int(match_id), winner_side)
-        match = await self._run_with_match_service(
-            lambda service: service.end_match(int(match_id), 1 if winner == "blue" else 2)
+        match = await self._run_with_match_completion_service(
+            lambda service: service.complete_match(
+                int(match_id),
+                winner,
+                reported_by=summoner_name,
+                source="websocket.game_report",
+            )
         )
 
         logger.info(f"[WS] {summoner_name} reportou vencedor '{winner}' para match {match_id}")
@@ -206,7 +225,7 @@ class GameHandler(BaseHandler):
                 "matchId": match_id,
                 "reportedBy": summoner_name,
                 "reportedWinner": winner,
-                "status": match.status.value,
+                "status": match.match.status,
             },
         )
     

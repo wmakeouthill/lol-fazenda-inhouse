@@ -66,6 +66,49 @@ class FakeMonitoringService:
         return True
 
 
+class FakeCompletionService:
+    def __init__(self, repository: FakeMatchRepository) -> None:
+        self.calls: list[dict] = []
+        self.repository = repository
+
+    async def complete_match(
+        self,
+        match_id: int,
+        winner,
+        *,
+        reported_by: str | None = None,
+        source: str = "manual",
+        lcu_match_data: dict | None = None,
+        lcu_game_id: int | None = None,
+    ):
+        self.calls.append(
+            {
+                "match_id": match_id,
+                "winner": winner,
+                "reported_by": reported_by,
+                "source": source,
+                "lcu_game_id": lcu_game_id,
+            }
+        )
+        match = self.repository.match
+        match.status = "completed"
+        match.winner_team = int(winner)
+        return type(
+            "Result",
+            (),
+            {
+                "completed": True,
+                "already_completed": False,
+                "lp_updates": [],
+                "winner_team": int(winner),
+                "winner_side": winner,
+                "source": source,
+                "reported_by": reported_by,
+                "match": match,
+            },
+        )()
+
+
 def _build_match() -> Match:
     players = [f"Player{i}#BR1" for i in range(1, 11)]
     match = Match(
@@ -139,6 +182,7 @@ async def test_consensus_links_match_and_emits_match_linked(monkeypatch) -> None
         }
     )
     monitoring_service = FakeMonitoringService()
+    completion_service = FakeCompletionService(repository)
     emitted_events: list[tuple[str, dict]] = []
 
     async def fake_publish(event_type: str, payload: dict) -> None:
@@ -155,6 +199,7 @@ async def test_consensus_links_match_and_emits_match_linked(monkeypatch) -> None
         special_user_service=special_user_service,
         lcu_service=lcu_service,
         monitoring_service=monitoring_service,
+        completion_service=completion_service,
     )
 
     result = await service.submit_vote(77, "Player1#BR1", 555)
@@ -163,12 +208,22 @@ async def test_consensus_links_match_and_emits_match_linked(monkeypatch) -> None
     assert result.should_link is True
     assert result.linked_winner == "blue"
     assert repository.updated is True
+    assert match.status == "completed"
     assert match.riot_game_id == "555"
     assert match.detected_by_lcu is True
     assert match.actual_winner == 1
     assert match.pick_ban_data["winningTeam"] == "blue"
     assert match.participants_data[0]["championId"] == 11
     assert monitoring_service.linked_games == [(77, 555)]
+    assert completion_service.calls == [
+        {
+            "match_id": 77,
+            "winner": 1,
+            "reported_by": "Player1#BR1",
+            "source": "match_vote_consensus",
+            "lcu_game_id": 555,
+        }
+    ]
     assert [name for name, _ in emitted_events] == [
         "match_vote_update",
         "match_vote_progress",
@@ -199,6 +254,7 @@ async def test_consensus_without_lcu_data_does_not_enable_should_link(monkeypatc
         special_user_service=special_user_service,
         lcu_service=lcu_service,
         monitoring_service=FakeMonitoringService(),
+        completion_service=FakeCompletionService(repository),
     )
 
     result = await service.submit_vote(77, "Player1#BR1", 999)
