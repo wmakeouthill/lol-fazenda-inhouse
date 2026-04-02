@@ -13,6 +13,9 @@ import time
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, status
 
 from app.infrastructure.config.settings import settings
+from app.application.services.active_match_payload_builder import (
+    build_active_match_payload,
+)
 from app.domain.exceptions import DiscordLinkRequiredError
 from app.domain.schemas.queue_schema import (
     JoinQueueRequest,
@@ -336,17 +339,4 @@ async def get_my_active_match(
         # Retorna 200 com null (sem poluir console com 404)
         return None
 
-    response = match.model_dump(by_alias=True)
-    pick_ban_data = match.pick_ban_data or {}
-    if isinstance(pick_ban_data, dict):
-        response.update(pick_ban_data)
-
-    response.setdefault("matchId", response.get("id"))
-    response.setdefault("team1", response.get("team1_players"))
-    response.setdefault("team2", response.get("team2_players"))
-
-    status_value = response.get("status")
-    if status_value is not None and hasattr(status_value, "value"):
-        response["status"] = status_value.value
-
-    return response
+    return build_active_match_payload(match)

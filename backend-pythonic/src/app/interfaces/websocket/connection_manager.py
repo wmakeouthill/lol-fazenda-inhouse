@@ -37,7 +37,7 @@ class WebSocketMessageType(str, Enum):
     MATCH_CREATED = "MATCH_CREATED"
     MATCH_UPDATED = "MATCH_UPDATED"
     MATCH_CANCELLED = "MATCH_CANCELLED"
-    MATCH_STARTED = "MATCH_STARTED"
+    MATCH_STARTED = "game_started"
     MATCH_ENDED = "MATCH_ENDED"
     MATCH_FOUND = "match_found"
     

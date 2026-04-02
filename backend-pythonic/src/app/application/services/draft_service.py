@@ -9,6 +9,7 @@ import asyncio
 import logging
 import random
 import time
+from copy import deepcopy
 from contextlib import suppress
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -19,6 +20,9 @@ from app.domain.enums.draft_action_type import DraftActionType, DraftPhase
 from app.domain.enums.lane import Lane
 from app.domain.enums.draft_action_type import TeamSide
 from app.domain.schemas.unified_match_data import DRAFT_PLAYER_MAPPING, DRAFT_SEQUENCE
+from app.application.services.active_match_payload_builder import (
+    build_recipients_from_pick_ban_data,
+)
 from app.domain.exceptions import (
     DraftNotFoundError,
     InvalidDraftActionError,
@@ -755,9 +759,12 @@ class DraftService:
         removed = await state_manager.remove_draft(match_id)
         
         if removed:
+            recipients = await self._get_event_recipients(match_id)
             await event_bus.publish("draft.cancelled", {
                 "match_id": match_id,
+                "matchId": match_id,
                 "reason": reason,
+                "recipients": recipients,
             })
         
         return removed
@@ -832,11 +839,14 @@ class DraftService:
             del self._active_timers[match_id]
 
         await self._cancel_bot_action(match_id)
+        recipients = await self._get_event_recipients(match_id)
         
         await event_bus.publish("draft.completed", {
             "match_id": match_id,
+            "matchId": match_id,
             "blue_picks": draft.blue_picks,
             "red_picks": draft.red_picks,
+            "recipients": recipients,
         })
     
     async def _start_timer(self, match_id: int) -> None:
@@ -902,6 +912,7 @@ class DraftService:
         """
         try:
             initial_action_index = None
+            recipients = await self._get_event_recipients(match_id)
             
             # CRÍTICO: Usar timer_remaining calculado do DraftState para garantir sincronização
             # Broadcast a cada segundo usando timer_remaining calculado
@@ -933,9 +944,11 @@ class DraftService:
                 # Publica timer atualizado
                 await event_bus.publish("draft.timer", {
                     "match_id": match_id,
+                    "matchId": match_id,
                     "seconds": remaining,
                     "timeRemaining": remaining,
                     "action_index": draft.current_action_index,
+                    "recipients": recipients,
                 })
                 
                 await asyncio.sleep(1)
@@ -952,7 +965,9 @@ class DraftService:
             logger.error(f"[Draft] Erro no timer task: {e}", exc_info=True)
             await event_bus.publish("draft.error", {
                 "match_id": match_id,
+                "matchId": match_id,
                 "error": str(e),
+                "recipients": await self._get_event_recipients(match_id),
             })
 
     async def _cancel_bot_action(self, match_id: int) -> None:
@@ -1364,6 +1379,106 @@ class DraftService:
         
         return chosen
 
+    async def _get_event_recipients(self, match_id: int) -> list[str]:
+        """Resolve os destinatarios do draft para entrega via gRPC/Electron."""
+        try:
+            async with AsyncSessionLocal() as session:
+                persistence_service = DraftPersistenceService(session)
+                pick_ban_data = await persistence_service.get_pick_ban_data(match_id)
+                if pick_ban_data:
+                    recipients = build_recipients_from_pick_ban_data(pick_ban_data)
+                    if recipients:
+                        return recipients
+        except Exception:
+            logger.debug(
+                "[Draft] Falha ao montar recipients via pick_ban_data. match_id=%s",
+                match_id,
+                exc_info=True,
+            )
+
+        draft = await state_manager.get_draft_state(match_id)
+        if not draft:
+            return []
+
+        recipients: list[str] = []
+        recipients.extend(draft.blue_team.keys())
+        recipients.extend(draft.red_team.keys())
+        return recipients
+
+    async def _get_pick_ban_data_snapshot(self, match_id: int) -> dict[str, Any]:
+        """Busca snapshot persistido do draft para montar payload compatível com o frontend."""
+        try:
+            async with AsyncSessionLocal() as session:
+                persistence_service = DraftPersistenceService(session)
+                pick_ban_data = await persistence_service.get_pick_ban_data(match_id)
+                if isinstance(pick_ban_data, dict):
+                    return deepcopy(pick_ban_data)
+        except Exception:
+            logger.debug(
+                "[Draft] Falha ao carregar pick_ban_data para evento. match_id=%s",
+                match_id,
+                exc_info=True,
+            )
+        return {}
+
+    def _serialize_draft_state(self, state: DraftStateResponse) -> dict[str, Any]:
+        """Serializa DraftStateResponse para dict JSON-safe."""
+        return {
+            "matchId": state.match_id,
+            "match_id": state.match_id,
+            "phase": state.phase.value if hasattr(state.phase, "value") else state.phase,
+            "currentTeam": self._serialize_team_side(state.current_team),
+            "currentAction": state.current_action_index,
+            "currentActionIndex": state.current_action_index,
+            "currentIndex": state.current_action_index,
+            "currentActionType": (
+                state.current_action_type.value
+                if hasattr(state.current_action_type, "value")
+                else state.current_action_type
+            ),
+            "timeRemaining": state.timer_seconds,
+            "timerSeconds": state.timer_seconds,
+            "blueBans": list(state.blue_bans),
+            "redBans": list(state.red_bans),
+            "bluePicks": deepcopy(state.blue_picks),
+            "redPicks": deepcopy(state.red_picks),
+            "unavailableChampions": list(state.unavailable_champions),
+            "isComplete": state.is_complete,
+            "currentPickOrder": deepcopy(state.current_pick_order),
+        }
+
+    async def _build_draft_event_payload(
+        self,
+        match_id: int,
+        state: DraftStateResponse,
+    ) -> dict[str, Any]:
+        """Monta payload de draft achatado e compatível com Angular/Electron."""
+        payload = await self._get_pick_ban_data_snapshot(match_id)
+        serialized_state = self._serialize_draft_state(state)
+        payload.update(serialized_state)
+        payload.setdefault("status", "draft")
+        payload.setdefault("phase", "draft")
+        payload.setdefault("id", match_id)
+        payload.setdefault("matchId", match_id)
+
+        teams = payload.get("teams") or {}
+        if teams and (teams.get("blue") or teams.get("red")):
+            payload.setdefault("team1", deepcopy(teams.get("blue", {}).get("players", [])))
+            payload.setdefault("team2", deepcopy(teams.get("red", {}).get("players", [])))
+
+        payload["state"] = serialized_state
+        return payload
+
+    def _serialize_team_side(self, value: TeamSide | Any) -> Any:
+        """Converte TeamSide do dominio para o formato esperado pelo frontend."""
+        if value == TeamSide.BLUE or getattr(value, "value", None) == TeamSide.BLUE:
+            return "blue"
+        if value == TeamSide.RED or getattr(value, "value", None) == TeamSide.RED:
+            return "red"
+        if hasattr(value, "value"):
+            return value.value
+        return value
+
     def _build_active_draft_summary(self, draft: DraftState) -> dict:
         """Monta resumo de draft ativo para tarefas de timeout."""
         current_slot = (
@@ -1425,10 +1540,9 @@ class DraftService:
             return
         
         event_name = f"draft.{event_type}"
-        event_data = {
-            "match_id": match_id,
-            "state": state.__dict__,
-        }
+        recipients = await self._get_event_recipients(match_id)
+        event_data = await self._build_draft_event_payload(match_id, state)
+        event_data["recipients"] = recipients
         
         logger.info(
             f"[Draft] _broadcast_draft_update: publicando evento '{event_name}' "

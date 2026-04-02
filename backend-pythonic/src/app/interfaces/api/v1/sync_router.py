@@ -6,12 +6,14 @@ Compatibilidade com Spring Backend.
 """
 
 from typing import Optional
-import json
 
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy import select, func
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.application.services.active_match_payload_builder import (
+    build_active_match_payload,
+)
 from app.domain.entities.queue_player import QueuePlayer
 from app.infrastructure.database.session import get_session
 from app.interfaces.api.v1.dependencies.services import get_match_service
@@ -53,37 +55,8 @@ async def get_sync_status(
             else:
                 # Qualquer partida ativa é relevante
                 status = "in_match"
-            response = {"status": status, "matchId": current_match.id}
-
-            match_payload = current_match.model_dump(by_alias=True)
-            pick_ban_data = current_match.pick_ban_data or {}
-            if isinstance(pick_ban_data, dict):
-                match_payload.update(pick_ban_data)
-
-            match_payload.setdefault("matchId", match_payload.get("id"))
-
-            team1_value = match_payload.get("team1_players")
-            team2_value = match_payload.get("team2_players")
-
-            if isinstance(team1_value, str):
-                try:
-                    team1_value = json.loads(team1_value)
-                except Exception:
-                    team1_value = match_payload.get("team1_players")
-
-            if isinstance(team2_value, str):
-                try:
-                    team2_value = json.loads(team2_value)
-                except Exception:
-                    team2_value = match_payload.get("team2_players")
-
-            match_payload.setdefault("team1", team1_value)
-            match_payload.setdefault("team2", team2_value)
-
-            status_value = match_payload.get("status")
-            if status_value is not None and hasattr(status_value, "value"):
-                match_payload["status"] = status_value.value
-
+            match_payload = build_active_match_payload(current_match)
+            response = {"status": status, "matchId": match_payload["matchId"]}
             response["match"] = match_payload
             return response
         
