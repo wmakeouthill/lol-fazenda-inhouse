@@ -77,6 +77,7 @@ class GrpcEventEmitter:
             "match.acceptance_timer", "match.acceptance_progress", 
             "match.all_accepted", "match.cancelled", "match.started", 
             "match.vote_cast", "match.vote_result",
+            "match_vote_progress", "match_vote_update", "match_linked",
             
             # Draft
             "draft.draft_started", "draft.timer", "draft.draft_update", 

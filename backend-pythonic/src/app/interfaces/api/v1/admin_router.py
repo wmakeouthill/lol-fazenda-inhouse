@@ -13,13 +13,14 @@ from pathlib import Path
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.application.services.match_service import MatchService
 from app.application.services.matchmaking_service import MatchmakingService, TeamAssignment
 from app.application.services.queue_service import QueueService
+from app.application.services.special_user_service import SpecialUserService
 from app.application.services.unified_log_service import LogLevel, get_unified_log_service
 from app.domain.entities.player import Player
 from app.infrastructure.cache import memory_store
@@ -37,6 +38,7 @@ from app.interfaces.api.v1.dependencies.services import (
     get_player_repository,
     get_queue_service,
     get_setting_repository,
+    get_special_user_service,
 )
 
 router = APIRouter()
@@ -48,6 +50,16 @@ class SettingUpdate(BaseModel):
     """Payload de atualização de configuração."""
 
     value: str
+
+
+class SpecialUserConfigUpdate(BaseModel):
+    """Payload de configuração de special user."""
+
+    vote_weight: int = Field(..., alias="voteWeight", ge=1)
+    allow_multiple_votes: bool = Field(False, alias="allowMultipleVotes")
+    max_votes: int = Field(1, alias="maxVotes", ge=1)
+
+    model_config = {"populate_by_name": True}
 
 
 # === System ===
@@ -109,6 +121,47 @@ async def update_setting(
         )
     updated = await setting_repo.set_value(key, final_value)
     return {"key": updated.key, "value": updated.value}
+
+
+@router.get("/special-user/{summoner_name}/status")
+async def get_special_user_status(
+    summoner_name: str,
+    special_user_service: SpecialUserService = Depends(get_special_user_service),
+) -> bool:
+    """Retorna se o jogador está marcado como special user."""
+    return await special_user_service.is_special_user(summoner_name)
+
+
+@router.get("/special-user/{summoner_name}/config")
+async def get_special_user_config(
+    summoner_name: str,
+    special_user_service: SpecialUserService = Depends(get_special_user_service),
+):
+    """Retorna configuração efetiva de special user para o frontend."""
+    config = await special_user_service.get_user_config(summoner_name)
+    return config.to_dict()
+
+
+@router.put("/special-user/{summoner_name}/config")
+async def update_special_user_config(
+    summoner_name: str,
+    payload: SpecialUserConfigUpdate,
+    special_user_service: SpecialUserService = Depends(get_special_user_service),
+):
+    """Atualiza configuração persistida de um special user."""
+    if not await special_user_service.is_special_user(summoner_name):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Somente special users podem ter configuração de voto personalizada",
+        )
+
+    config = await special_user_service.update_user_config(
+        summoner_name,
+        vote_weight=payload.vote_weight,
+        allow_multiple_votes=payload.allow_multiple_votes,
+        max_votes=payload.max_votes,
+    )
+    return config.to_dict()
 
 @router.post("/add-bot")
 async def add_bot_to_queue(

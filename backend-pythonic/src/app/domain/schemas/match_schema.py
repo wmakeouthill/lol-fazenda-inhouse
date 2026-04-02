@@ -187,5 +187,8 @@ class MatchHistory(BaseModel):
 class MatchVoteCreate(BaseModel):
     """Schema para criar voto de partida."""
     
-    lcu_game_id: int = Field(..., description="ID do jogo no LCU para votar")
-    summoner_name: str = Field(..., description="Nome do votante")
+    lcu_game_id: int = Field(..., alias="lcuGameId", description="ID do jogo no LCU para votar")
+    summoner_name: str = Field(..., alias="summonerName", description="Nome do votante")
+    vote_weight: Optional[int] = Field(None, alias="voteWeight", description="Peso informado pelo cliente")
+
+    model_config = {"populate_by_name": True}

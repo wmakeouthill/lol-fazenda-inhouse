@@ -6,8 +6,11 @@ from app.infrastructure.database.session import AsyncSessionLocal
 from app.infrastructure.repositories.match_repository_impl import SQLAlchemyMatchRepository
 from app.infrastructure.repositories.player_repository_impl import SQLAlchemyPlayerRepository
 from app.application.services.match_service import MatchService
+from app.application.services.match_vote_flow_service import MatchVoteFlowService
 from app.application.services.match_acceptance_service import get_match_acceptance_service, AcceptanceResult
-from app.application.services.match_vote_service import get_match_vote_service, VoteResult
+from app.application.services.match_vote_service import get_match_vote_service
+from app.application.services.special_user_service import SpecialUserService
+from app.application.services.game_monitoring_service import get_game_monitoring_service
 from app.domain.exceptions import (
     MatchNotFoundError,
     PlayerNotInMatchError,
@@ -131,6 +134,28 @@ class MatchServicer(match_pb2_grpc.MatchServiceServicer):
         game_id = request.game_id
         
         try:
+            async with AsyncSessionLocal() as session:
+                flow_service = MatchVoteFlowService(
+                    match_repository=SQLAlchemyMatchRepository(session),
+                    vote_service=get_match_vote_service(),
+                    special_user_service=SpecialUserService(session),
+                    monitoring_service=get_game_monitoring_service(),
+                )
+                flow_result = await flow_service.submit_vote(
+                    match_id=match_id,
+                    summoner_name=summoner_name,
+                    lcu_game_id=game_id,
+                )
+                await session.commit()
+
+            vote_result = flow_result.vote_result
+            return match_pb2.VoteGameIdResponse(
+                success=vote_result.success,
+                current_votes=int(vote_result.current_weighted_votes),
+                required_votes=vote_result.required_votes,
+                has_consensus=flow_result.should_link,
+            )
+
             service = get_match_vote_service()
             result: VoteResult = await service.vote(match_id, summoner_name, game_id)
             

@@ -6,6 +6,7 @@ Endpoints para gerenciamento de partidas.
 
 from typing import Optional, Any
 import logging
+import math
 from dataclasses import asdict, is_dataclass
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, status
@@ -14,13 +15,15 @@ from sqlalchemy import cast, func, or_, select, String
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.application.services.match_service import MatchService
+from app.application.services.match_vote_flow_service import MatchVoteFlowService
 from app.application.services.match_vote_service import MatchVoteService
 from app.application.services.match_acceptance_service import (
     MatchAcceptanceService,
     get_match_acceptance_service,
 )
-from app.domain.enums.match_status import MatchStatus
+from app.application.services.special_user_service import SpecialUserService
 from app.domain.entities.match import Match
+from app.domain.enums.match_status import MatchStatus
 from app.domain.schemas.match_schema import (
     MatchCreate,
     MatchHistory,
@@ -33,26 +36,57 @@ from app.domain.exceptions import (
     PlayerNotInMatchError,
     AcceptanceExpiredError,
     AcceptanceAlreadyProcessedError,
+    ValidationError,
 )
 from app.interfaces.api.v1.dependencies.services import (
     get_match_service,
+    get_match_repository,
     get_vote_service,
     get_draft_service,
     get_idempotency_service,
     get_draft_confirmation_service,
+    get_match_vote_flow_service,
+    get_special_user_service,
 )
 from app.application.services.idempotency_service import (
     IdempotencyService,
     IdempotencyConflictError,
 )
 from app.application.services.draft_confirmation_service import DraftConfirmationService
+from app.infrastructure.cache.concurrency import event_bus
 from app.infrastructure.database.session import get_session, AsyncSessionLocal
 from app.application.services.draft_persistence_service import DraftPersistenceService
 from app.infrastructure.cache.state_manager import state_manager
+from app.infrastructure.repositories.match_repository_impl import SQLAlchemyMatchRepository
 
 router = APIRouter()
 compat_router = APIRouter()
 logger = logging.getLogger(__name__)
+
+
+def _serialize_vote_counts(distribution: dict[int, float]) -> dict[str, int | float]:
+    serialized: dict[str, int | float] = {}
+    for game_id, weight in distribution.items():
+        numeric_weight = float(weight)
+        serialized[str(game_id)] = (
+            int(numeric_weight)
+            if numeric_weight.is_integer()
+            else numeric_weight
+        )
+    return serialized
+
+
+def _coerce_vote_count(value: float) -> int | float:
+    numeric_value = float(value)
+    return int(numeric_value) if numeric_value.is_integer() else numeric_value
+
+
+def _resolve_match_player(match: Match, summoner_name: str) -> Optional[str]:
+    normalized = summoner_name.strip().lower()
+    for player_name in match.all_players:
+        if player_name.strip().lower() == normalized:
+            return player_name
+    return None
 
 
 class MatchAcceptanceRequest(BaseModel):
@@ -140,16 +174,123 @@ async def cancel_match_delete(
     return await service.cancel(match_id, reason=reason)
 
 
-@router.post("/{match_id}/vote", response_model=MatchResponse)
+@router.post("/{match_id}/vote")
+async def vote_match_result_v2(
+    match_id: int,
+    vote: MatchVoteCreate,
+    vote_flow_service: MatchVoteFlowService = Depends(get_match_vote_flow_service),
+):
+    """Registra voto de vinculacao com partida do LCU."""
+    try:
+        flow_result = await vote_flow_service.submit_vote(
+            match_id=match_id,
+            summoner_name=vote.summoner_name,
+            lcu_game_id=vote.lcu_game_id,
+        )
+    except MatchNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except PlayerNotInMatchError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except ValidationError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+
+    vote_result = flow_result.vote_result
+    return {
+        "success": True,
+        "matchId": match_id,
+        "lcuGameId": vote.lcu_game_id,
+        "voteCount": _coerce_vote_count(vote_result.current_weighted_votes),
+        "requiredVotes": vote_result.required_votes,
+        "voteWeight": _coerce_vote_count(vote_result.vote_weight),
+        "voterName": flow_result.voter_name,
+        "specialUserVote": flow_result.vote_weight > 1,
+        "hasConsensus": vote_result.has_consensus,
+        "shouldLink": flow_result.should_link,
+        "linked": flow_result.linked,
+        "matchStatus": flow_result.match.status,
+    }
+
+
+@router.post("/{match_id}/vote-legacy")
 async def vote_match_result(
     match_id: int,
     vote: MatchVoteCreate,
-    service: MatchService = Depends(get_match_service),
-    vote_service: MatchVoteService = Depends(get_vote_service),
+    vote_flow_service: MatchVoteFlowService = Depends(get_match_vote_flow_service),
 ):
-    """Vota no resultado de uma partida."""
-    await vote_service.vote(match_id, vote.summoner_name, vote.lcu_game_id)
-    return await service.get_by_id(match_id)
+    """Registra voto de vinculação com partida do LCU."""
+    return await vote_match_result_v2(match_id, vote, vote_flow_service)
+
+    match = await match_repo.get_by_id(match_id)
+    if not match:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Partida {match_id} não encontrada",
+        )
+
+    player_name = _resolve_match_player(match, vote.summoner_name)
+    if player_name is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Invocador {vote.summoner_name} não está nesta partida",
+        )
+
+    if await vote_service.get_session(match_id) is None:
+        await vote_service.create_session(match_id, match.all_players)
+
+    vote_weight = await special_user_service.get_vote_weight(player_name)
+
+    try:
+        result = await vote_service.vote(
+            match_id,
+            player_name,
+            vote.lcu_game_id,
+            vote_weight=vote_weight,
+        )
+    except MatchNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except PlayerNotInMatchError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except ValidationError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+
+    vote_counts = _serialize_vote_counts(result.vote_distribution)
+    required_votes = max(1, math.ceil(result.total_players * 0.6))
+    vote_count = _coerce_vote_count(result.current_weighted_votes)
+    event_payload = {
+        "matchId": match_id,
+        "team1": match.team1_players,
+        "team2": match.team2_players,
+        "recipients": match.all_players,
+        "playerName": player_name,
+        "voterName": player_name,
+        "lcuGameId": vote.lcu_game_id,
+        "voteCounts": vote_counts,
+        "voteCount": vote_count,
+        "requiredVotes": required_votes,
+        "voteWeight": _coerce_vote_count(result.vote_weight),
+        "specialUserVote": vote_weight > 1,
+        "votedPlayers": result.voted_players,
+        "hasConsensus": result.has_consensus,
+        "shouldLink": False,
+        "linked": False,
+    }
+    await event_bus.publish("match_vote_update", event_payload)
+    await event_bus.publish("match_vote_progress", event_payload)
+
+    return {
+        "success": True,
+        "matchId": match_id,
+        "lcuGameId": vote.lcu_game_id,
+        "voteCount": vote_count,
+        "requiredVotes": required_votes,
+        "voteWeight": _coerce_vote_count(result.vote_weight),
+        "voterName": player_name,
+        "specialUserVote": vote_weight > 1,
+        "hasConsensus": result.has_consensus,
+        "shouldLink": False,
+        "linked": False,
+        "matchStatus": match.status,
+    }
 
 
 @router.get("/{match_id}/votes")
@@ -157,8 +298,11 @@ async def get_match_votes(
     match_id: int,
     vote_service: MatchVoteService = Depends(get_vote_service),
 ):
-    """Retorna os votos de uma partida."""
-    return await vote_service.get_vote_status(match_id)
+    """Retorna contagem atual de votos por lcuGameId."""
+    status_payload = await vote_service.get_vote_status(match_id)
+    if not status_payload:
+        return {}
+    return _serialize_vote_counts(status_payload.get("distribution", {}))
 
 
 @router.get("/{match_id}/history", response_model=MatchHistory)

@@ -374,7 +374,14 @@ class LcuService:
             return data["games"].get("games", [])
         
         return []
-    
+
+    async def get_game_details(self, game_id: int) -> Optional[dict]:
+        """Busca detalhes completos de um jogo especifico do historico do LCU."""
+        return await self._request(
+            "GET",
+            f"/lol-match-history/v1/games/{game_id}",
+        )
+
     async def get_live_game(self) -> Optional[dict]:
         """Busca informações do jogo ao vivo."""
         return await self._request("GET", "/lol-gameflow/v1/session")

@@ -5,6 +5,7 @@ Serviço de votação para vincular partidas do sistema com jogos do LCU.
 """
 
 import asyncio
+import math
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Optional
@@ -55,6 +56,10 @@ class VoteSession:
     @property
     def total_voters(self) -> int:
         return len(self.players)
+
+    @property
+    def required_votes(self) -> int:
+        return max(1, math.ceil(self.total_voters * self.threshold_percentage))
     
     def get_vote_distribution(self) -> dict[int, float]:
         """Retorna distribuição de votos por game_id (soma de pesos)."""
@@ -75,12 +80,15 @@ class VoteSession:
             return None
         
         distribution = self.get_vote_distribution()
-        total_weight = sum(distribution.values())
-        
-        for game_id, weight in distribution.items():
-            if weight / total_weight >= self.threshold_percentage:
-                return game_id
-        
+        required_votes = self.required_votes
+        eligible = [
+            game_id
+            for game_id, weight in distribution.items()
+            if weight >= required_votes
+        ]
+        if eligible:
+            return max(eligible, key=lambda game_id: distribution[game_id])
+
         return None
 
 
@@ -95,7 +103,12 @@ class VoteResult:
     current_votes: int
     total_players: int
     has_consensus: bool
+    vote_weight: float = 1.0
+    current_weighted_votes: float = 0.0
+    required_votes: int = 0
     winning_game_id: Optional[int] = None
+    vote_distribution: dict[int, float] = field(default_factory=dict)
+    voted_players: list[str] = field(default_factory=list)
     error: Optional[str] = None
 
 
@@ -161,6 +174,10 @@ class MatchVoteService:
             Sessão de votação criada
         """
         async with self._lock:
+            existing = self._sessions.get(match_id)
+            if existing:
+                return existing
+
             session = VoteSession(
                 match_id=match_id,
                 players=set(players),
@@ -187,6 +204,7 @@ class MatchVoteService:
         match_id: int,
         summoner_name: str,
         lcu_game_id: int,
+        vote_weight: Optional[float] = None,
     ) -> VoteResult:
         """
         Registra um voto.
@@ -205,8 +223,9 @@ class MatchVoteService:
             # Validações
             if not session:
                 raise MatchNotFoundError(match_id)
-            
-            if summoner_name not in session.players:
+
+            player_name = self._resolve_player_name(session, summoner_name)
+            if player_name is None:
                 raise PlayerNotInMatchError(summoner_name, match_id)
             
             if session.is_expired:
@@ -214,40 +233,53 @@ class MatchVoteService:
             
             # Determina peso do voto
             weight = (
-                self.SPECIAL_USER_WEIGHT 
-                if summoner_name in self._special_users 
-                else self.NORMAL_VOTE_WEIGHT
+                float(vote_weight)
+                if vote_weight is not None
+                else (
+                    self.SPECIAL_USER_WEIGHT
+                    if player_name in self._special_users
+                    else self.NORMAL_VOTE_WEIGHT
+                )
             )
             
             # Registra voto (sobrescreve se já votou)
-            session.votes[summoner_name] = Vote(
-                summoner_name=summoner_name,
+            session.votes[player_name] = Vote(
+                summoner_name=player_name,
                 lcu_game_id=lcu_game_id,
                 weight=weight,
             )
-            
-            # Verifica consenso
+
+            distribution = session.get_vote_distribution()
+            current_weighted_votes = distribution.get(lcu_game_id, 0.0)
             winning_game_id = session.get_winning_game_id()
             has_consensus = winning_game_id is not None
             
             result = VoteResult(
                 success=True,
                 match_id=match_id,
-                summoner_name=summoner_name,
+                summoner_name=player_name,
                 lcu_game_id=lcu_game_id,
                 current_votes=session.vote_count,
                 total_players=session.total_voters,
                 has_consensus=has_consensus,
+                vote_weight=weight,
+                current_weighted_votes=current_weighted_votes,
+                required_votes=session.required_votes,
                 winning_game_id=winning_game_id,
+                vote_distribution=distribution,
+                voted_players=list(session.votes.keys()),
             )
             
             # Notifica
             await event_bus.publish("vote.received", {
                 "match_id": match_id,
-                "summoner_name": summoner_name,
+                "summoner_name": player_name,
                 "lcu_game_id": lcu_game_id,
                 "weight": weight,
                 "current_votes": session.vote_count,
+                "current_weighted_votes": current_weighted_votes,
+                "required_votes": session.required_votes,
+                "vote_distribution": distribution,
                 "has_consensus": has_consensus,
             })
             
@@ -280,6 +312,7 @@ class MatchVoteService:
             "match_id": match_id,
             "votes_count": session.vote_count,
             "total_players": session.total_voters,
+            "required_votes": session.required_votes,
             "distribution": distribution,
             "winning_game_id": winning,
             "has_consensus": winning is not None,
@@ -390,6 +423,20 @@ class MatchVoteService:
             "forced": forced,
             "final_votes": session.vote_count if session else 0,
         })
+
+    def _resolve_player_name(
+        self,
+        session: VoteSession,
+        summoner_name: str,
+    ) -> Optional[str]:
+        if summoner_name in session.players:
+            return summoner_name
+
+        normalized = summoner_name.strip().lower()
+        for player_name in session.players:
+            if player_name.strip().lower() == normalized:
+                return player_name
+        return None
 
 
 # Factory function para dependency injection

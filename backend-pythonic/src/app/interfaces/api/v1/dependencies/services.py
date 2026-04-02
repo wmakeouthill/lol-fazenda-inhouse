@@ -14,10 +14,15 @@ from app.application.services.match_history_service import (
     get_match_history_service as get_match_history_service_factory,
 )
 from app.application.services.match_service import MatchService
+from app.application.services.match_vote_flow_service import MatchVoteFlowService
 from app.application.services.match_vote_service import get_match_vote_service
 from app.application.services.matchmaking_service import MatchmakingService
 from app.application.services.player_service import PlayerService
 from app.application.services.queue_service import QueueService
+from app.application.services.special_user_service import (
+    SpecialUserService,
+    get_special_user_service as get_special_user_service_factory,
+)
 from app.application.services.idempotency_service import IdempotencyService
 from app.application.services.unified_log_service import (
     UnifiedLogService,
@@ -25,6 +30,7 @@ from app.application.services.unified_log_service import (
 )
 from app.infrastructure.database.session import get_session
 from app.infrastructure.external.champion_service import get_champion_service
+from app.infrastructure.external.lcu_service import get_lcu_service
 from app.infrastructure.repositories import (
     SQLAlchemyDiscordConfigRepository,
     SQLAlchemyDiscordLolLinkRepository,
@@ -135,6 +141,27 @@ def get_matchmaking_service(
 def get_vote_service():
     """Retorna MatchVoteService singleton."""
     return get_match_vote_service()
+
+
+def get_special_user_service(
+    session: AsyncSession = Depends(get_session),
+) -> SpecialUserService:
+    """Retorna SpecialUserService com acesso ao banco."""
+    return get_special_user_service_factory(session)
+
+
+def get_match_vote_flow_service(
+    match_repo: SQLAlchemyMatchRepository = Depends(get_match_repository),
+    vote_service=Depends(get_vote_service),
+    special_user_service: SpecialUserService = Depends(get_special_user_service),
+) -> MatchVoteFlowService:
+    """Retorna MatchVoteFlowService."""
+    return MatchVoteFlowService(
+        match_repository=match_repo,
+        vote_service=vote_service,
+        special_user_service=special_user_service,
+        lcu_service=get_lcu_service(),
+    )
 
 
 def get_log_service() -> UnifiedLogService:
