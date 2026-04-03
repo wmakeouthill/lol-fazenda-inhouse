@@ -229,6 +229,12 @@ async def test_consensus_links_match_and_emits_match_linked(monkeypatch) -> None
         "match_vote_progress",
         "match_linked",
     ]
+    vote_update_payload = emitted_events[0][1]
+    assert vote_update_payload["status"] == "voted"
+    assert vote_update_payload["votedCount"] == 3
+    assert vote_update_payload["totalPlayers"] == 10
+    assert vote_update_payload["winnerTeam"] == "blue"
+    assert vote_update_payload["votedFor"] == "blue"
 
 
 @pytest.mark.asyncio
@@ -267,3 +273,7 @@ async def test_consensus_without_lcu_data_does_not_enable_should_link(monkeypatc
         "match_vote_update",
         "match_vote_progress",
     ]
+    vote_update_payload = emitted_events[0][1]
+    assert vote_update_payload["status"] == "voted"
+    assert vote_update_payload["votedCount"] == 3
+    assert vote_update_payload["totalPlayers"] == 10

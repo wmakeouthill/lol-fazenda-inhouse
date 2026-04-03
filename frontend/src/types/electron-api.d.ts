@@ -35,6 +35,9 @@ declare global {
 
       // === GAME EVENTS ===
       onGameStarted: (callback: (event: any, data: any) => void) => void;
+      onMatchLinked: (callback: (event: any, data: any) => void) => void;
+      onGameEnded: (callback: (event: any, data: any) => void) => void;
+      onGameLpUpdate: (callback: (event: any, data: any) => void) => void;
       onWinnerModal: (callback: (event: any, data: any) => void) => void;
       onVoteWinner: (callback: (event: any, data: any) => void) => void;
       onMatchVoteProgress: (callback: (event: any, data: any) => void) => void;
@@ -88,6 +91,7 @@ declare global {
       gameActionPickChampion: (pickData: any) => Promise<boolean>;
       gameActionBanChampion: (banData: any) => Promise<boolean>;
       gameActionConfirmDraft: (draftData: any) => Promise<boolean>;
+      gameActionVoteGameId: (voteData: any) => Promise<any>;
       gameActionVoteWinner: (voteData: any) => Promise<boolean>;
       gameActionReportResult: (resultData: any) => Promise<boolean>;
       gameActionMuteSpectator: (muteData: any) => Promise<boolean>;

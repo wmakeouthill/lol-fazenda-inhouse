@@ -13,6 +13,18 @@ const WebSocket = require("ws");
 const ipcMain = electron?.ipcMain || electron?.default?.ipcMain;
 const GrpcManager = require("./src/grpc/grpc_manager");
 
+GrpcManager.onConnectionChange = (connectionData) => {
+  if (!connectionData?.connected) {
+    return;
+  }
+
+  handleBackendConnectionSuccessMessage({
+    type: "backend_connection_success",
+    transport: "grpc",
+    ...connectionData,
+  });
+};
+
 if (!app || !BrowserWindow) {
   let electronPath = null;
   if (typeof electron === "string") {
@@ -253,6 +265,7 @@ function buildCustomSessionId(fullName) {
 }
 
 function getPlayerName(player) {
+  if (typeof player === "string") return player;
   if (!player || typeof player !== "object") return null;
   return player.summonerName || player.gameName || player.name || null;
 }
@@ -764,6 +777,7 @@ const GRPC_EVENT_MAPPING = {
   "match.player_accepted": "player_accepted",
   "match.player_declined": "player_declined",
   "match.cancelled": "match_cancelled",
+  match_linked: "match_linked",
   "draft.draft_started": "draft_started",
   "draft.draft_action": "draft_updated",
   "draft.draft_completed": "draft_updated",
@@ -774,6 +788,8 @@ const GRPC_EVENT_MAPPING = {
   "draft.confirmed": "draft_confirmed",
   "draft.cancelled": "draft_cancelled",
   "game.started": "game_started",
+  "game.ended": "game_ended",
+  "game.lp_update": "game_lp_update",
   "game.cancelled": "game_cancelled",
 };
 
@@ -879,6 +895,48 @@ async function postCriticalEventAckToBackend(ackType, matchId, summonerName) {
     throw new Error(
       data?.error ||
         `Falha ao confirmar ack critico no backend (HTTP ${response.status})`
+    );
+  }
+
+  return data;
+}
+
+async function postMatchVoteToBackend(matchId, summonerName, lcuGameId) {
+  if (!currentBackendBaseUrl) {
+    throw new Error("Backend URL atual nao disponivel no Electron");
+  }
+
+  const response = await fetch(
+    `${currentBackendBaseUrl}/api/match/${matchId}/vote`,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "User-Agent": "LoL-Matchmaking-Electron/1.0.0",
+        "X-Summoner-Name": summonerName,
+        ...(process.env.BACKEND_GATEWAY_TOKEN
+          ? { Authorization: "Bearer " + process.env.BACKEND_GATEWAY_TOKEN }
+          : {}),
+      },
+      body: JSON.stringify({
+        summonerName,
+        lcuGameId,
+      }),
+    }
+  );
+
+  let data = null;
+  try {
+    data = await response.json();
+  } catch (_error) {
+    data = null;
+  }
+
+  if (!response.ok || data?.success === false) {
+    throw new Error(
+      data?.detail ||
+        data?.error ||
+        `Falha ao votar na vinculacao da partida (HTTP ${response.status})`
     );
   }
 
@@ -1905,6 +1963,9 @@ const WEB_SOCKET_HANDLERS = new Map([
   ["vote_winner", handleVoteWinnerEvent],
   ["match_vote_progress", handleMatchVoteProgressEvent],
   ["match_vote_update", handleMatchVoteUpdateEvent],
+  ["match_linked", handleMatchLinkedEvent],
+  ["game_ended", handleGameEndedEvent],
+  ["game_lp_update", handleGameLpUpdateEvent],
   ["spectator_muted", handleSpectatorMutedEvent],
   ["spectator_unmuted", handleSpectatorUnmutedEvent],
   ["draft_cancelled", handleDraftCancelledEvent],
@@ -2486,6 +2547,16 @@ async function isWinnerModalForThisPlayer(json, currentSummoner) {
 
   if (
     isPlayerInList(
+      json.recipients,
+      currentNormalized,
+      "🏆 [winner-modal] ✅ Jogador encontrado em recipients:"
+    ) ||
+    isPlayerInList(
+      json.players,
+      currentNormalized,
+      "🏆 [winner-modal] ✅ Jogador encontrado em players:"
+    ) ||
+    isPlayerInList(
       json.team1,
       currentNormalized,
       "🏆 [winner-modal] ✅ Jogador encontrado em team1:"
@@ -2515,6 +2586,16 @@ async function isVoteWinnerForThisPlayer(json, currentSummoner) {
   const currentNormalized = normalizeSummonerName(currentSummoner);
 
   if (
+    isPlayerInList(
+      json.recipients,
+      currentNormalized,
+      "🗳️ [vote-winner] ✅ Jogador encontrado em recipients:"
+    ) ||
+    isPlayerInList(
+      json.players,
+      currentNormalized,
+      "🗳️ [vote-winner] ✅ Jogador encontrado em players:"
+    ) ||
     isPlayerInList(
       json.team1,
       currentNormalized,
@@ -3521,6 +3602,112 @@ async function handleMatchVoteUpdateEvent(json) {
   }
 }
 
+async function handleMatchLinkedEvent(json) {
+  try {
+    safeLog("🔗 [match-linked] ===== MATCH_LINKED RECEBIDO NO ELECTRON =====");
+    safeLog("🔗 [match-linked] MatchId:", json.matchId);
+    safeLog("🔗 [match-linked] Winner:", json.winner);
+
+    const currentSummoner = await getCurrentSummonerFromLCU();
+    safeLog(
+      "🔗 [match-linked] Current summoner:",
+      currentSummoner || "UNKNOWN"
+    );
+
+    const isForThisPlayer = await isVoteWinnerForThisPlayer(
+      json,
+      currentSummoner
+    );
+
+    if (!isForThisPlayer) {
+      safeLog(
+        "🔗 [match-linked] ❌ Match_linked NÃO é para este jogador - ignorando"
+      );
+      return;
+    }
+
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send("match-linked", json);
+      safeLog(
+        "🔗 [match-linked] ✅ Match_linked enviado para o frontend via IPC"
+      );
+    }
+  } catch (error) {
+    safeLog("❌ [match-linked] Erro ao processar match_linked:", error);
+  }
+}
+
+async function handleGameEndedEvent(json) {
+  try {
+    safeLog("🏁 [game-ended] ===== GAME_ENDED RECEBIDO NO ELECTRON =====");
+    safeLog("🏁 [game-ended] MatchId:", json.matchId);
+    safeLog("🏁 [game-ended] Winner:", json.winner);
+
+    const currentSummoner = await getCurrentSummonerFromLCU();
+    safeLog(
+      "🏁 [game-ended] Current summoner:",
+      currentSummoner || "UNKNOWN"
+    );
+
+    const isForThisPlayer = await isVoteWinnerForThisPlayer(
+      json,
+      currentSummoner
+    );
+
+    if (!isForThisPlayer) {
+      safeLog(
+        "🏁 [game-ended] ❌ Game_ended NÃO é para este jogador - ignorando"
+      );
+      return;
+    }
+
+    clearPendingCriticalRendererEvent(json.matchId);
+
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send("game-ended", json);
+      safeLog(
+        "🏁 [game-ended] ✅ Game_ended enviado para o frontend via IPC"
+      );
+    }
+  } catch (error) {
+    safeLog("❌ [game-ended] Erro ao processar game_ended:", error);
+  }
+}
+
+async function handleGameLpUpdateEvent(json) {
+  try {
+    safeLog("📈 [game-lp-update] ===== GAME_LP_UPDATE RECEBIDO NO ELECTRON =====");
+    safeLog("📈 [game-lp-update] MatchId:", json.matchId);
+
+    const currentSummoner = await getCurrentSummonerFromLCU();
+    safeLog(
+      "📈 [game-lp-update] Current summoner:",
+      currentSummoner || "UNKNOWN"
+    );
+
+    const isForThisPlayer = await isVoteWinnerForThisPlayer(
+      json,
+      currentSummoner
+    );
+
+    if (!isForThisPlayer) {
+      safeLog(
+        "📈 [game-lp-update] ❌ Game_lp_update NÃO é para este jogador - ignorando"
+      );
+      return;
+    }
+
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send("game-lp-update", json);
+      safeLog(
+        "📈 [game-lp-update] ✅ Game_lp_update enviado para o frontend via IPC"
+      );
+    }
+  } catch (error) {
+    safeLog("❌ [game-lp-update] Erro ao processar game_lp_update:", error);
+  }
+}
+
 // ✅ SPECTATOR EVENT HANDLERS
 async function handleSpectatorMutedEvent(json) {
   try {
@@ -4002,6 +4189,31 @@ ipcMain.handle("game-action-confirm-draft", async (event, draftData) => {
 });
 
 // === GAME IN PROGRESS ACTIONS ===
+ipcMain.handle("game-action-vote-game-id", async (_event, voteData) => {
+  console.log("[electron] [IPC] game-action-vote-game-id", voteData);
+  try {
+    const lcuGameId = Number(voteData?.lcuGameId ?? voteData?.gameId);
+    if (!voteData?.matchId || !Number.isFinite(lcuGameId) || lcuGameId <= 0) {
+      throw new Error("Parametros invalidos para votar na vinculacao da partida");
+    }
+
+    const summonerName = await resolveValidatedSummonerName(
+      voteData?.summonerName || voteData?.playerId
+    );
+    return await postMatchVoteToBackend(
+      voteData.matchId,
+      summonerName,
+      lcuGameId
+    );
+  } catch (error) {
+    console.error("[electron] Erro ao votar gameId via backend:", error);
+    return {
+      success: false,
+      error: error?.message || String(error),
+    };
+  }
+});
+
 ipcMain.handle("game-action-vote-winner", async (event, voteData) => {
   console.log("[electron] 🎮 [IPC] game-action-vote-winner (gRPC)", voteData);
   try {

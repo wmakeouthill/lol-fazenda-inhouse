@@ -368,6 +368,8 @@ class MatchVoteFlowService:
             "lcuGameId": requested_game_id,
             "voteCounts": self._serialize_vote_counts(vote_result.vote_distribution),
             "voteCount": self._coerce_vote_count(vote_result.current_weighted_votes),
+            "votedCount": len(vote_result.voted_players),
+            "totalPlayers": len(match.all_players),
             "requiredVotes": vote_result.required_votes,
             "voteWeight": self._coerce_vote_count(vote_result.vote_weight),
             "specialUserVote": vote_weight > 1,
@@ -376,9 +378,12 @@ class MatchVoteFlowService:
             "shouldLink": should_link,
             "linked": link_result.linked,
             "matchStatus": match.status,
+            "status": "voted",
         }
         if link_result.winner:
             payload["winner"] = link_result.winner
+            payload["winnerTeam"] = link_result.winner
+            payload["votedFor"] = link_result.winner
         if link_result.reason:
             payload["linkReason"] = link_result.reason
         return payload

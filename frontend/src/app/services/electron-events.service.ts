@@ -39,6 +39,9 @@ export class ElectronEventsService {
 
   // === GAME EVENTS (SIGNALS) ===
   public gameStarted: WritableSignal<any> = signal(null);
+  public matchLinked: WritableSignal<any> = signal(null);
+  public gameEnded: WritableSignal<any> = signal(null);
+  public gameLpUpdate: WritableSignal<any> = signal(null);
   public winnerModal: WritableSignal<any> = signal(null);
   public voteWinner: WritableSignal<any> = signal(null);
   public matchVoteProgress: WritableSignal<any> = signal(null);
@@ -73,6 +76,9 @@ export class ElectronEventsService {
   public readonly draftConfirmed$: Observable<any> = toObservable(this.draftConfirmed);
   public readonly draftConfirmationUpdate$: Observable<any> = toObservable(this.draftConfirmationUpdate);
   public readonly gameStarted$: Observable<any> = toObservable(this.gameStarted);
+  public readonly matchLinked$: Observable<any> = toObservable(this.matchLinked);
+  public readonly gameEnded$: Observable<any> = toObservable(this.gameEnded);
+  public readonly gameLpUpdate$: Observable<any> = toObservable(this.gameLpUpdate);
   public readonly winnerModal$: Observable<any> = toObservable(this.winnerModal);
   public readonly voteWinner$: Observable<any> = toObservable(this.voteWinner);
   public readonly matchVoteProgress$: Observable<any> = toObservable(this.matchVoteProgress);
@@ -221,6 +227,21 @@ export class ElectronEventsService {
           this.gameStarted.set({ ...data });
         });
 
+        globalThis.window.electronAPI.onMatchLinked((event: any, data: any) => {
+          console.log('🎯 [ElectronEvents] match-linked recebido:', data);
+          this.matchLinked.set({ ...data });
+        });
+
+        globalThis.window.electronAPI.onGameEnded((event: any, data: any) => {
+          console.log('🎯 [ElectronEvents] game-ended recebido:', data);
+          this.gameEnded.set({ ...data });
+        });
+
+        globalThis.window.electronAPI.onGameLpUpdate((event: any, data: any) => {
+          console.log('🎯 [ElectronEvents] game-lp-update recebido:', data);
+          this.gameLpUpdate.set({ ...data });
+        });
+
         globalThis.window.electronAPI.onWinnerModal((event: any, data: any) => {
           console.log('🎯 [ElectronEvents] winner-modal recebido:', data);
           // ✅ SIGNALS FIX: Criar nova referência para evitar mutação
@@ -317,6 +338,10 @@ export class ElectronEventsService {
     this.matchFound.set(null);
     this.draftStarted.set(null);
     this.gameInProgress.set(null);
+    this.gameStarted.set(null);
+    this.matchLinked.set(null);
+    this.gameEnded.set(null);
+    this.gameLpUpdate.set(null);
     this.matchCancelled.set(null);
     this.draftCancelled.set(null);
     this.gameCancelled.set(null);

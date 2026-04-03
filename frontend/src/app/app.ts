@@ -482,6 +482,28 @@ export class App implements OnInit, OnDestroy {
       }
     });
 
+    this.electronEvents.gameEnded$.subscribe(gameEndedData => {
+      if (gameEndedData) {
+        console.log('🎯 [App] game-ended recebido do Electron:', gameEndedData);
+        this.gameResult = { ...gameEndedData };
+        this.clearActiveStates();
+        this.addNotification('success', 'Jogo Concluído!', 'A partida foi finalizada.');
+        this.cdr.markForCheck();
+      }
+    });
+
+    this.electronEvents.gameLpUpdate$.subscribe(lpUpdateData => {
+      if (lpUpdateData) {
+        console.log('🎯 [App] game-lp-update recebido do Electron:', lpUpdateData);
+        this.gameResult = {
+          ...(this.gameResult || {}),
+          lpUpdate: lpUpdateData
+        };
+        this.addNotification('success', 'LP Atualizado', 'O resultado final da partida foi aplicado.');
+        this.cdr.markForCheck();
+      }
+    });
+
     this.electronEvents.winnerModal$.subscribe(winnerData => {
       if (winnerData) {
         console.log('🎯 [App] winner-modal recebido do Electron:', winnerData);
@@ -841,7 +863,24 @@ export class App implements OnInit, OnDestroy {
    */
   private handleGameStarted(gameData: any) {
     console.log('🎮 [App] Game iniciado!');
+    this.audioService.stopDraftMusic();
+    this.audioService.stopMatchFound();
+    const normalizedGameData = gameData?.gameData || gameData?.data?.gameData || gameData;
+
+    if (normalizedGameData) {
+      this.gameData = {
+        ...normalizedGameData,
+        matchId: normalizedGameData.matchId || gameData?.matchId || gameData?.data?.matchId
+      };
+      if (this.gameData?.matchId) {
+        this.lastMatchId = this.gameData.matchId;
+      }
+    }
+
     this.inGamePhase = true;
+    this.inDraftPhase = false;
+    this._showMatchFoundSignal.set(false);
+    this._isInQueueSignal.set(false);
     this.cdr.markForCheck();
   }
 

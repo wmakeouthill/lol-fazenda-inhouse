@@ -142,6 +142,9 @@ const electronAPI = {
 
   // ✅ GAME EVENTS
   onGameStarted: (callback) => ipcRenderer.on("game-started", callback),
+  onMatchLinked: (callback) => ipcRenderer.on("match-linked", callback),
+  onGameEnded: (callback) => ipcRenderer.on("game-ended", callback),
+  onGameLpUpdate: (callback) => ipcRenderer.on("game-lp-update", callback),
   onWinnerModal: (callback) => ipcRenderer.on("winner-modal", callback),
   onVoteWinner: (callback) => ipcRenderer.on("vote-winner", callback),
   onMatchVoteProgress: (callback) =>
@@ -361,6 +364,14 @@ electronAPI.gameActionVoteWinner = (voteData) => {
     return ipcRenderer.invoke("game-action-vote-winner", voteData);
   } catch (e) {
     return Promise.resolve(false);
+  }
+};
+
+electronAPI.gameActionVoteGameId = (voteData) => {
+  try {
+    return ipcRenderer.invoke("game-action-vote-game-id", voteData);
+  } catch (e) {
+    return Promise.resolve({ success: false });
   }
 };
 

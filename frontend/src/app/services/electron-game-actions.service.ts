@@ -260,6 +260,32 @@ export class ElectronGameActionsService {
   }
 
   /**
+   * ✅ Votar no gameId do LCU para vincular a partida real
+   */
+  async voteGameId(voteData: {
+    matchId: number;
+    lcuGameId: number;
+    timestamp?: number;
+    [key: string]: any;
+  }): Promise<any> {
+    try {
+      console.log('🎯 [ElectronGameActions] Votando gameId do LCU:', voteData);
+
+      if (!this.isElectron() || !globalThis.window.electronAPI?.gameActionVoteGameId) {
+        console.warn('⚠️ [ElectronGameActions] ElectronAPI não disponível');
+        return { success: false, error: 'ElectronAPI não disponível' };
+      }
+
+      const result = await globalThis.window.electronAPI.gameActionVoteGameId(voteData);
+      console.log('🎯 [ElectronGameActions] Resultado voto gameId:', result);
+      return result;
+    } catch (error) {
+      console.error('❌ [ElectronGameActions] Erro ao votar gameId do LCU:', error);
+      return { success: false, error };
+    }
+  }
+
+  /**
    * ✅ Reportar resultado da partida
    */
   async reportResult(resultData: {

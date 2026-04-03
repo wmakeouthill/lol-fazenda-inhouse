@@ -10,6 +10,7 @@ import { LcuMatchConfirmationModalComponent } from '../lcu-match-confirmation-mo
 import { WinnerConfirmationModalComponent } from '../winner-confirmation-modal/winner-confirmation-modal.component';
 import { SpectatorsModalComponent } from '../spectators-modal/spectators-modal.component';
 import { ElectronEventsService } from '../../services/electron-events.service';
+import { ElectronGameActionsService } from '../../services/electron-game-actions.service';
 
 type TeamColor = 'blue' | 'red';
 
@@ -167,7 +168,8 @@ export class GameInProgressComponent implements OnInit, OnDestroy, OnChanges {
     private readonly profileIconService: ProfileIconService,
     public botService: BotService,
     private readonly cdr: ChangeDetectorRef,
-    private electronEvents: ElectronEventsService
+    private electronEvents: ElectronEventsService,
+    private readonly electronGameActions: ElectronGameActionsService
   ) { } ngOnInit() {
     logGameInProgress('🚀 [GameInProgress] Inicializando componente...');
 
@@ -870,12 +872,21 @@ export class GameInProgressComponent implements OnInit, OnDestroy, OnChanges {
     try {
       logGameInProgress('📡 [GameInProgress] Enviando requisição de cancelamento para matchId:', matchIdValue);
 
-      // Chamar endpoint DELETE /api/match/{matchId}/cancel
-      const response: any = await firstValueFrom(
-        this.apiService.cancelMatchInProgress(matchIdValue)
-      );
+      let response: any;
+      if (this.electronGameActions.isElectron()) {
+        response = await this.electronGameActions.cancelMatch({
+          matchId: matchIdValue,
+          reason: 'cancelled_in_progress',
+          timestamp: Date.now()
+        });
+      } else {
+        response = await firstValueFrom(
+          this.apiService.cancelMatchInProgress(matchIdValue)
+        );
+      }
 
-      if (response?.success) {
+      const success = response === true || response?.success === true;
+      if (success) {
         logGameInProgress('✅ [GameInProgress] Partida cancelada com sucesso');
         // O WebSocket vai receber o evento match_cancelled e redirecionar
       } else {
@@ -2605,7 +2616,9 @@ export class GameInProgressComponent implements OnInit, OnDestroy, OnChanges {
         if (player) {
           player.voteStatus = 'voted';
           player.votedAt = new Date().toISOString();
-          player.votedFor = data.winnerTeam || 'blue';
+          if (data.winnerTeam || data.winner) {
+            player.votedFor = data.winnerTeam || data.winner;
+          }
           console.log('✅ [GameInProgress] Jogador votou:', player.summonerName, 'Status:', player.voteStatus);
         } else {
           console.log('⚠️ [GameInProgress] Jogador não encontrado:', votedPlayerName);

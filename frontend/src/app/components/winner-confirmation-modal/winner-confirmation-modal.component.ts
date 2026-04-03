@@ -6,6 +6,8 @@ import { Subscription, firstValueFrom } from 'rxjs';
 import { ApiService } from '../../services/api';
 import { ChampionService } from '../../services/champion.service';
 import { DataDragonService } from '../../services/data-dragon.service';
+import { ElectronEventsService } from '../../services/electron-events.service';
+import { ElectronGameActionsService } from '../../services/electron-game-actions.service';
 
 interface CustomMatch {
   gameId: number;
@@ -89,7 +91,9 @@ export class WinnerConfirmationModalComponent implements OnInit, OnDestroy {
     private apiService: ApiService,
     private readonly http: HttpClient,
     private championService: ChampionService,
-    private dataDragon: DataDragonService
+    private dataDragon: DataDragonService,
+    private readonly electronEvents: ElectronEventsService,
+    private readonly electronGameActions: ElectronGameActionsService
   ) {
     this.baseUrl = this.apiService.getBaseUrl();
   }
@@ -190,11 +194,39 @@ export class WinnerConfirmationModalComponent implements OnInit, OnDestroy {
   }
 
   private setupWebSocketListeners() {
+    if (this.apiService.isElectron()) {
+      this.wsSubscription = new Subscription();
+      this.wsSubscription.add(
+        this.electronEvents.matchVoteProgress$.subscribe((data: any) => {
+          if (data) {
+            this.handleVoteProgress(data);
+          }
+        })
+      );
+      this.wsSubscription.add(
+        this.electronEvents.matchVoteUpdate$.subscribe((data: any) => {
+          if (data) {
+            this.handleVoteUpdate(data);
+          }
+        })
+      );
+      this.wsSubscription.add(
+        this.electronEvents.matchLinked$.subscribe((data: any) => {
+          if (data) {
+            this.handleMatchLinked(data);
+          }
+        })
+      );
+      return;
+    }
+
     this.wsSubscription = this.apiService.onWebSocketMessage().subscribe({
       next: (message) => {
         const { type, data } = message;
 
-        if (type === 'match_vote_update') {
+        if (type === 'match_vote_progress') {
+          this.handleVoteProgress(data);
+        } else if (type === 'match_vote_update') {
           this.handleVoteUpdate(data);
         } else if (type === 'match_linked') {
           this.handleMatchLinked(data);
@@ -238,12 +270,59 @@ export class WinnerConfirmationModalComponent implements OnInit, OnDestroy {
       this.voteCounts.set(newVoteCounts);
       this.updateVoteCountsInOptions();
     }
+
+    if (Array.isArray(data.votedPlayers)) {
+      this.updatePlayerVoteStatuses(data.votedPlayers, data.totalPlayers);
+    } else if (data.playerName && data.status === 'voted') {
+      const existingVotedPlayers = Array.from(this.playerVoteStatuses().entries())
+        .filter(([, status]) => status.voteStatus === 'voted')
+        .map(([summonerName]) => summonerName);
+      if (!existingVotedPlayers.includes(data.playerName)) {
+        existingVotedPlayers.push(data.playerName);
+      }
+      this.updatePlayerVoteStatuses(existingVotedPlayers, data.totalPlayers);
+    }
+  }
+
+  private handleVoteProgress(data: any) {
+    console.log('📊 [WinnerModal] Progresso de votos recebido:', data);
+
+    const currentMatchId = this.matchId();
+    if (data.matchId !== currentMatchId) return;
+
+    if (Array.isArray(data.votedPlayers)) {
+      this.updatePlayerVoteStatuses(data.votedPlayers, data.totalPlayers);
+    }
+  }
+
+  private updatePlayerVoteStatuses(votedPlayers: string[], totalPlayers?: number): void {
+    const normalizedVotedPlayers = new Set(
+      votedPlayers
+        .filter((playerName) => !!playerName)
+        .map((playerName) => playerName.toLowerCase())
+    );
+    const nextStatuses = new Map<string, PlayerVoteStatus>();
+    const currentPlayers = this.currentPlayers();
+
+    currentPlayers.forEach((player) => {
+      const summonerName = player?.summonerName || player?.name;
+      if (!summonerName) return;
+
+      nextStatuses.set(summonerName, {
+        summonerName,
+        voteStatus: normalizedVotedPlayers.has(summonerName.toLowerCase()) ? 'voted' : 'pending'
+      });
+    });
+
+    this.playerVoteStatuses.set(nextStatuses);
+    this.votedCount.set(votedPlayers.length);
+    this.totalPlayers.set(totalPlayers || currentPlayers.length || 10);
   }
 
   private handleMatchLinked(data: any) {
     console.log('🔗 [WinnerModal] Partida vinculada:', data);
 
-    if (data.matchId !== this.matchId) return;
+    if (data.matchId !== this.matchId()) return;
 
     // Fechar modal automaticamente após vinculação
     setTimeout(() => {
@@ -505,54 +584,61 @@ export class WinnerConfirmationModalComponent implements OnInit, OnDestroy {
     console.log('🔍 [DEBUG 10/10] lcuGameId:', lcuGameId);
 
     try {
-      // ✅ PADRONIZAÇÃO: Usar HTTP POST direto (mesma técnica do draft pick/ban e draft confirmation)
-      console.log('🗳️ [WinnerModal] >>> ENVIANDO VOTO VIA HTTP POST DIRETO <<<');
-      console.log('🗳️ [WinnerModal] Parametros:', {
-        matchId: currentMatchId,
-        lcuGameId: lcuGameId,
-        currentPlayer: player
-      });
+      let voteResponse: any;
+      if (this.apiService.isElectron()) {
+        console.log('🗳️ [WinnerModal] >>> ENVIANDO VOTO VIA ELECTRON <<<');
+        voteResponse = await this.electronGameActions.voteGameId({
+          matchId: currentMatchId,
+          lcuGameId,
+          timestamp: Date.now()
+        });
+      } else {
+        console.log('🗳️ [WinnerModal] >>> ENVIANDO VOTO VIA HTTP POST DIRETO <<<');
+        console.log('🗳️ [WinnerModal] Parametros:', {
+          matchId: currentMatchId,
+          lcuGameId: lcuGameId,
+          currentPlayer: player
+        });
 
-      // ✅ MESMA TÉCNICA DO DRAFT: Construir summonerName do currentPlayer (prioridade igual ao draft)
-      let summonerName = '';
+        let summonerName = '';
 
-      // Prioridade 1: gameName#tagLine (formato completo com tag, usado no backend)
-      if (player?.gameName && player?.tagLine) {
-        summonerName = `${player.gameName}#${player.tagLine}`;
-        console.log('🎯 [WinnerModal] Usando gameName#tagLine:', summonerName);
-      } else if (player?.displayName) {
-        // Prioridade 2: displayName (pode incluir tag)
-        summonerName = player.displayName;
-        console.log('🎯 [WinnerModal] Usando displayName:', summonerName);
-      } else if (player?.summonerName) {
-        // Prioridade 3: summonerName (pode não ter tag)
-        summonerName = player.summonerName;
-        console.log('🎯 [WinnerModal] Usando summonerName:', summonerName);
+        if (player?.gameName && player?.tagLine) {
+          summonerName = `${player.gameName}#${player.tagLine}`;
+          console.log('🎯 [WinnerModal] Usando gameName#tagLine:', summonerName);
+        } else if (player?.displayName) {
+          summonerName = player.displayName;
+          console.log('🎯 [WinnerModal] Usando displayName:', summonerName);
+        } else if (player?.summonerName) {
+          summonerName = player.summonerName;
+          console.log('🎯 [WinnerModal] Usando summonerName:', summonerName);
+        }
+
+        if (!summonerName) {
+          console.error('❌ [WinnerModal] Não foi possível identificar summonerName do currentPlayer');
+          alert('Erro: Não foi possível identificar o jogador. Tente novamente.');
+          return;
+        }
+
+        const url = `${this.baseUrl}/match/${currentMatchId}/vote`;
+        const body = {
+          summonerName,
+          lcuGameId
+        };
+
+        console.log('📡 [WinnerModal] ENVIANDO HTTP POST:', { url, body });
+
+        voteResponse = await firstValueFrom(
+          this.http.post(url, body, {
+            headers: this.apiService.getAuthenticatedHeaders()
+          })
+        );
       }
 
-      if (!summonerName) {
-        console.error('❌ [WinnerModal] Não foi possível identificar summonerName do currentPlayer');
-        alert('Erro: Não foi possível identificar o jogador. Tente novamente.');
-        return;
+      if (voteResponse?.success === false) {
+        throw new Error(voteResponse.error || 'Erro ao registrar voto');
       }
 
-      // ✅ HTTP POST DIRETO (igual ao draft pick/ban e draft confirmation)
-      const url = `${this.baseUrl}/match/${currentMatchId}/vote`;
-      const body = {
-        summonerName: summonerName,
-        lcuGameId: lcuGameId,
-        voteWeight: this.selectedVoteWeight() // ✅ NOVO: Incluir peso do voto para special users
-      };
-
-      console.log('📡 [WinnerModal] ENVIANDO HTTP POST:', { url, body });
-
-      const voteResponse: any = await firstValueFrom(
-        this.http.post(url, body, {
-          headers: this.apiService.getAuthenticatedHeaders()
-        })
-      );
-
-      console.log('✅ [WinnerModal] <<< HTTP POST RETORNOU <<<');
+      console.log('✅ [WinnerModal] <<< VOTO RETORNOU <<<');
       // ✅ SIGNALS: Atualizar signal
       this.myVotedGameId.set(lcuGameId);
 

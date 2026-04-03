@@ -9,7 +9,14 @@ class GrpcManager {
     this.stream = null;
     this.isConnected = false;
     this.reconnectTimer = null;
+    this.heartbeatInterval = null;
     this.backendUrl = 'localhost:50052'; // Default gRPC port
+    this.streamState = null;
+    this.streamReconnectTimer = null;
+    this.isRestoringStream = false;
+    this.streamReconnectDelayMs = 1500;
+    this.onConnectionChange = null;
+    this.hasEverConnected = false;
 
     // Protos path base
     this.protoBaseDir = path.join(__dirname, '..', '..', 'protos', 'lol_fazenda', 'gateway', 'v1');
@@ -59,6 +66,13 @@ class GrpcManager {
   connect() {
     if (this.client) {
       this.client.close();
+    }
+
+    if (this.stream) {
+      try {
+        this.stream.cancel();
+      } catch (_error) {}
+      this.stream = null;
     }
 
     console.log(`[GrpcManager] Connecting to gRPC server at ${this.backendUrl}...`);
@@ -111,35 +125,27 @@ class GrpcManager {
   }
 
   startStream(summonerName, customSessionId, onData) {
+    this.streamState = {
+      summonerName,
+      customSessionId,
+      onData,
+    };
+
     if (!this.client || !this.isConnected) {
       console.warn('[GrpcManager] Cannot start stream: Client not connected');
-      // Retry later?
+      this.scheduleStreamReconnect('start-stream-before-connection');
       return;
     }
 
     if (this.stream) {
       console.log('[GrpcManager] Stream already open, closing...');
-      this.stream.cancel();
+      try {
+        this.stream.cancel();
+      } catch (_error) {}
+      this.stream = null;
     }
 
-    this.openStream(
-      summonerName,
-      customSessionId,
-      (event) => {
-        // On Data
-        if (onData) onData(event);
-      },
-      () => {
-        // On End
-        console.log('[GrpcManager] Stream ended by server');
-        this.stream = null;
-      },
-      (err) => {
-        // On Error
-        console.error('[GrpcManager] Stream error:', err);
-        this.stream = null;
-      }
-    );
+    void this.restoreStream('manual-start');
   }
 
   startHeartbeatLoop() {
@@ -154,12 +160,27 @@ class GrpcManager {
       this.client.Heartbeat(request, (error, response) => {
         if (error) {
           console.error('[GrpcManager] Heartbeat failed:', error.message);
+          const wasConnected = this.isConnected;
           this.isConnected = false;
-          // Trigger reconnection logic via main process listeners if needed
+          if (wasConnected && this.onConnectionChange) {
+            this.onConnectionChange({ connected: false, reason: 'heartbeat_failed' });
+          }
         } else {
           if (!this.isConnected) {
             console.log('[GrpcManager] Connected to backend! Latency:', Date.now() - response.server_timestamp_ms, 'ms');
             this.isConnected = true;
+            const isReconnected = this.hasEverConnected;
+            this.hasEverConnected = true;
+            if (this.onConnectionChange) {
+              this.onConnectionChange({
+                connected: true,
+                reconnected: isReconnected,
+                reason: isReconnected ? 'heartbeat_restored' : 'heartbeat_connected',
+              });
+            }
+            if (this.streamState && !this.stream) {
+              void this.restoreStream('heartbeat-restored');
+            }
           }
         }
       });
@@ -192,23 +213,104 @@ class GrpcManager {
     const request = { summoner_name: summonerName, custom_session_id: customSessionId };
 
     this.stream = this.client.OpenEventStream(request);
+    const activeStream = this.stream;
 
-    this.stream.on('data', (event) => {
+    activeStream.on('data', (event) => {
       console.log('[GrpcManager] Received event:', event.event_type);
       if (onData) onData(event);
     });
 
-    this.stream.on('end', () => {
+    activeStream.on('end', () => {
       console.log('[GrpcManager] Stream ended');
+      if (this.stream === activeStream) {
+        this.stream = null;
+        this.scheduleStreamReconnect('stream-ended');
+      }
       if (onEnd) onEnd();
     });
 
-    this.stream.on('error', (e) => {
+    activeStream.on('error', (e) => {
       console.error('[GrpcManager] Stream error:', e);
+      if (this.stream === activeStream) {
+        this.stream = null;
+        this.scheduleStreamReconnect('stream-error');
+      }
       if (onError) onError(e);
     });
 
-    return this.stream;
+    return activeStream;
+  }
+
+  clearStreamReconnectTimer() {
+    if (this.streamReconnectTimer) {
+      clearTimeout(this.streamReconnectTimer);
+      this.streamReconnectTimer = null;
+    }
+  }
+
+  scheduleStreamReconnect(reason) {
+    if (!this.streamState || this.streamReconnectTimer || this.stream) {
+      return;
+    }
+
+    console.log(`[GrpcManager] Scheduling stream reconnect (${reason}) in ${this.streamReconnectDelayMs}ms`);
+    this.streamReconnectTimer = setTimeout(() => {
+      this.streamReconnectTimer = null;
+      void this.restoreStream(reason);
+    }, this.streamReconnectDelayMs);
+  }
+
+  async restoreStream(reason = 'restore') {
+    if (!this.streamState || this.isRestoringStream) {
+      return;
+    }
+
+    if (!this.client || !this.isConnected) {
+      this.scheduleStreamReconnect(`${reason}-waiting-connection`);
+      return;
+    }
+
+    this.isRestoringStream = true;
+    this.clearStreamReconnectTimer();
+
+    const { summonerName, customSessionId, onData } = this.streamState;
+
+    try {
+      await this.confirmIdentity(summonerName, customSessionId || '');
+    } catch (error) {
+      console.error('[GrpcManager] Failed to confirm identity before restoring stream:', error);
+      this.isRestoringStream = false;
+      this.scheduleStreamReconnect(`${reason}-confirm-identity-failed`);
+      return;
+    }
+
+    try {
+      if (this.stream) {
+        try {
+          this.stream.cancel();
+        } catch (_error) {}
+        this.stream = null;
+      }
+
+      this.openStream(
+        summonerName,
+        customSessionId,
+        (event) => {
+          if (onData) onData(event);
+        },
+        () => {
+          console.log('[GrpcManager] Stream ended by server');
+        },
+        (err) => {
+          console.error('[GrpcManager] Stream error:', err);
+        }
+      );
+    } catch (error) {
+      console.error('[GrpcManager] Failed to restore stream:', error);
+      this.scheduleStreamReconnect(`${reason}-open-stream-failed`);
+    } finally {
+      this.isRestoringStream = false;
+    }
   }
 
   joinQueue(summonerName, primaryLane, secondaryLane, region = 'br1') {
