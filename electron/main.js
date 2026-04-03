@@ -403,6 +403,111 @@ function buildMatchFoundFrontendData(eventPayload) {
   return frontendData;
 }
 
+function getDraftDataFromEvent(eventPayload) {
+  const draftData = { ...(eventPayload?.data || eventPayload || {}) };
+  const matchId =
+    draftData.matchId ??
+    draftData.match_id ??
+    eventPayload?.matchId ??
+    eventPayload?.match_id ??
+    eventPayload?.data?.matchId ??
+    eventPayload?.data?.match_id;
+
+  if (matchId !== undefined && matchId !== null && matchId !== "") {
+    draftData.matchId = matchId;
+    draftData.match_id = draftData.match_id ?? matchId;
+  }
+
+  const currentIndex =
+    draftData.currentIndex ??
+    draftData.currentActionIndex ??
+    draftData.currentAction ??
+    draftData.action_index;
+  if (currentIndex !== undefined && currentIndex !== null) {
+    draftData.currentIndex = currentIndex;
+    draftData.currentAction =
+      draftData.currentAction ?? draftData.currentActionIndex ?? currentIndex;
+  }
+
+  const timeRemaining =
+    draftData.timeRemaining ??
+    draftData.secondsRemaining ??
+    draftData.seconds ??
+    draftData.timerSeconds;
+  if (timeRemaining !== undefined && timeRemaining !== null) {
+    draftData.timeRemaining = timeRemaining;
+    draftData.secondsRemaining = draftData.secondsRemaining ?? timeRemaining;
+    draftData.timerSeconds =
+      draftData.timerSeconds ?? draftData.timeoutSeconds ?? timeRemaining;
+  }
+
+  if (draftData.teams && (draftData.teams.blue || draftData.teams.red)) {
+    draftData.team1 = draftData.team1 || draftData.teams.blue?.players || [];
+    draftData.team2 = draftData.team2 || draftData.teams.red?.players || [];
+  }
+
+  if (!Array.isArray(draftData.actions) && Array.isArray(draftData.phases)) {
+    draftData.actions = [...draftData.phases];
+  }
+  if (!Array.isArray(draftData.phases) && Array.isArray(draftData.actions)) {
+    draftData.phases = [...draftData.actions];
+  }
+
+  return draftData;
+}
+
+function logDraftTeams(draftData) {
+  if (!draftData || typeof draftData !== "object") {
+    return;
+  }
+
+  const team1Names = Array.isArray(draftData.team1)
+    ? draftData.team1.map((player) => getPlayerName(player) || "UNKNOWN")
+    : [];
+  const team2Names = Array.isArray(draftData.team2)
+    ? draftData.team2.map((player) => getPlayerName(player) || "UNKNOWN")
+    : [];
+
+  if (team1Names.length) {
+    safeLog("🎮 [draft-started] Team1 players:", team1Names.join(", "));
+  }
+  if (team2Names.length) {
+    safeLog("🎮 [draft-started] Team2 players:", team2Names.join(", "));
+  }
+
+  if (draftData.teams && typeof draftData.teams === "object") {
+    safeLog("🎮 [draft-started] Teams structure:", Object.keys(draftData.teams));
+    const bluePlayers = draftData.teams.blue?.players || [];
+    const redPlayers = draftData.teams.red?.players || [];
+    if (bluePlayers.length) {
+      safeLog(
+        "🎮 [draft-started] Blue players:",
+        bluePlayers.map((player) => getPlayerName(player) || "UNKNOWN").join(", ")
+      );
+    }
+    if (redPlayers.length) {
+      safeLog(
+        "🎮 [draft-started] Red players:",
+        redPlayers.map((player) => getPlayerName(player) || "UNKNOWN").join(", ")
+      );
+    }
+  }
+}
+
+function normalizeDraftFrontendData(draftData) {
+  const frontendData = { ...getDraftDataFromEvent(draftData) };
+
+  if (frontendData.teams && (frontendData.teams.blue || frontendData.teams.red)) {
+    safeLog("🔄 [draft-started] Convertendo teams.blue/red para team1/team2");
+    frontendData.team1 = frontendData.team1 || frontendData.teams.blue?.players || [];
+    frontendData.team2 = frontendData.team2 || frontendData.teams.red?.players || [];
+    safeLog(`🔄 [draft-started] Team1 length: ${frontendData.team1.length}`);
+    safeLog(`🔄 [draft-started] Team2 length: ${frontendData.team2.length}`);
+  }
+
+  return frontendData;
+}
+
 function findPlayerInTeams(teams, currentNormalized, logPrefix) {
   if (!teams) return false;
 
@@ -1951,7 +2056,7 @@ const WEB_SOCKET_HANDLERS = new Map([
   ["acceptance_progress", handleAcceptanceProgressEvent],
   ["reconnect_check", handleReconnectCheckEvent],
   ["restore_active_match", handleRestoreActiveMatchEvent],
-  ["draft_timer", handleDraftTimerEvent],
+  ["draft_timer", handleDraftTimerEventV2],
   ["draft_update", handleDraftUpdateEvent],
   ["draft_updated", handleDraftUpdatedEvent],
   ["pick_champion", handlePickChampionEvent],
@@ -3039,6 +3144,60 @@ async function handleDraftTimerEvent(json) {
       safeLog(
         "⏰ [draft-timer] ✅ Draft_timer enviado para o frontend via IPC"
       );
+    }
+  } catch (error) {
+    safeLog("❌ [draft-timer] Erro ao processar draft_timer:", error);
+  }
+}
+
+async function handleDraftTimerEventV2(json) {
+  try {
+    const draftData = getDraftDataFromEvent(json);
+
+    safeLog("⏰ [draft-timer] ===== DRAFT_TIMER RECEBIDO NO ELECTRON =====");
+    safeLog("⏰ [draft-timer] MatchId:", draftData.matchId);
+    safeLog(
+      "⏰ [draft-timer] SecondsRemaining:",
+      draftData.secondsRemaining ?? draftData.timeRemaining
+    );
+    safeLog("⏰ [draft-timer] CurrentPlayer:", draftData.currentPlayer);
+
+    const currentSummoner = await getCurrentSummonerFromLCU();
+    safeLog("⏰ [draft-timer] Current summoner:", currentSummoner || "UNKNOWN");
+
+    let isForThisPlayer = true;
+    const currentNormalized = normalizeSummonerName(currentSummoner);
+    if (Array.isArray(draftData.recipients) && currentNormalized) {
+      isForThisPlayer = draftData.recipients.some(
+        (player) =>
+          normalizeSummonerName(getPlayerName(player)) === currentNormalized
+      );
+      safeLog(`⏰ [draft-timer] Validação por recipients: ${isForThisPlayer}`);
+    } else if (
+      Array.isArray(draftData.players) ||
+      draftData.teams ||
+      draftData.team1 ||
+      draftData.team2
+    ) {
+      isForThisPlayer = await isDraftForThisPlayer(
+        draftData,
+        currentSummoner
+      );
+    } else {
+      safeLog("⏰ [draft-timer] Sem filtro de destino - enviando para todos");
+    }
+
+    if (!isForThisPlayer) {
+      safeLog("⏰ [draft-timer] ❌ Draft_timer NÃO é para este jogador - ignorando");
+      return;
+    }
+
+    safeLog("⏰ [draft-timer] ✅ Draft_timer É para este jogador!");
+    safeLog("⏰ [draft-timer] ================================================");
+
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send("draft-timer", draftData);
+      safeLog("⏰ [draft-timer] ✅ Draft_timer enviado para o frontend via IPC");
     }
   } catch (error) {
     safeLog("❌ [draft-timer] Erro ao processar draft_timer:", error);
