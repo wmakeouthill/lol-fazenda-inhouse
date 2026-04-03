@@ -344,14 +344,6 @@ electronAPI.gameActionBanChampion = (banData) => {
   }
 };
 
-electronAPI.gameActionSelectLane = (laneData) => {
-  try {
-    return ipcRenderer.invoke("game-action-select-lane", laneData);
-  } catch (e) {
-    return Promise.resolve(false);
-  }
-};
-
 electronAPI.gameActionConfirmDraft = (draftData) => {
   try {
     return ipcRenderer.invoke("game-action-confirm-draft", draftData);
@@ -371,14 +363,6 @@ electronAPI.gameActionVoteWinner = (voteData) => {
 electronAPI.gameActionReportResult = (resultData) => {
   try {
     return ipcRenderer.invoke("game-action-report-result", resultData);
-  } catch (e) {
-    return Promise.resolve(false);
-  }
-};
-
-electronAPI.gameActionSurrender = (surrenderData) => {
-  try {
-    return ipcRenderer.invoke("game-action-surrender", surrenderData);
   } catch (e) {
     return Promise.resolve(false);
   }

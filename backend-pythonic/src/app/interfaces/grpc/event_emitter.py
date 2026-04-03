@@ -1,55 +1,63 @@
-import logging
 import asyncio
 import json
-from typing import Dict, Set
-from pathlib import Path
+import logging
 import sys
+import time
+from pathlib import Path
+from typing import Dict, Optional, Set
+from uuid import uuid4
+
+from app.infrastructure.cache.concurrency import event_bus
+from app.infrastructure.cache.state_manager import state_manager
+from app.infrastructure.database.session import AsyncSessionLocal
+from app.infrastructure.repositories.match_repository_impl import SQLAlchemyMatchRepository
+from app.infrastructure.repositories.player_repository_impl import SQLAlchemyPlayerRepository
 
 # Adiciona gerados ao path
 generated_dir = Path(__file__).parent / "generated"
 if str(generated_dir) not in sys.path:
     sys.path.append(str(generated_dir))
 
-from app.infrastructure.cache.concurrency import event_bus
-
 # Try implementation to avoid errors before compilation
 try:
+    from app.domain.schemas.unified_match_data_mapper import UnifiedMatchDataMapper
     from app.interfaces.grpc.generated.lol_fazenda.gateway.v1 import gateway_pb2
 except ImportError:
     pass
 
 logger = logging.getLogger(__name__)
 
+
 class GrpcEventEmitter:
     """
     Bridge entre event_bus e streams gRPC.
-    Mantém filas de eventos para cada stream conectado e distribui eventos.
+    Mantem filas de eventos para cada stream conectado e distribui eventos.
     """
-    
+
     def __init__(self):
-        # summoner_name -> Set[asyncio.Queue]
         self._listeners: Dict[str, Set[asyncio.Queue]] = {}
-        # summoner_name -> dict com metadados da sessão
         self._session_metadata: Dict[str, dict] = {}
         self._lock = asyncio.Lock()
         self._subscribed_events = False
 
-    async def register_listener(self, summoner_name: str, queue: asyncio.Queue, custom_session_id: str = ""):
+    async def register_listener(
+        self,
+        summoner_name: str,
+        queue: asyncio.Queue,
+        custom_session_id: str = "",
+    ):
         """Registra um novo listener (stream) para um summoner."""
-        import time
         async with self._lock:
             if summoner_name not in self._listeners:
                 self._listeners[summoner_name] = set()
             self._listeners[summoner_name].add(queue)
-            
-            # Armazena metadados da sessão
             self._session_metadata[summoner_name] = {
                 "custom_session_id": custom_session_id,
                 "connected_at_ms": int(time.time() * 1000),
                 "last_activity_ms": int(time.time() * 1000),
             }
-            
-        logger.info(f"gRPC Listener registered for {summoner_name}")
+
+        logger.info("gRPC Listener registered for %s", summoner_name)
 
     async def unregister_listener(self, summoner_name: str, queue: asyncio.Queue):
         """Remove um listener."""
@@ -58,123 +66,274 @@ class GrpcEventEmitter:
                 self._listeners[summoner_name].discard(queue)
                 if not self._listeners[summoner_name]:
                     del self._listeners[summoner_name]
-        
-        logger.info(f"gRPC Listener unregistered for {summoner_name}")
+
+        logger.info("gRPC Listener unregistered for %s", summoner_name)
 
     def subscribe_to_event_bus(self):
-        """Inscreve nos eventos do event_bus (executado na inicialização)."""
+        """Inscreve nos eventos do event_bus (executado na inicializacao)."""
         if self._subscribed_events:
             return
 
-        # Lista de eventos para monitorar (os mesmos do WebSocket)
         events = [
-            # Match
-            # IMPORTANTE: o serviço de aceitação publica "match.found"
-            # e o frontend espera "match_found". O Electron faz o mapeamento
-            # via GRPC_EVENT_MAPPING, então aqui precisamos assinar o nome
-            # exato publicado no event_bus.
+            # Match / acceptance
             "match.found",
-            "match.acceptance_timer", "match.acceptance_progress", 
-            "match.all_accepted", "match.cancelled", "match.started", 
-            "match.vote_cast", "match.vote_result",
-            "match_vote_progress", "match_vote_update", "match_linked",
-            
+            "match.acceptance_timer",
+            "match.player_accepted",
+            "match.player_declined",
+            "match.acceptance_progress",
+            "match.all_accepted",
+            "match.cancelled",
+            "match.started",
+            "match.vote_cast",
+            "match.vote_result",
+            "match_vote_progress",
+            "match_vote_update",
+            "match_linked",
             # Draft
-            "draft.draft_started", "draft.timer", "draft.draft_update", 
-            "draft.draft_updated", "draft.turn", "draft.confirmation_update", 
-            "draft.confirmed", "draft.cancelled", "draft.pick", "draft.ban",
-            
+            "draft.draft_started",
+            "draft.draft_action",
+            "draft.draft_completed",
+            "draft.timer",
+            "draft.confirmation_update",
+            "draft.confirmed",
+            "draft.cancelled",
+            "draft.pick",
+            "draft.ban",
             # Queue
-            "queue.queue_update", "queue.player_joined", "queue.player_left", "queue.pop",
-            
+            "queue.queue_update",
+            "queue.player_joined",
+            "queue.player_left",
+            "queue.pop",
             # Game
-            "game.started", "game.ended", "game.stats_update", "game.lp_update",
+            "game.started",
+            "game.ended",
+            "game.stats_update",
+            "game.lp_update",
             "game.loading",
-            
             # LCU
-            "lcu.request", "lcu.connected", "lcu.disconnected"
+            "lcu.request",
+            "lcu.connected",
+            "lcu.disconnected",
         ]
-        
+
         for event_type in events:
-            # Cria um handler específico par cada tipo de evento para capturar o event_type no closure
-            handler = self._create_handler(event_type)
-            event_bus.subscribe(event_type, handler)
-            
+            event_bus.subscribe(event_type, self._create_handler(event_type))
+
         self._subscribed_events = True
         logger.info("GrpcEventEmitter subscribed to event_bus")
 
     def _create_handler(self, event_type: str):
-        """Cria um handler que captura o event_type."""
         async def handler(data: dict):
             await self.emit(event_type, data)
+
         return handler
 
     async def emit(self, event_type: str, payload: dict):
         """Emite evento para os streams apropriados."""
-        # 1. Identificar destinatários
-        # Tenta pegar 'summoner_name' ou 'summonerName'
-        target_summoner = payload.get("summoner_name") or payload.get("summonerName")
-        
-        # Tenta pegar lista de jogadores se for match/broadcast
-        # (Isso exigiria acesso a repositórios ou cache, similar ao event_bridge)
-        # O event_bridge faz consultas ao banco/cache.
-        # PARA FASE 1: Vamos focar em enviar se tiver summoner_name explícito
-        # ou se o payload tiver uma lista 'players' ou 'summoners'.
-        
-        recipients = set()
-        if target_summoner:
-            recipients.add(target_summoner)
-            
-        if "players" in payload and isinstance(payload["players"], list):
-            recipients.update(payload["players"])
-            
-        if "recipients" in payload and isinstance(payload["recipients"], list):
-            recipients.update(payload["recipients"])
-            
-        # TODO: Implementar lógica completa de broadcast por match_id (consultar cache)
-        # Por enquanto, assume que quem publica o evento já enriquece com destinatários
-        # ou implementaremos a consulta ao StateManager aqui também.
-        
-        # Converte payload para JSON string
-        try:
-            payload_json = json.dumps(payload)
-        except:
-            payload_json = "{}"
-            
-        match_id = payload.get("match_id") or payload.get("matchId")
-        
-        gateway_event = gateway_pb2.GatewayEvent(
-            event_type=event_type,
-            timestamp_ms=0, # TODO
-            message_id="", # TODO
-            payload_json=payload_json,
-            match_id=int(match_id) if match_id else None
+        normalized_event_type, normalized_payload = await self._normalize_event(
+            event_type,
+            payload,
         )
-        
+        recipients = self._resolve_recipients(normalized_payload)
+        if not recipients:
+            return
+
+        match_id = normalized_payload.get("match_id") or normalized_payload.get("matchId")
+        now_ms = int(time.time() * 1000)
+        gateway_event = gateway_pb2.GatewayEvent(
+            event_type=normalized_event_type,
+            timestamp_ms=now_ms,
+            message_id=str(uuid4()),
+            payload_json=json.dumps(normalized_payload, default=str),
+            match_id=int(match_id) if str(match_id or "").isdigit() else None,
+        )
+
         async with self._lock:
-            import time
             for summoner in recipients:
-                if summoner in self._listeners:
-                    # Atualiza última atividade
-                    if summoner in self._session_metadata:
-                        self._session_metadata[summoner]["last_activity_ms"] = int(time.time() * 1000)
-                    
-                    for queue in self._listeners[summoner]:
-                        await queue.put(gateway_event)
-    
+                if summoner not in self._listeners:
+                    continue
+
+                if summoner in self._session_metadata:
+                    self._session_metadata[summoner]["last_activity_ms"] = now_ms
+
+                for queue in self._listeners[summoner]:
+                    await queue.put(gateway_event)
+
     def get_active_sessions(self) -> list[dict]:
-        """Retorna lista de sessões ativas."""
-        import time
+        """Retorna lista de sessoes ativas."""
+        now_ms = int(time.time() * 1000)
         sessions = []
         for summoner_name, metadata in self._session_metadata.items():
             if summoner_name in self._listeners and self._listeners[summoner_name]:
-                sessions.append({
-                    "summoner_name": summoner_name,
-                    "custom_session_id": metadata.get("custom_session_id"),
-                    "connected_at_ms": metadata.get("connected_at_ms", int(time.time() * 1000)),
-                    "last_activity_ms": metadata.get("last_activity_ms", int(time.time() * 1000)),
-                })
+                sessions.append(
+                    {
+                        "summoner_name": summoner_name,
+                        "custom_session_id": metadata.get("custom_session_id"),
+                        "connected_at_ms": metadata.get("connected_at_ms", now_ms),
+                        "last_activity_ms": metadata.get("last_activity_ms", now_ms),
+                    }
+                )
         return sessions
 
-# Singleton
+    async def _normalize_event(
+        self,
+        event_type: str,
+        payload: dict,
+    ) -> tuple[str, dict]:
+        normalized_payload = dict(payload or {})
+
+        if event_type == "match.found":
+            normalized_payload = await self._enrich_match_found_payload(normalized_payload)
+        elif event_type in {"match.player_accepted", "match.player_declined"}:
+            normalized_payload = await self._build_acceptance_progress_payload(
+                normalized_payload,
+                source_event=event_type,
+            )
+            event_type = "match.acceptance_progress"
+        elif event_type == "match.acceptance_timer":
+            match_id = normalized_payload.get("match_id") or normalized_payload.get("matchId")
+            normalized_payload.setdefault("match_id", match_id)
+            normalized_payload.setdefault("matchId", match_id)
+            if "seconds" in normalized_payload:
+                normalized_payload.setdefault(
+                    "secondsRemaining",
+                    normalized_payload["seconds"],
+                )
+
+        return event_type, normalized_payload
+
+    async def _enrich_match_found_payload(self, payload: dict) -> dict:
+        match_id = payload.get("match_id") or payload.get("matchId")
+        recipients = self._resolve_recipients(payload)
+        timeout_seconds = payload.get("timeoutSeconds") or payload.get("timeout_seconds")
+
+        if match_id is None:
+            return payload
+
+        normalized_payload = dict(payload)
+        if (
+            isinstance(normalized_payload.get("teams"), dict)
+            and isinstance(normalized_payload.get("team1"), list)
+            and isinstance(normalized_payload.get("team2"), list)
+        ):
+            normalized_payload.setdefault("recipients", sorted(recipients))
+            normalized_payload.setdefault("players", sorted(recipients))
+            normalized_payload.setdefault("matchId", match_id)
+            normalized_payload.setdefault("timeoutSeconds", timeout_seconds)
+            return normalized_payload
+
+        async with AsyncSessionLocal() as session:
+            match_repo = SQLAlchemyMatchRepository(session)
+            player_repo = SQLAlchemyPlayerRepository(session)
+            match = await match_repo.get_by_id(int(match_id))
+            if not match:
+                return normalized_payload
+
+            pick_ban_data = match.pick_ban_data
+            if not pick_ban_data:
+                team1_entities = [
+                    player
+                    for player in await asyncio.gather(
+                        *[
+                            player_repo.get_by_summoner_name(name)
+                            for name in match.team1_players
+                        ]
+                    )
+                    if player
+                ]
+                team2_entities = [
+                    player
+                    for player in await asyncio.gather(
+                        *[
+                            player_repo.get_by_summoner_name(name)
+                            for name in match.team2_players
+                        ]
+                    )
+                    if player
+                ]
+                unified_match = UnifiedMatchDataMapper.to_unified_dto(
+                    match,
+                    team1_entities,
+                    team2_entities,
+                    phase="match_found",
+                )
+                pick_ban_data = unified_match.to_json_dict()
+                UnifiedMatchDataMapper._add_legacy_team_arrays(pick_ban_data)
+
+        if not isinstance(pick_ban_data, dict):
+            return normalized_payload
+
+        enriched_payload = dict(pick_ban_data)
+        for key, value in normalized_payload.items():
+            if value is not None:
+                enriched_payload[key] = value
+
+        final_recipients = recipients or set(match.team1_players + match.team2_players)
+        enriched_payload.setdefault("match_id", match_id)
+        enriched_payload.setdefault("matchId", match_id)
+        enriched_payload.setdefault("phase", "match_found")
+        enriched_payload.setdefault("status", "match_found")
+        if timeout_seconds is not None:
+            enriched_payload.setdefault("timeout_seconds", timeout_seconds)
+            enriched_payload.setdefault("timeoutSeconds", timeout_seconds)
+        enriched_payload.setdefault("acceptedCount", 0)
+        enriched_payload.setdefault("totalPlayers", len(final_recipients) or 10)
+        enriched_payload["recipients"] = sorted(final_recipients)
+        enriched_payload.setdefault("players", sorted(final_recipients))
+        return enriched_payload
+
+    async def _build_acceptance_progress_payload(
+        self,
+        payload: dict,
+        *,
+        source_event: str,
+    ) -> dict:
+        match_id = payload.get("match_id") or payload.get("matchId")
+        if match_id is None:
+            return payload
+
+        state = await state_manager.get_acceptance_state(int(match_id))
+        if state is None:
+            return payload
+
+        summoner_name = payload.get("summoner_name") or payload.get("summonerName")
+        progress_payload = {
+            "match_id": match_id,
+            "matchId": match_id,
+            "acceptedPlayers": [
+                name for name, accepted in state.players.items() if accepted is True
+            ],
+            "pendingPlayers": [
+                name for name, accepted in state.players.items() if accepted is None
+            ],
+            "acceptedCount": sum(
+                1 for accepted in state.players.values() if accepted is True
+            ),
+            "totalPlayers": len(state.players),
+            "allAccepted": state.all_accepted,
+            "recipients": list(state.players.keys()),
+        }
+        if source_event == "match.player_accepted" and summoner_name:
+            progress_payload["lastAccepted"] = summoner_name
+        if source_event == "match.player_declined" and summoner_name:
+            progress_payload["declinedBy"] = summoner_name
+        return progress_payload
+
+    def _resolve_recipients(self, payload: dict) -> set[str]:
+        recipients: set[str] = set()
+
+        target_summoner = payload.get("summoner_name") or payload.get("summonerName")
+        if target_summoner:
+            recipients.add(target_summoner)
+
+        for key in ("players", "recipients"):
+            values = payload.get(key)
+            if isinstance(values, list):
+                recipients.update(
+                    value for value in values if isinstance(value, str) and value
+                )
+
+        return recipients
+
+
 grpc_event_emitter = GrpcEventEmitter()

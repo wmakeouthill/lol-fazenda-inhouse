@@ -346,23 +346,6 @@ class GrpcManager {
     });
   }
 
-  selectLane(summonerName, matchId, lane) {
-    return new Promise((resolve, reject) => {
-      if (!this.draftClient) return reject(new Error("Draft Client not initialized"));
-
-      const request = {
-        summoner_name: summonerName,
-        match_id: matchId,
-        lane: lane
-      };
-
-      this.draftClient.SelectLane(request, (error, response) => {
-        if (error) return reject(error);
-        resolve(response);
-      });
-    });
-  }
-
   confirmDraft(summonerName, matchId) {
     return new Promise((resolve, reject) => {
       if (!this.draftClient) return reject(new Error("Draft Client not initialized"));
@@ -409,22 +392,6 @@ class GrpcManager {
       };
 
       this.gameClient.ReportResult(request, (error, response) => {
-        if (error) return reject(error);
-        resolve(response);
-      });
-    });
-  }
-
-  surrender(summonerName, matchId) {
-    return new Promise((resolve, reject) => {
-      if (!this.gameClient) return reject(new Error("Game Client not initialized"));
-
-      const request = {
-        summoner_name: summonerName,
-        match_id: matchId
-      };
-
-      this.gameClient.Surrender(request, (error, response) => {
         if (error) return reject(error);
         resolve(response);
       });

@@ -207,32 +207,6 @@ export class ElectronGameActionsService {
   }
 
   /**
-   * ✅ Selecionar lane
-   */
-  async selectLane(laneData: {
-    lane: string;
-    matchId: number;
-    timestamp?: number;
-    [key: string]: any;
-  }): Promise<boolean> {
-    try {
-      console.log('🎯 [ElectronGameActions] Selecionando lane:', laneData);
-
-      if (!this.isElectron() || !globalThis.window.electronAPI?.gameActionSelectLane) {
-        console.warn('⚠️ [ElectronGameActions] ElectronAPI não disponível');
-        return false;
-      }
-
-      const result = await globalThis.window.electronAPI.gameActionSelectLane(laneData);
-      console.log('🎯 [ElectronGameActions] Resultado selecionar lane:', result);
-      return result;
-    } catch (error) {
-      console.error('❌ [ElectronGameActions] Erro ao selecionar lane:', error);
-      return false;
-    }
-  }
-
-  /**
    * ✅ Confirmar draft final
    */
   async confirmDraft(draftData: {
@@ -307,31 +281,6 @@ export class ElectronGameActionsService {
       return result;
     } catch (error) {
       console.error('❌ [ElectronGameActions] Erro ao reportar resultado:', error);
-      return false;
-    }
-  }
-
-  /**
-   * ✅ Render-se na partida
-   */
-  async surrender(surrenderData: {
-    matchId: number;
-    timestamp?: number;
-    [key: string]: any;
-  }): Promise<boolean> {
-    try {
-      console.log('🎯 [ElectronGameActions] Rendendo-se:', surrenderData);
-
-      if (!this.isElectron() || !globalThis.window.electronAPI?.gameActionSurrender) {
-        console.warn('⚠️ [ElectronGameActions] ElectronAPI não disponível');
-        return false;
-      }
-
-      const result = await globalThis.window.electronAPI.gameActionSurrender(surrenderData);
-      console.log('🎯 [ElectronGameActions] Resultado render-se:', result);
-      return result;
-    } catch (error) {
-      console.error('❌ [ElectronGameActions] Erro ao render-se:', error);
       return false;
     }
   }

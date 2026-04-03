@@ -145,31 +145,12 @@ class DraftServicer(draft_pb2_grpc.DraftServiceServicer):
             return draft_pb2.BanChampionResponse(success=False, message=f"Erro interno: {str(e)}")
 
     async def SelectLane(self, request, context):
-        """Seleciona a lane do jogador no draft."""
-        summoner_name = request.summoner_name
-        match_id = request.match_id
-        lane = request.lane
-
-        if not summoner_name:
-            context.set_code(grpc.StatusCode.INVALID_ARGUMENT)
-            context.set_details("Nome de invocador não informado")
-            return draft_pb2.SelectLaneResponse(success=False)
-
-        if not match_id:
-            context.set_code(grpc.StatusCode.INVALID_ARGUMENT)
-            context.set_details("ID da partida não informado")
-            return draft_pb2.SelectLaneResponse(success=False)
-
-        if not lane:
-            context.set_code(grpc.StatusCode.INVALID_ARGUMENT)
-            context.set_details("Lane não informada")
-            return draft_pb2.SelectLaneResponse(success=False)
-
-        # TODO: Implementar lógica de seleção de lane quando estiver disponível
-        # Por enquanto, apenas retorna sucesso
-        logger.info(f"[gRPC] {summoner_name} selecionou lane {lane} em match {match_id} (não implementado)")
-        
-        return draft_pb2.SelectLaneResponse(success=True)
+        """RPC legado sem uso no fluxo atual."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details(
+            "SelectLane nao faz parte do fluxo atual; as lanes sao escolhidas antes da fila"
+        )
+        return draft_pb2.SelectLaneResponse(success=False)
 
     async def ConfirmDraft(self, request, context):
         """Confirma o draft final para um jogador."""

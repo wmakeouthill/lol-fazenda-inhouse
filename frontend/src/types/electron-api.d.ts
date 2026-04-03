@@ -85,11 +85,9 @@ declare global {
       gameActionLeaveQueue: (queueData: any) => Promise<boolean>;
       gameActionPickChampion: (pickData: any) => Promise<boolean>;
       gameActionBanChampion: (banData: any) => Promise<boolean>;
-      gameActionSelectLane: (laneData: any) => Promise<boolean>;
       gameActionConfirmDraft: (draftData: any) => Promise<boolean>;
       gameActionVoteWinner: (voteData: any) => Promise<boolean>;
       gameActionReportResult: (resultData: any) => Promise<boolean>;
-      gameActionSurrender: (surrenderData: any) => Promise<boolean>;
       gameActionMuteSpectator: (muteData: any) => Promise<boolean>;
       gameActionUnmuteSpectator: (unmuteData: any) => Promise<boolean>;
       gameActionPing: (pingData: any) => Promise<boolean>;

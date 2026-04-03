@@ -681,20 +681,89 @@ const GRPC_EVENT_MAPPING = {
   "match.match_found": "match_found",
   "match.found": "match_found",
   "match.acceptance_progress": "acceptance_progress",
+  "match.acceptance_timer": "acceptance_timer",
   "match.timer": "acceptance_timer",
   "match.player_accepted": "player_accepted",
   "match.player_declined": "player_declined",
   "match.cancelled": "match_cancelled",
-  "draft.starting": "draft_starting",
-  "draft.started": "draft_started",
-  "draft.update": "draft_update",
+  "draft.draft_started": "draft_started",
+  "draft.draft_action": "draft_updated",
+  "draft.draft_completed": "draft_updated",
   "draft.timer": "draft_timer",
   "draft.pick": "pick_champion",
   "draft.ban": "ban_champion",
+  "draft.confirmation_update": "draft_confirmation_update",
   "draft.confirmed": "draft_confirmed",
+  "draft.cancelled": "draft_cancelled",
   "game.started": "game_started",
   "game.cancelled": "game_cancelled",
 };
+
+function buildGrpcEventEnvelope(event, mappedType) {
+  let payload = event.payload;
+
+  if ((!payload || typeof payload !== "object") && event.payload_json) {
+    try {
+      payload = JSON.parse(event.payload_json);
+    } catch (error) {
+      safeLog("[electron] Falha ao parsear payload_json do gRPC:", error);
+      payload = {};
+    }
+  }
+
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+    payload = {};
+  }
+
+  if (
+    mappedType === "acceptance_timer" &&
+    payload.secondsRemaining === undefined &&
+    payload.seconds !== undefined
+  ) {
+    payload.secondsRemaining = payload.seconds;
+  }
+
+  if (event.match_id !== undefined && payload.matchId === undefined) {
+    payload.matchId = event.match_id;
+  }
+
+  return {
+    type: mappedType,
+    data: payload,
+    ...payload,
+    timestamp: event.timestamp_ms || Date.now(),
+    messageId: event.message_id || undefined,
+  };
+}
+
+function dispatchGrpcGatewayEvent(event) {
+  const mappedType = GRPC_EVENT_MAPPING[event.event_type] || event.event_type;
+  const handler = WEB_SOCKET_HANDLERS.get(mappedType);
+  const json = buildGrpcEventEnvelope(event, mappedType);
+
+  if (handler) {
+    handler(json);
+  } else {
+    sendToRenderer("gateway:event", json, null);
+  }
+}
+
+async function resolveValidatedSummonerName(fallbackSummoner) {
+  const currentSummoner = await getCurrentSummonerFromLCU();
+  if (currentSummoner) {
+    return currentSummoner;
+  }
+
+  if (lastKnownSummoner) {
+    return lastKnownSummoner;
+  }
+
+  if (fallbackSummoner) {
+    return fallbackSummoner;
+  }
+
+  throw new Error("Summoner atual nao disponivel no Electron/LCU");
+}
 
 function startGrpcStreamWhenReady(backendBase) {
   getPreGeneratedSessionInfo().then((sessionInfo) => {
@@ -706,12 +775,7 @@ function startGrpcStreamWhenReady(backendBase) {
     if (GrpcManager.stream) return; // já tem stream ativo
     console.log("[electron] 🔒 Iniciando gRPC Event Stream para:", sessionInfo.summonerName);
     GrpcManager.startStream(sessionInfo.summonerName, sessionInfo.customSessionId, (event) => {
-      const mappedType = GRPC_EVENT_MAPPING[event.event_type] || event.event_type;
-      const handler = WEB_SOCKET_HANDLERS.get(mappedType);
-      const json = { type: mappedType, ...event.payload };
-      if (!json.timestamp) json.timestamp = Date.now();
-      if (handler) handler(json);
-      else sendToRenderer("gateway:event", event, null);
+      dispatchGrpcGatewayEvent(event);
     });
   });
 }
@@ -792,6 +856,8 @@ async function connectWebSocketGateway(backendBase) {
     GrpcManager.startStream(sessionInfo.summonerName, sessionInfo.customSessionId, (event) => {
       console.log("[electron] 📨 [GRPC] Evento recebido:", event.event_type);
 
+      dispatchGrpcGatewayEvent(event);
+      return;
       const mappedType = GRPC_EVENT_MAPPING[event.event_type] || event.event_type;
       const handler = WEB_SOCKET_HANDLERS.get(mappedType);
 
@@ -818,6 +884,8 @@ async function connectWebSocketGateway(backendBase) {
         GrpcManager.startStream(sessionInfo.summonerName, sessionInfo.customSessionId, (event) => {
           console.log("[electron] 📨 [GRPC] Evento recebido:", event.event_type);
 
+          dispatchGrpcGatewayEvent(event);
+          return;
           const mappedType = GRPC_EVENT_MAPPING[event.event_type] || event.event_type;
           const handler = WEB_SOCKET_HANDLERS.get(mappedType);
 
@@ -1585,7 +1653,25 @@ function handleQueueStatusMessage(json) {
 function handleQueueUpdateMessage(json) {
   safeLog("📊 [Queue] queue_update recebido:", json);
   if (mainWindow && mainWindow.webContents) {
-    mainWindow.webContents.send("queue-update", json);
+    const payload = json?.data && !Array.isArray(json.data) ? json.data : json;
+    const playersList =
+      payload?.playersList ||
+      payload?.playersInQueueList ||
+      (Array.isArray(json?.data) ? json.data : null) ||
+      payload?.data ||
+      [];
+    const normalizedQueueUpdate = {
+      ...json,
+      data: playersList,
+      playersList,
+      playersInQueueList: playersList,
+      totalPlayers:
+        payload?.totalPlayers ??
+        payload?.playersInQueue ??
+        payload?.players ??
+        playersList.length,
+    };
+    mainWindow.webContents.send("queue-update", normalizedQueueUpdate);
     safeLog("✅ [Queue] queue_update enviado para frontend via IPC");
   }
 }
@@ -2076,6 +2162,7 @@ async function isMatchFoundForThisPlayer(json, currentSummoner) {
   const currentNormalized = normalizeSummonerName(currentSummoner);
 
   return (
+    findPlayerInTeams(json.teams, currentNormalized, "ðŸŽ® [match-found]") ||
     isPlayerInList(json.team1, currentNormalized) ||
     isPlayerInList(json.team2, currentNormalized) ||
     isPlayerInList(json.players, currentNormalized)
@@ -3587,7 +3674,8 @@ ipcMain.handle("game-action-accept-match", async (event, matchData) => {
   console.log("[electron] 🎮 [IPC] game-action-accept-match (gRPC)", matchData);
   try {
     if (!GrpcManager.isConnected) throw new Error("Servidor gRPC não conectado");
-    const response = await GrpcManager.acceptMatch(matchData.matchId, matchData.summonerName);
+    const summonerName = await resolveValidatedSummonerName(matchData?.summonerName);
+    const response = await GrpcManager.acceptMatch(matchData.matchId, summonerName);
     return { success: response.success, accepted_count: response.accepted_count, total_players: response.total_players };
   } catch (error) {
     console.error("[electron] ❌ Erro ao aceitar partida (gRPC):", error);
@@ -3599,7 +3687,8 @@ ipcMain.handle("game-action-decline-match", async (event, matchData) => {
   console.log("[electron] 🎮 [IPC] game-action-decline-match (gRPC)", matchData);
   try {
     if (!GrpcManager.isConnected) throw new Error("Servidor gRPC não conectado");
-    const response = await GrpcManager.declineMatch(matchData.matchId, matchData.summonerName);
+    const summonerName = await resolveValidatedSummonerName(matchData?.summonerName);
+    const response = await GrpcManager.declineMatch(matchData.matchId, summonerName);
     return { success: response.success };
   } catch (error) {
     console.error("[electron] ❌ Erro ao recusar partida (gRPC):", error);
@@ -3616,7 +3705,8 @@ ipcMain.handle("game-action-cancel-match", async (event, matchData) => {
     // match.proto CancelMatchRequest: match_id, reason
     const reason = matchData.reason || "Cancelado pelo usuário";
 
-    const response = await GrpcManager.cancelMatch(matchData.matchId, reason);
+    const summonerName = await resolveValidatedSummonerName(matchData?.summonerName);
+    const response = await GrpcManager.cancelMatch(matchData.matchId, summonerName, reason);
     return { success: response.success };
   } catch (error) {
     console.error("[electron] ❌ Erro ao cancelar partida (gRPC):", error);
@@ -3629,8 +3719,9 @@ ipcMain.handle("game-action-join-queue", async (event, queueData) => {
   console.log("[electron] 🎮 [IPC] game-action-join-queue (gRPC)", queueData);
   try {
     // Mesmo que o Heartbeat falhe, tentar uso direto do gRPC.
+    const summonerName = await resolveValidatedSummonerName(queueData?.summonerName);
     const response = await GrpcManager.joinQueue(
-      queueData.summonerName,
+      summonerName,
       queueData.primaryLane,
       queueData.secondaryLane,
       queueData.region
@@ -3646,7 +3737,8 @@ ipcMain.handle("game-action-leave-queue", async (event, queueData) => {
   console.log("[electron] 🎮 [IPC] game-action-leave-queue (gRPC)", queueData);
   try {
     // Mesmo que o Heartbeat falhe, tentar uso direto do gRPC.
-    const response = await GrpcManager.leaveQueue(queueData.summonerName);
+    const summonerName = await resolveValidatedSummonerName(queueData?.summonerName);
+    const response = await GrpcManager.leaveQueue(summonerName);
     return { success: response.success, message: response.message };
   } catch (error) {
     console.error("[electron] ❌ Erro ao sair da fila (gRPC):", error);
@@ -3659,8 +3751,11 @@ ipcMain.handle("game-action-pick-champion", async (event, pickData) => {
   console.log("[electron] 🎮 [IPC] game-action-pick-champion (gRPC)", pickData);
   try {
     if (!GrpcManager.isConnected) throw new Error("Servidor gRPC não conectado");
+    const summonerName = await resolveValidatedSummonerName(
+      pickData?.summonerName || pickData?.playerId
+    );
     const response = await GrpcManager.pickChampion(
-      pickData.summonerName || pickData.playerId,
+      summonerName,
       pickData.matchId,
       pickData.championId
     );
@@ -3675,8 +3770,11 @@ ipcMain.handle("game-action-ban-champion", async (event, banData) => {
   console.log("[electron] 🎮 [IPC] game-action-ban-champion (gRPC)", banData);
   try {
     if (!GrpcManager.isConnected) throw new Error("Servidor gRPC não conectado");
+    const summonerName = await resolveValidatedSummonerName(
+      banData?.summonerName || banData?.playerId
+    );
     const response = await GrpcManager.banChampion(
-      banData.summonerName || banData.playerId,
+      summonerName,
       banData.matchId,
       banData.championId
     );
@@ -3687,28 +3785,15 @@ ipcMain.handle("game-action-ban-champion", async (event, banData) => {
   }
 });
 
-ipcMain.handle("game-action-select-lane", async (event, laneData) => {
-  console.log("[electron] 🎮 [IPC] game-action-select-lane (gRPC)", laneData);
-  try {
-    if (!GrpcManager.isConnected) throw new Error("Servidor gRPC não conectado");
-    const response = await GrpcManager.selectLane(
-      laneData.summonerName || laneData.playerId,
-      laneData.matchId,
-      laneData.lane
-    );
-    return { success: response.success };
-  } catch (error) {
-    console.error("[electron] ❌ Erro ao selecionar lane (gRPC):", error);
-    return { success: false, error: error.message };
-  }
-});
-
 ipcMain.handle("game-action-confirm-draft", async (event, draftData) => {
   console.log("[electron] 🎮 [IPC] game-action-confirm-draft (gRPC)", draftData);
   try {
     if (!GrpcManager.isConnected) throw new Error("Servidor gRPC não conectado");
+    const summonerName = await resolveValidatedSummonerName(
+      draftData?.summonerName || draftData?.playerId
+    );
     const response = await GrpcManager.confirmDraft(
-      draftData.summonerName || draftData.playerId,
+      summonerName,
       draftData.matchId
     );
     return { success: response.success };
@@ -3728,8 +3813,11 @@ ipcMain.handle("game-action-vote-winner", async (event, voteData) => {
     if (winner === "team1") winner = "blue";
     if (winner === "team2") winner = "red";
     
+    const summonerName = await resolveValidatedSummonerName(
+      voteData?.summonerName || voteData?.playerId
+    );
     const response = await GrpcManager.voteWinner(
-      voteData.summonerName || voteData.playerId,
+      summonerName,
       voteData.matchId,
       winner
     );
@@ -3749,29 +3837,17 @@ ipcMain.handle("game-action-report-result", async (event, resultData) => {
     if (winner === "team1") winner = "blue";
     if (winner === "team2") winner = "red";
     
+    const summonerName = await resolveValidatedSummonerName(
+      resultData?.summonerName || resultData?.playerId
+    );
     const response = await GrpcManager.reportResult(
-      resultData.summonerName || resultData.playerId,
+      summonerName,
       resultData.matchId,
       winner
     );
     return { success: response.success };
   } catch (error) {
     console.error("[electron] ❌ Erro ao reportar resultado (gRPC):", error);
-    return { success: false, error: error.message };
-  }
-});
-
-ipcMain.handle("game-action-surrender", async (event, surrenderData) => {
-  console.log("[electron] 🎮 [IPC] game-action-surrender (gRPC)", surrenderData);
-  try {
-    if (!GrpcManager.isConnected) throw new Error("Servidor gRPC não conectado");
-    const response = await GrpcManager.surrender(
-      surrenderData.summonerName || surrenderData.playerId,
-      surrenderData.matchId
-    );
-    return { success: response.success };
-  } catch (error) {
-    console.error("[electron] ❌ Erro ao render-se (gRPC):", error);
     return { success: false, error: error.message };
   }
 });
@@ -3927,6 +4003,8 @@ async function identifyPlayerToBackend(lockfileInfo) {
       lastKnownCustomSessionId = customSessionId;
       if (!GrpcManager.stream && GrpcManager.isConnected) {
         GrpcManager.startStream(fullName, customSessionId, (event) => {
+          dispatchGrpcGatewayEvent(event);
+          return;
           const mappedType = GRPC_EVENT_MAPPING[event.event_type] || event.event_type;
           const handler = WEB_SOCKET_HANDLERS.get(mappedType);
           const json = { type: mappedType, ...event.payload };
@@ -4312,11 +4390,15 @@ ipcMain.handle("lcu:identify", async (_evt, payload) => {
   try {
     lastRendererIdentify = payload;
     if (GrpcManager.isConnected && payload?.playerData?.displayName) {
-      const summonerName = payload.playerData.displayName;
+      const summonerName = await resolveValidatedSummonerName(
+        payload?.playerData?.displayName
+      );
       const token = payload.customSessionId || buildCustomSessionId(summonerName);
       await GrpcManager.confirmIdentity(summonerName, token);
       if (!GrpcManager.stream) {
         GrpcManager.startStream(summonerName, token, (event) => {
+          dispatchGrpcGatewayEvent(event);
+          return;
           const mappedType = GRPC_EVENT_MAPPING[event.event_type] || event.event_type;
           const handler = WEB_SOCKET_HANDLERS.get(mappedType);
           const json = { type: mappedType, ...event.payload };

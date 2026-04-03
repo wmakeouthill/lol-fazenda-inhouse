@@ -40,32 +40,12 @@ class GameServicer(game_pb2_grpc.GameServiceServicer):
         )
 
     async def Surrender(self, request, context):
-        """Registra rendicao de um jogador."""
-        summoner_name = request.summoner_name
-        match_id = request.match_id
-
-        if not summoner_name:
-            context.set_code(grpc.StatusCode.INVALID_ARGUMENT)
-            context.set_details("Nome de invocador nao informado")
-            return game_pb2.SurrenderResponse(success=False)
-
-        if not match_id:
-            context.set_code(grpc.StatusCode.INVALID_ARGUMENT)
-            context.set_details("ID da partida nao informado")
-            return game_pb2.SurrenderResponse(success=False)
-
-        try:
-            logger.info(
-                "[gRPC] %s rendeu-se em match %s (nao implementado)",
-                summoner_name,
-                match_id,
-            )
-            return game_pb2.SurrenderResponse(success=True)
-        except Exception as exc:
-            logger.error("Erro ao processar rendicao: %s", exc, exc_info=True)
-            context.set_code(grpc.StatusCode.INTERNAL)
-            context.set_details(str(exc))
-            return game_pb2.SurrenderResponse(success=False)
+        """RPC legado sem uso no fluxo atual."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details(
+            "Surrender nao faz parte do fluxo atual; use cancelamento de partida em progresso"
+        )
+        return game_pb2.SurrenderResponse(success=False)
 
     async def _complete_match(self, request, context, response_type, source: str):
         summoner_name = request.summoner_name
