@@ -126,7 +126,7 @@ class MatchCompletionService:
         match.match_status = MatchStatus.COMPLETED
         match.completed_at = _utcnow()
 
-        if monitoring_duration and monitoring_duration > 0:
+        if (not match.duration or match.duration <= 0) and monitoring_duration and monitoring_duration > 0:
             match.duration = monitoring_duration
 
         self._mark_completion_metadata(

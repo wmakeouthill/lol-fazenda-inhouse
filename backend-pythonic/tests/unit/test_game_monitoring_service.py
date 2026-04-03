@@ -80,4 +80,31 @@ async def test_process_lcu_data_detects_completed_payload_from_participants() ->
             "blue_kills": 14,
             "red_kills": 21,
         },
+        publish_event=True,
     )
+
+
+@pytest.mark.asyncio
+async def test_process_lcu_data_uses_match_completer_when_configured() -> None:
+    service = GameMonitoringService()
+    service._active_games[88] = _build_active_state(match_id=88, lcu_game_id=4242)
+    service.finalize_game = AsyncMock()
+    completer = AsyncMock()
+    service.set_match_completer(completer)
+
+    payload = {
+        "gameId": 4242,
+        "gameDuration": 1660,
+        "teams": [
+            {"teamId": 100, "win": "Win", "kills": 17},
+            {"teamId": 200, "win": "Fail", "kills": 12},
+        ],
+    }
+
+    await service._process_lcu_data(88, payload)
+
+    completer.assert_awaited_once()
+    assert completer.await_args.args[0] == 88
+    assert completer.await_args.args[1] == TeamSide.BLUE
+    assert completer.await_args.args[2] == payload
+    service.finalize_game.assert_not_awaited()

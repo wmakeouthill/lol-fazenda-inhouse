@@ -90,10 +90,18 @@ class GameMonitoringService:
         
         # Callback para buscar dados do LCU (injetado externamente)
         self._lcu_fetcher: Optional[Callable[[int], Any]] = None
+        self._match_completer: Optional[Callable[[int, TeamSide, dict[str, Any]], Any]] = None
     
     def set_lcu_fetcher(self, fetcher: Callable[[int], Any]) -> None:
         """Define função para buscar dados do LCU."""
         self._lcu_fetcher = fetcher
+
+    def set_match_completer(
+        self,
+        completer: Callable[[int, TeamSide, dict[str, Any]], Any],
+    ) -> None:
+        """Define callback para concluir partida persistindo resultado."""
+        self._match_completer = completer
     
     async def start_monitoring(
         self,
@@ -143,7 +151,9 @@ class GameMonitoringService:
             
             # Cancela task
             if match_id in self._monitoring_tasks:
-                self._monitoring_tasks[match_id].cancel()
+                monitoring_task = self._monitoring_tasks[match_id]
+                if monitoring_task is not asyncio.current_task():
+                    monitoring_task.cancel()
                 del self._monitoring_tasks[match_id]
             
             # Remove estado
@@ -180,6 +190,7 @@ class GameMonitoringService:
         match_id: int,
         winner: TeamSide,
         stats: Optional[dict] = None,
+        publish_event: bool = False,
     ) -> GameEndResult:
         """
         Finaliza uma partida manualmente.
@@ -220,19 +231,21 @@ class GameMonitoringService:
             
             # Para monitoramento se ativo
             if match_id in self._monitoring_tasks:
-                self._monitoring_tasks[match_id].cancel()
+                monitoring_task = self._monitoring_tasks[match_id]
+                if monitoring_task is not asyncio.current_task():
+                    monitoring_task.cancel()
                 del self._monitoring_tasks[match_id]
             
             # Remove do tracking
             if match_id in self._active_games:
                 del self._active_games[match_id]
             
-            # Notifica
-            await event_bus.publish("game.ended", {
-                "match_id": match_id,
-                "winner": winner.value,
-                "duration_seconds": duration,
-            })
+            if publish_event:
+                await event_bus.publish("game.ended", {
+                    "match_id": match_id,
+                    "winner": winner.value,
+                    "duration_seconds": duration,
+                })
             
             return result
     
@@ -309,6 +322,13 @@ class GameMonitoringService:
 
     async def _broadcast_status(self, state: GameState) -> None:
         """Publica status de jogo."""
+        if not state.is_monitoring:
+            return
+
+        tracked_state = self._active_games.get(state.match_id)
+        if tracked_state is not state:
+            return
+
         await event_bus.publish("game.status", {
             "match_id": state.match_id,
             "phase": state.phase.value,
@@ -346,10 +366,29 @@ class GameMonitoringService:
         if not completed_result:
             return
 
+        if self._match_completer is not None:
+            try:
+                await self._match_completer(
+                    match_id,
+                    completed_result["winner"],
+                    lcu_data,
+                )
+                return
+            except Exception as exc:
+                await event_bus.publish(
+                    "game.completion_error",
+                    {
+                        "match_id": match_id,
+                        "error": str(exc),
+                    },
+                )
+                return
+
         await self.finalize_game(
             match_id,
             completed_result["winner"],
             completed_result["stats"],
+            publish_event=True,
         )
     
     async def _handle_timeout(self, match_id: int) -> None:
@@ -451,7 +490,7 @@ class GameMonitoringService:
             if completed_result:
                 stats = completed_result["stats"]
         
-        await self.finalize_game(match_id, winner, stats)
+        await self.finalize_game(match_id, winner, stats, publish_event=True)
     
     async def handle_timeout(self, match_id: int) -> None:
         """

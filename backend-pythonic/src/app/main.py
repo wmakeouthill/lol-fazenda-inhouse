@@ -22,10 +22,13 @@ from sqlalchemy import text
 from app.application.services.draft_service import get_draft_service
 from app.application.services.game_monitoring_service import get_game_monitoring_service
 from app.application.services.match_acceptance_service import get_match_acceptance_service
+from app.application.services.match_completion_service import MatchCompletionService
 from app.infrastructure.config.settings import settings
 from app.infrastructure.database.session import AsyncSessionLocal, engine
 from app.infrastructure.external.champion_service import get_champion_service
 from app.infrastructure.external.lcu_service import get_lcu_service
+from app.infrastructure.repositories.match_repository_impl import SQLAlchemyMatchRepository
+from app.infrastructure.repositories.player_repository_impl import SQLAlchemyPlayerRepository
 from app.infrastructure.tasks.base import get_task_manager
 from app.infrastructure.tasks.champion_refresh_task import ChampionRefreshTask
 from app.infrastructure.tasks.cleanup_task import CleanupTask
@@ -133,7 +136,24 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             )
             return None
 
+    async def complete_monitored_match(match_id: int, winner, lcu_match_data: dict):
+        async with AsyncSessionLocal() as session:
+            completion_service = MatchCompletionService(
+                match_repository=SQLAlchemyMatchRepository(session),
+                player_repository=SQLAlchemyPlayerRepository(session),
+                monitoring_service=monitoring_service,
+            )
+            await completion_service.complete_match(
+                match_id=match_id,
+                winner=winner,
+                reported_by="game_monitoring_service",
+                source="game_monitoring_service",
+                lcu_match_data=lcu_match_data,
+            )
+            await session.commit()
+
     monitoring_service.set_lcu_fetcher(fetch_lcu_game_details)
+    monitoring_service.set_match_completer(complete_monitored_match)
 
     # WebSocket/event_bridge desativado: eventos em tempo real apenas via gRPC (Fase 7)
     # register_realtime_event_bridges()

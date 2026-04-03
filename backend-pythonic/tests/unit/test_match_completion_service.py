@@ -204,3 +204,44 @@ async def test_complete_match_is_idempotent_when_already_completed(monkeypatch) 
     assert result.already_completed is True
     assert result.completed is True
     assert player_repo.bulk_state_calls == []
+
+
+@pytest.mark.asyncio
+async def test_complete_match_preserves_lcu_duration_over_monitoring_duration(monkeypatch) -> None:
+    match = _build_match()
+    match.duration = 2222
+    players = _build_players()
+    match_repo = FakeMatchRepository(match)
+    player_repo = FakePlayerRepository(players)
+
+    async def fake_publish(event_type: str, payload: dict) -> None:
+        return None
+
+    monkeypatch.setattr(
+        "app.application.services.match_completion_service.event_bus.publish",
+        fake_publish,
+    )
+
+    service = MatchCompletionService(
+        match_repository=match_repo,
+        player_repository=player_repo,
+        monitoring_service=FakeMonitoringService(),
+    )
+
+    result = await service.complete_match(
+        match_id=77,
+        winner="blue",
+        reported_by="Player1#BR1",
+        source="game_monitoring_service",
+        lcu_match_data={
+            "gameId": 555,
+            "gameDuration": 2222,
+            "teams": [
+                {"teamId": 100, "win": "Win", "kills": 20},
+                {"teamId": 200, "win": "Fail", "kills": 15},
+            ],
+        },
+    )
+
+    assert result.completed is True
+    assert match.duration == 2222
