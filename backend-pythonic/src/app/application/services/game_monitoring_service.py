@@ -331,7 +331,7 @@ class GameMonitoringService:
             pass
         
         # Verifica se jogo terminou
-        if phase_str in ["EndOfGame", "PreEndOfGame", "WaitingForStats"]:
+        if phase_str in ["EndOfGame", "PreEndOfGame", "WaitingForStats"] or self._extract_completed_result(lcu_data):
             await self._detect_game_end(match_id, lcu_data)
     
     async def _detect_game_end(self, match_id: int, lcu_data: dict) -> None:
@@ -342,17 +342,15 @@ class GameMonitoringService:
         
         # Extrai resultado
         # Estrutura esperada do LCU varia, este é um exemplo simplificado
-        winner_team = lcu_data.get("winningTeam")
-        
-        if winner_team:
-            winner = TeamSide.BLUE if winner_team == 100 else TeamSide.RED
-            
-            stats = {
-                "blue_kills": lcu_data.get("teams", [{}])[0].get("kills", 0),
-                "red_kills": lcu_data.get("teams", [{}, {}])[1].get("kills", 0),
-            }
-            
-            await self.finalize_game(match_id, winner, stats)
+        completed_result = self._extract_completed_result(lcu_data)
+        if not completed_result:
+            return
+
+        await self.finalize_game(
+            match_id,
+            completed_result["winner"],
+            completed_result["stats"],
+        )
     
     async def _handle_timeout(self, match_id: int) -> None:
         """Trata timeout de partida muito longa."""
@@ -404,22 +402,30 @@ class GameMonitoringService:
             if not lcu_data:
                 return {"completed": False, "phase": state.phase.value}
             
-            phase = lcu_data.get("gamePhase", "")
-            completed = phase in ["EndOfGame", "PreEndOfGame", "WaitingForStats"]
+            phase = lcu_data.get("gamePhase", state.phase.value)
+            completed_result = self._extract_completed_result(lcu_data)
+            completed = (
+                phase in ["EndOfGame", "PreEndOfGame", "WaitingForStats"]
+                or completed_result is not None
+            )
             
             if completed:
-                winner_team = lcu_data.get("winningTeam")
-                winner_label = None
-                if winner_team == 100:
-                    winner_label = "blue"
-                elif winner_team:
-                    winner_label = "red"
+                winner_label = (
+                    completed_result["winner_label"]
+                    if completed_result is not None
+                    else None
+                )
+                duration = (
+                    completed_result["duration"]
+                    if completed_result is not None
+                    else self._coerce_duration(lcu_data.get("gameDuration"))
+                )
 
                 return {
                     "completed": True,
                     "winner_team": winner_label,
                     "game_data": lcu_data,
-                    "duration": lcu_data.get("gameDuration", 0),
+                    "duration": duration,
                 }
             
             return {"completed": False, "phase": phase}
@@ -441,9 +447,9 @@ class GameMonitoringService:
         
         stats = {}
         if game_data:
-            teams = game_data.get("teams", [{}, {}])
-            stats["blue_kills"] = teams[0].get("kills", 0) if teams else 0
-            stats["red_kills"] = teams[1].get("kills", 0) if len(teams) > 1 else 0
+            completed_result = self._extract_completed_result(game_data)
+            if completed_result:
+                stats = completed_result["stats"]
         
         await self.finalize_game(match_id, winner, stats)
     
@@ -453,6 +459,116 @@ class GameMonitoringService:
         Método público para a task de monitoramento.
         """
         await self._handle_timeout(match_id)
+
+
+    @staticmethod
+    def _extract_completed_result(lcu_data: dict[str, Any]) -> Optional[dict[str, Any]]:
+        """Extrai vencedor e estatisticas de payloads live ou match-history do LCU."""
+        winner = GameMonitoringService._extract_winner_side(lcu_data)
+        if winner is None:
+            return None
+
+        blue_kills, red_kills = GameMonitoringService._extract_team_kills(lcu_data)
+        return {
+            "winner": winner,
+            "winner_label": "blue" if winner == TeamSide.BLUE else "red",
+            "duration": GameMonitoringService._coerce_duration(
+                lcu_data.get("gameDuration", lcu_data.get("gameLength", 0))
+            ),
+            "stats": {
+                "blue_kills": blue_kills,
+                "red_kills": red_kills,
+            },
+        }
+
+    @staticmethod
+    def _extract_winner_side(lcu_data: dict[str, Any]) -> Optional[TeamSide]:
+        """Resolve o vencedor em formatos diferentes de payload do LCU."""
+        winner = GameMonitoringService._normalize_team_side(
+            lcu_data.get("winningTeam")
+        )
+        if winner is not None:
+            return winner
+
+        for team in lcu_data.get("teams", []):
+            if team.get("win") == "Win" or bool(team.get("isWinner")):
+                return GameMonitoringService._normalize_team_side(team.get("teamId"))
+
+        for participant in lcu_data.get("participants", []):
+            stats = participant.get("stats", {})
+            if stats.get("win") is True or participant.get("win") is True:
+                return GameMonitoringService._normalize_team_side(
+                    participant.get("teamId")
+                )
+
+        return None
+
+    @staticmethod
+    def _extract_team_kills(lcu_data: dict[str, Any]) -> tuple[int, int]:
+        """Extrai kills por lado, com fallback para somar participants."""
+        kills_by_side = {
+            TeamSide.BLUE: 0,
+            TeamSide.RED: 0,
+        }
+        found_team_kills = False
+
+        for index, team in enumerate(lcu_data.get("teams", [])):
+            team_side = GameMonitoringService._normalize_team_side(team.get("teamId"))
+            if team_side is None and index < 2:
+                team_side = TeamSide.BLUE if index == 0 else TeamSide.RED
+
+            kills = team.get("kills")
+            if team_side is None or not isinstance(kills, (int, float)):
+                continue
+
+            kills_by_side[team_side] = int(kills)
+            found_team_kills = True
+
+        if found_team_kills:
+            return (
+                kills_by_side[TeamSide.BLUE],
+                kills_by_side[TeamSide.RED],
+            )
+
+        for participant in lcu_data.get("participants", []):
+            team_side = GameMonitoringService._normalize_team_side(
+                participant.get("teamId")
+            )
+            if team_side is None:
+                continue
+
+            participant_stats = participant.get("stats", {})
+            kills = participant_stats.get("kills", participant.get("kills"))
+            if isinstance(kills, (int, float)):
+                kills_by_side[team_side] += int(kills)
+
+        return (
+            kills_by_side[TeamSide.BLUE],
+            kills_by_side[TeamSide.RED],
+        )
+
+    @staticmethod
+    def _normalize_team_side(team_id: Any) -> Optional[TeamSide]:
+        """Normaliza teamId do LCU para TeamSide interno."""
+        if team_id in (100, 1, "100", "1"):
+            return TeamSide.BLUE
+        if team_id in (200, 2, "200", "2"):
+            return TeamSide.RED
+        return None
+
+    @staticmethod
+    def _coerce_duration(value: Any) -> int:
+        """Converte duracao retornada pelo LCU para inteiro seguro."""
+        if isinstance(value, bool):
+            return 0
+        if isinstance(value, (int, float)):
+            return int(value)
+        if isinstance(value, str):
+            try:
+                return int(float(value))
+            except ValueError:
+                return 0
+        return 0
 
 
 # Factory function para dependency injection

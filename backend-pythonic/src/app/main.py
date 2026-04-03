@@ -25,6 +25,7 @@ from app.application.services.match_acceptance_service import get_match_acceptan
 from app.infrastructure.config.settings import settings
 from app.infrastructure.database.session import AsyncSessionLocal, engine
 from app.infrastructure.external.champion_service import get_champion_service
+from app.infrastructure.external.lcu_service import get_lcu_service
 from app.infrastructure.tasks.base import get_task_manager
 from app.infrastructure.tasks.champion_refresh_task import ChampionRefreshTask
 from app.infrastructure.tasks.cleanup_task import CleanupTask
@@ -56,6 +57,8 @@ from app.interfaces.api.v1.routers import (
     riot_router,
 )
 from app.interfaces.api.exception_handlers import setup_exception_handlers
+
+logger = logging.getLogger(__name__)
 
 
 def _setup_file_logging() -> None:
@@ -117,11 +120,27 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     acceptance_service = get_match_acceptance_service()
     draft_service = get_draft_service()
     monitoring_service = get_game_monitoring_service()
+    lcu_service = get_lcu_service()
+
+    async def fetch_lcu_game_details(game_id: int):
+        try:
+            return await lcu_service.get_game_details(game_id)
+        except Exception as exc:
+            logger.debug(
+                "[Startup] Falha ao buscar game details do LCU game_id=%s error=%s",
+                game_id,
+                exc,
+            )
+            return None
+
+    monitoring_service.set_lcu_fetcher(fetch_lcu_game_details)
 
     # WebSocket/event_bridge desativado: eventos em tempo real apenas via gRPC (Fase 7)
     # register_realtime_event_bridges()
 
     # task_manager.register(QueueBroadcastTask())
+    if task_manager.get_task("matchmaking_orchestrator") is None:
+        task_manager.register(MatchmakingOrchestratorTask())
     # task_manager.register(MatchmakingOrchestratorTask())  # ← NOVO: Matchmaking automático
     # task_manager.register(CleanupTask())
     # task_manager.register(DiscordBroadcastTask())
@@ -130,7 +149,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     # task_manager.register(GameMonitoringTask(monitoring_service))
     # # task_manager.register(ChampionRefreshTask(champion_service))
     # # task_manager.register(ChampionRefreshTask(champion_service))
-    # await task_manager.start_all()
+    await task_manager.start_all()
     print("✅ Background tasks iniciadas")
 
     # === gRPC Server ===
