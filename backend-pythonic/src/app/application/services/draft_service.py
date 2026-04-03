@@ -183,6 +183,11 @@ class DraftService:
         self._active_timers: dict[int, asyncio.Task] = {}
         self._active_bot_actions: dict[int, asyncio.Task] = {}
         self._lock = asyncio.Lock()
+
+    @property
+    def default_timer_seconds(self) -> int:
+        """Expõe o timer padrão para fluxos de recuperação."""
+        return self._timer_seconds
     
     def set_champions_list(self, champions: list[dict]) -> None:
         """Define a lista de campeões disponíveis."""
@@ -229,6 +234,78 @@ class DraftService:
         await self._broadcast_draft_update(match_id, "draft_started")
         
         return draft
+
+    async def restore_draft(
+        self,
+        match_id: int,
+        pick_ban_data: dict[str, Any],
+    ) -> str:
+        """
+        Reidrata um draft em memoria sem reiniciar a sessao do frontend.
+
+        Usa apenas o snapshot persistido em `pick_ban_data` para reconstruir
+        picks, bans, ordem atual e timer remanescente apos restart do backend.
+        """
+        if not isinstance(pick_ban_data, dict):
+            return "skipped"
+
+        current_index = self._resolve_current_action_index(pick_ban_data)
+        phase_value = str(pick_ban_data.get("phase") or "").strip().lower()
+        status_value = str(pick_ban_data.get("status") or "").strip().lower()
+
+        if current_index >= self.TOTAL_ACTIONS or phase_value in {
+            "draft_complete",
+            "in_game",
+            "post_game",
+        } or status_value in {
+            "draft_complete",
+            "in_game",
+            "post_game",
+        }:
+            return "confirmation_pending"
+
+        blue_team, red_team = self._build_teams_from_pick_ban_data(pick_ban_data)
+        if not blue_team or not red_team:
+            return "skipped"
+
+        timer_seconds = max(
+            1,
+            self._coerce_optional_int(
+                pick_ban_data.get("timeoutSeconds"),
+                self._timer_seconds,
+            ),
+        )
+        action_started_at = self._coerce_optional_datetime(
+            pick_ban_data.get("lastActionStartMs")
+        ) or _utcnow()
+
+        existing_timer = self._active_timers.pop(match_id, None)
+        if existing_timer:
+            existing_timer.cancel()
+            with suppress(asyncio.CancelledError):
+                await existing_timer
+        await self._cancel_bot_action(match_id)
+        await state_manager.remove_draft(match_id)
+
+        draft = await state_manager.create_draft(
+            match_id=match_id,
+            blue_team=blue_team,
+            red_team=red_team,
+            timer_seconds=timer_seconds,
+        )
+        draft.current_action_index = current_index
+        if current_index < self.TOTAL_ACTIONS:
+            current_slot = DRAFT_ORDER[current_index]
+            draft.phase = current_slot.phase
+            draft.current_team = current_slot.team
+
+        draft.timer_seconds = timer_seconds
+        draft.timer_started_at = action_started_at
+        draft.current_action_started_at = action_started_at
+
+        self._hydrate_picks_and_bans(draft, pick_ban_data)
+        await self._activate_timer_task(match_id)
+        return "restored"
     
     async def process_action(
         self,
@@ -848,6 +925,13 @@ class DraftService:
             "red_picks": draft.red_picks,
             "recipients": recipients,
         })
+
+    async def _activate_timer_task(self, match_id: int) -> None:
+        """Liga timer e autoacao de bot sem resetar timestamps persistidos."""
+        await self._cancel_bot_action(match_id)
+        timer_task = asyncio.create_task(self._timer_task(match_id))
+        self._active_timers[match_id] = timer_task
+        await self._schedule_bot_action(match_id)
     
     async def _start_timer(self, match_id: int) -> None:
         """
@@ -864,14 +948,7 @@ class DraftService:
         draft.timer_started_at = now
         draft.current_action_started_at = now
 
-        await self._cancel_bot_action(match_id)
-        
-        # Cria task de timer (mantida pelo event loop)
-        timer_task = asyncio.create_task(self._timer_task(match_id))
-        self._active_timers[match_id] = timer_task
-
-        # Agenda bot action (se for bot)
-        await self._schedule_bot_action(match_id)
+        await self._activate_timer_task(match_id)
     
     async def _restart_timer(self, match_id: int) -> None:
         """
@@ -1404,6 +1481,166 @@ class DraftService:
         recipients.extend(draft.blue_team.keys())
         recipients.extend(draft.red_team.keys())
         return recipients
+
+    def _build_teams_from_pick_ban_data(
+        self,
+        pick_ban_data: dict[str, Any],
+    ) -> tuple[dict[str, Lane], dict[str, Lane]]:
+        """Extrai os times e lanes persistidos do snapshot unificado."""
+        teams = pick_ban_data.get("teams")
+        if not isinstance(teams, dict):
+            return {}, {}
+
+        blue_team = self._extract_team_lanes(teams.get("blue"))
+        red_team = self._extract_team_lanes(teams.get("red"))
+        return blue_team, red_team
+
+    def _extract_team_lanes(self, team_entry: Any) -> dict[str, Lane]:
+        """Converte players persistidos em mapa `summoner -> lane`."""
+        if not isinstance(team_entry, dict):
+            return {}
+
+        players = team_entry.get("players")
+        if not isinstance(players, list):
+            return {}
+
+        team: dict[str, Lane] = {}
+        for player in players:
+            if not isinstance(player, dict):
+                continue
+            summoner_name = str(
+                player.get("summonerName") or player.get("summoner_name") or ""
+            ).strip()
+            if not summoner_name:
+                continue
+            lane_value = player.get("assignedLane") or player.get("assigned_lane")
+            team[summoner_name] = self._normalize_lane(lane_value)
+        return team
+
+    def _hydrate_picks_and_bans(
+        self,
+        draft: DraftState,
+        pick_ban_data: dict[str, Any],
+    ) -> None:
+        """Restaura bans e picks completos a partir do snapshot persistido."""
+        teams = pick_ban_data.get("teams")
+        if not isinstance(teams, dict):
+            return
+
+        draft.blue_bans = self._coerce_int_list(
+            teams.get("blue", {}).get("allBans") if isinstance(teams.get("blue"), dict) else []
+        )
+        draft.red_bans = self._coerce_int_list(
+            teams.get("red", {}).get("allBans") if isinstance(teams.get("red"), dict) else []
+        )
+
+        for team_side, team_players in (
+            (draft.blue_team, teams.get("blue", {}).get("players") if isinstance(teams.get("blue"), dict) else []),
+            (draft.red_team, teams.get("red", {}).get("players") if isinstance(teams.get("red"), dict) else []),
+        ):
+            if not isinstance(team_players, list):
+                continue
+            for player in team_players:
+                if not isinstance(player, dict):
+                    continue
+                summoner_name = str(
+                    player.get("summonerName") or player.get("summoner_name") or ""
+                ).strip()
+                if not summoner_name or summoner_name not in team_side:
+                    continue
+                champion_id = self._coerce_optional_int(
+                    player.get("championId") or player.get("champion_id"),
+                    None,
+                )
+                champion_name = player.get("championName") or player.get("champion_name")
+                if champion_id is None:
+                    continue
+                team_side[summoner_name].champion_id = champion_id
+                team_side[summoner_name].champion_name = (
+                    str(champion_name) if champion_name is not None else None
+                )
+                target_picks = (
+                    draft.blue_picks if team_side is draft.blue_team else draft.red_picks
+                )
+                target_picks[summoner_name] = champion_id
+
+    def _resolve_current_action_index(self, pick_ban_data: dict[str, Any]) -> int:
+        """Resolve o ponteiro atual do draft a partir do snapshot persistido."""
+        for candidate in (
+            pick_ban_data.get("currentIndex"),
+            pick_ban_data.get("currentAction"),
+        ):
+            value = self._coerce_optional_int(candidate, None)
+            if value is not None:
+                return max(0, min(value, self.TOTAL_ACTIONS))
+        return 0
+
+    def _normalize_lane(self, value: Any) -> Lane:
+        """Normaliza lanes persistidas no formato aceito pelo dominio."""
+        lane = str(value or Lane.FILL.value).strip().lower()
+        if lane == "bot":
+            lane = Lane.ADC.value
+        try:
+            return Lane(lane)
+        except ValueError:
+            return Lane.FILL
+
+    def _coerce_int_list(self, value: Any) -> list[int]:
+        """Converte arrays heterogeneos em lista de inteiros validos."""
+        if not isinstance(value, list):
+            return []
+
+        result: list[int] = []
+        for entry in value:
+            resolved = self._coerce_optional_int(entry, None)
+            if resolved is not None:
+                result.append(resolved)
+        return result
+
+    def _coerce_optional_int(
+        self,
+        value: Any,
+        default: Optional[int],
+    ) -> Optional[int]:
+        """Converte ints numericos persistidos em valor utilitario."""
+        if isinstance(value, bool):
+            return default
+        if isinstance(value, int):
+            return value
+        if isinstance(value, float):
+            return int(value)
+        if isinstance(value, str):
+            stripped = value.strip()
+            if not stripped:
+                return default
+            try:
+                return int(float(stripped))
+            except ValueError:
+                return default
+        return default
+
+    def _coerce_optional_datetime(self, value: Any) -> Optional[datetime]:
+        """Converte timestamps persistidos para datetime UTC."""
+        if isinstance(value, datetime):
+            return value if value.tzinfo is not None else value.replace(tzinfo=timezone.utc)
+        if isinstance(value, bool):
+            return None
+        if isinstance(value, (int, float)):
+            timestamp = float(value)
+        elif isinstance(value, str):
+            stripped = value.strip()
+            if not stripped:
+                return None
+            try:
+                timestamp = float(stripped)
+            except ValueError:
+                return None
+        else:
+            return None
+
+        if timestamp > 1_000_000_000_000:
+            timestamp /= 1000
+        return datetime.fromtimestamp(timestamp, tz=timezone.utc)
 
     async def _get_pick_ban_data_snapshot(self, match_id: int) -> dict[str, Any]:
         """Busca snapshot persistido do draft para montar payload compatível com o frontend."""

@@ -26,6 +26,9 @@ from app.application.services.match_completion_service import MatchCompletionSer
 from app.application.services.match_monitoring_recovery_service import (
     MatchMonitoringRecoveryService,
 )
+from app.application.services.match_session_recovery_service import (
+    MatchSessionRecoveryService,
+)
 from app.infrastructure.config.settings import settings
 from app.infrastructure.database.session import AsyncSessionLocal, engine
 from app.infrastructure.external.champion_service import get_champion_service
@@ -159,11 +162,32 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     monitoring_service.set_match_completer(complete_monitored_match)
 
     async with AsyncSessionLocal() as session:
+        session_recovery_service = MatchSessionRecoveryService(
+            session=session,
+            match_repository=SQLAlchemyMatchRepository(session),
+            acceptance_service=acceptance_service,
+            draft_service=draft_service,
+        )
+        restored_acceptances = await session_recovery_service.restore_accepting_matches()
+        restored_drafts = await session_recovery_service.restore_draft_matches()
+
         recovery_service = MatchMonitoringRecoveryService(
             match_repository=SQLAlchemyMatchRepository(session),
             monitoring_service=monitoring_service,
         )
         restored_matches = await recovery_service.restore_in_progress_matches()
+
+    if restored_acceptances:
+        logger.info(
+            "[Startup] Restauradas %s sessoes ACCEPTING",
+            len(restored_acceptances),
+        )
+
+    if restored_drafts:
+        logger.info(
+            "[Startup] Restaurados %s drafts apos restart",
+            len(restored_drafts),
+        )
 
     if restored_matches:
         logger.info(

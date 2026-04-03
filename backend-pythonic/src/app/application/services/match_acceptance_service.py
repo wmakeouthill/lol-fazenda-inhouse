@@ -90,6 +90,11 @@ class MatchAcceptanceService:
         self._auto_accept_bots = auto_accept_bots
         self._active_timers: dict[int, asyncio.Task] = {}
         self._lock = asyncio.Lock()
+
+    @property
+    def default_timeout_seconds(self) -> int:
+        """Expõe o timeout padrão para fluxos de recuperação."""
+        return self._timeout_seconds
     
     async def create_acceptance(
         self,
@@ -136,6 +141,77 @@ class MatchAcceptanceService:
             await self._auto_accept_bot_players(match_id, player_names)
         
         return state
+
+    async def restore_session(
+        self,
+        match_id: int,
+        player_names: list[str],
+        player_statuses: Optional[dict[str, Optional[bool]]] = None,
+        started_at: Optional[datetime] = None,
+        timeout_seconds: Optional[int] = None,
+    ) -> str:
+        """
+        Reconstroi sessao de aceitacao em memoria a partir do estado persistido.
+
+        Nao reenfileira `match_found`; apenas religa timer ou reconcilia o estado
+        terminal que ficou salvo no banco apos um restart.
+        """
+        timeout = timeout_seconds or self._timeout_seconds
+        normalized_started_at = started_at or _utcnow()
+        if normalized_started_at.tzinfo is None:
+            normalized_started_at = normalized_started_at.replace(tzinfo=timezone.utc)
+
+        outcome = "restored"
+        declined_by: Optional[str] = None
+
+        async with self._lock:
+            existing_timer = self._active_timers.pop(match_id, None)
+            if existing_timer:
+                existing_timer.cancel()
+
+            await state_manager.remove_acceptance(match_id)
+            state = await state_manager.create_acceptance(
+                match_id=match_id,
+                player_names=player_names,
+                timeout_seconds=timeout,
+            )
+            state.started_at = normalized_started_at
+
+            for player_name, accepted in (player_statuses or {}).items():
+                if player_name in state.players:
+                    state.players[player_name] = accepted
+
+            if state.all_accepted:
+                outcome = "completed"
+            elif state.any_declined:
+                outcome = "declined"
+                declined_by = next(
+                    (
+                        player_name
+                        for player_name, accepted in state.players.items()
+                        if accepted is False
+                    ),
+                    None,
+                )
+            elif state.is_expired:
+                outcome = "timed_out"
+            else:
+                elapsed = (_utcnow() - state.started_at).total_seconds()
+                remaining_seconds = max(1, int(state.timeout_seconds - elapsed))
+                self._start_timer(match_id, remaining_seconds)
+
+        if outcome == "completed":
+            await self._complete_acceptance(match_id, success=True)
+        elif outcome == "declined":
+            await self._complete_acceptance(
+                match_id,
+                success=False,
+                declined_by=declined_by,
+            )
+        elif outcome == "timed_out":
+            await self._handle_timeout(match_id)
+
+        return outcome
     
     async def accept(
         self,
