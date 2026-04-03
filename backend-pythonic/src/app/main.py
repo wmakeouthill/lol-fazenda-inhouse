@@ -23,6 +23,9 @@ from app.application.services.draft_service import get_draft_service
 from app.application.services.game_monitoring_service import get_game_monitoring_service
 from app.application.services.match_acceptance_service import get_match_acceptance_service
 from app.application.services.match_completion_service import MatchCompletionService
+from app.application.services.match_monitoring_recovery_service import (
+    MatchMonitoringRecoveryService,
+)
 from app.infrastructure.config.settings import settings
 from app.infrastructure.database.session import AsyncSessionLocal, engine
 from app.infrastructure.external.champion_service import get_champion_service
@@ -154,6 +157,19 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
     monitoring_service.set_lcu_fetcher(fetch_lcu_game_details)
     monitoring_service.set_match_completer(complete_monitored_match)
+
+    async with AsyncSessionLocal() as session:
+        recovery_service = MatchMonitoringRecoveryService(
+            match_repository=SQLAlchemyMatchRepository(session),
+            monitoring_service=monitoring_service,
+        )
+        restored_matches = await recovery_service.restore_in_progress_matches()
+
+    if restored_matches:
+        logger.info(
+            "[Startup] Restauradas %s partidas in_progress para monitoramento local",
+            len(restored_matches),
+        )
 
     # WebSocket/event_bridge desativado: eventos em tempo real apenas via gRPC (Fase 7)
     # register_realtime_event_bridges()

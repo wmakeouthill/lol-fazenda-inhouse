@@ -32,6 +32,9 @@ from app.application.services.match_completion_service import (
     MatchCompletionService,
     MatchCompletionResult,
 )
+from app.application.services.match_monitoring_recovery_service import (
+    MatchMonitoringRecoveryService,
+)
 from app.application.services.match_acceptance_service import (
     AcceptanceResult,
     AcceptanceStatus,
@@ -103,6 +106,7 @@ __all__ = [
     # Match completion
     "MatchCompletionService",
     "MatchCompletionResult",
+    "MatchMonitoringRecoveryService",
     # Match Acceptance
     "AcceptanceResult",
     "AcceptanceStatus",

@@ -107,6 +107,7 @@ class GameMonitoringService:
         self,
         match_id: int,
         lcu_game_id: Optional[int] = None,
+        started_at: Optional[datetime] = None,
     ) -> GameState:
         """
         Inicia monitoramento de uma partida.
@@ -126,7 +127,7 @@ class GameMonitoringService:
                 match_id=match_id,
                 lcu_game_id=lcu_game_id,
                 phase=GamePhase.IN_PROGRESS,
-                started_at=_utcnow(),
+                started_at=started_at or _utcnow(),
                 is_monitoring=True,
             )
             
