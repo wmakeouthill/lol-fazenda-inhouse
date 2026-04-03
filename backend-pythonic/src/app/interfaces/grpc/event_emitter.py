@@ -27,6 +27,18 @@ except ImportError:
 
 logger = logging.getLogger(__name__)
 
+CRITICAL_EVENT_TYPES = {
+    "match.found",
+    "draft.draft_started",
+    "game.started",
+}
+TERMINAL_EVENT_TYPES = {
+    "match.cancelled",
+    "draft.cancelled",
+    "game.cancelled",
+    "game.ended",
+}
+
 
 class GrpcEventEmitter:
     """
@@ -37,6 +49,7 @@ class GrpcEventEmitter:
     def __init__(self):
         self._listeners: Dict[str, Set[asyncio.Queue]] = {}
         self._session_metadata: Dict[str, dict] = {}
+        self._pending_critical_events: Dict[str, Dict[str, dict]] = {}
         self._lock = asyncio.Lock()
         self._subscribed_events = False
 
@@ -47,6 +60,7 @@ class GrpcEventEmitter:
         custom_session_id: str = "",
     ):
         """Registra um novo listener (stream) para um summoner."""
+        pending_events: list[object] = []
         async with self._lock:
             if summoner_name not in self._listeners:
                 self._listeners[summoner_name] = set()
@@ -56,6 +70,16 @@ class GrpcEventEmitter:
                 "connected_at_ms": int(time.time() * 1000),
                 "last_activity_ms": int(time.time() * 1000),
             }
+            pending_events = [
+                entry["event"]
+                for entry in self._pending_critical_events.get(summoner_name, {}).values()
+            ]
+
+        for pending_event in pending_events:
+            try:
+                queue.put_nowait(pending_event)
+            except asyncio.QueueFull:
+                await queue.put(pending_event)
 
         logger.info("gRPC Listener registered for %s", summoner_name)
 
@@ -135,10 +159,13 @@ class GrpcEventEmitter:
             payload,
         )
         recipients = self._resolve_recipients(normalized_payload)
+        match_id = normalized_payload.get("match_id") or normalized_payload.get("matchId")
         if not recipients:
+            if normalized_event_type in TERMINAL_EVENT_TYPES and match_id is not None:
+                async with self._lock:
+                    self._clear_pending_critical_events_locked(int(match_id))
             return
 
-        match_id = normalized_payload.get("match_id") or normalized_payload.get("matchId")
         now_ms = int(time.time() * 1000)
         gateway_event = gateway_pb2.GatewayEvent(
             event_type=normalized_event_type,
@@ -150,6 +177,12 @@ class GrpcEventEmitter:
 
         target_queues: list[asyncio.Queue] = []
         async with self._lock:
+            self._track_pending_critical_event_locked(
+                recipients=recipients,
+                event_type=normalized_event_type,
+                match_id=match_id,
+                gateway_event=gateway_event,
+            )
             for summoner in recipients:
                 if summoner not in self._listeners:
                     continue
@@ -165,6 +198,33 @@ class GrpcEventEmitter:
                 queue.put_nowait(gateway_event)
             except asyncio.QueueFull:
                 await queue.put(gateway_event)
+
+    async def acknowledge_critical_event(
+        self,
+        summoner_name: str,
+        event_type: str,
+        match_id: int,
+    ) -> bool:
+        """Confirma consumo do evento critico no cliente Electron."""
+        pending_key = self._build_pending_match_key(match_id)
+        async with self._lock:
+            matched_summoner = self._find_pending_summoner_locked(summoner_name)
+            if matched_summoner is None:
+                return False
+
+            pending_events = self._pending_critical_events.get(matched_summoner)
+            if not pending_events:
+                return False
+
+            pending_entry = pending_events.get(pending_key)
+            if not pending_entry or pending_entry.get("event_type") != event_type:
+                return False
+
+            pending_events.pop(pending_key, None)
+            if not pending_events:
+                self._pending_critical_events.pop(matched_summoner, None)
+
+            return True
 
     def get_active_sessions(self) -> list[dict]:
         """Retorna lista de sessoes ativas."""
@@ -380,6 +440,64 @@ class GrpcEventEmitter:
                 )
 
         return recipients
+
+    def _track_pending_critical_event_locked(
+        self,
+        *,
+        recipients: set[str],
+        event_type: str,
+        match_id,
+        gateway_event,
+    ) -> None:
+        if match_id is None:
+            return
+
+        try:
+            normalized_match_id = int(match_id)
+        except (TypeError, ValueError):
+            return
+
+        if event_type in TERMINAL_EVENT_TYPES:
+            self._clear_pending_critical_events_locked(normalized_match_id)
+            return
+
+        if event_type not in CRITICAL_EVENT_TYPES:
+            return
+
+        pending_key = self._build_pending_match_key(normalized_match_id)
+        for summoner_name in recipients:
+            if not summoner_name:
+                continue
+            self._pending_critical_events.setdefault(summoner_name, {})[pending_key] = {
+                "event_type": event_type,
+                "match_id": normalized_match_id,
+                "event": gateway_event,
+            }
+
+    def _clear_pending_critical_events_locked(self, match_id: int) -> None:
+        pending_key = self._build_pending_match_key(match_id)
+        empty_summoners = []
+        for summoner_name, pending_events in self._pending_critical_events.items():
+            pending_events.pop(pending_key, None)
+            if not pending_events:
+                empty_summoners.append(summoner_name)
+
+        for summoner_name in empty_summoners:
+            self._pending_critical_events.pop(summoner_name, None)
+
+    def _find_pending_summoner_locked(self, summoner_name: str) -> Optional[str]:
+        normalized_target = str(summoner_name or "").strip().lower()
+        if not normalized_target:
+            return None
+
+        for candidate in self._pending_critical_events.keys():
+            if candidate.strip().lower() == normalized_target:
+                return candidate
+
+        return None
+
+    def _build_pending_match_key(self, match_id: int) -> str:
+        return f"match:{int(match_id)}"
 
 
 grpc_event_emitter = GrpcEventEmitter()

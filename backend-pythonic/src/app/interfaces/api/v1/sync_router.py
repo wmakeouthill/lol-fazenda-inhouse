@@ -8,6 +8,7 @@ Compatibilidade com Spring Backend.
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Query
+from pydantic import BaseModel
 from sqlalchemy import select, func
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -17,9 +18,24 @@ from app.application.services.active_match_payload_builder import (
 from app.domain.entities.queue_player import QueuePlayer
 from app.infrastructure.database.session import get_session
 from app.interfaces.api.v1.dependencies.services import get_match_service
+from app.interfaces.grpc.event_emitter import grpc_event_emitter
 from app.application.services.match_service import MatchService
 
 router = APIRouter(prefix="/sync")
+
+ACK_TYPE_TO_EVENT = {
+    "match_found_acknowledged": "match.found",
+    "draft_acknowledged": "draft.draft_started",
+    "game_acknowledged": "game.started",
+}
+
+
+class CriticalEventAckRequest(BaseModel):
+    type: Optional[str] = None
+    eventType: Optional[str] = None
+    matchId: int
+    playerName: Optional[str] = None
+    summonerName: Optional[str] = None
 
 
 @router.get("/status")
@@ -119,4 +135,39 @@ async def receive_event(
     return {
         "success": True,
         "eventId": event_id,
+    }
+
+
+@router.post("/critical-event/ack")
+async def acknowledge_critical_event(
+    body: CriticalEventAckRequest,
+) -> dict:
+    """Confirma consumo de eventos criticos entregues via gRPC/Electron."""
+    ack_type = body.eventType or body.type
+    normalized_event_type = ACK_TYPE_TO_EVENT.get(ack_type or "")
+    if not normalized_event_type:
+        return {
+            "success": False,
+            "error": "unsupported ack type",
+            "acknowledged": False,
+        }
+
+    summoner_name = body.summonerName or body.playerName
+    if not summoner_name:
+        return {
+            "success": False,
+            "error": "missing summonerName",
+            "acknowledged": False,
+        }
+
+    acknowledged = await grpc_event_emitter.acknowledge_critical_event(
+        summoner_name=summoner_name,
+        event_type=normalized_event_type,
+        match_id=body.matchId,
+    )
+    return {
+        "success": True,
+        "acknowledged": acknowledged,
+        "eventType": normalized_event_type,
+        "matchId": body.matchId,
     }

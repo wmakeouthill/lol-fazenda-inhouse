@@ -1892,7 +1892,20 @@ export class ApiService {
   sendWebSocketMessage(message: any): void {
     // ✅ Fase 7: no Electron, mensagens em tempo real vão via gRPC/IPC, não WebSocket.
     if (this.isElectron()) {
-      console.log('ℹ️ [WebSocket] Modo Electron - sendWebSocketMessage ignorado (gRPC-only).', (message as any)?.type || message);
+      const ackType = (message as any)?.type;
+      const isCriticalAck = ackType === 'match_found_acknowledged'
+        || ackType === 'draft_acknowledged'
+        || ackType === 'game_acknowledged';
+
+      if (isCriticalAck && (globalThis.window as any).electronAPI?.gatewayAckCriticalEvent) {
+        void (globalThis.window as any).electronAPI.gatewayAckCriticalEvent(message)
+          .catch((error: any) => {
+            console.error('❌ [WebSocket] Falha ao confirmar ack crítico via Electron:', error);
+          });
+        return;
+      }
+
+      console.log('ℹ️ [WebSocket] Modo Electron - sendWebSocketMessage ignorado (gRPC-only).', ackType || message);
       return;
     }
     try {

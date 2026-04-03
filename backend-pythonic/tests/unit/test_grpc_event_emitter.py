@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import sys
 import types
 
@@ -66,3 +67,66 @@ async def test_all_accepted_event_is_enriched_from_acceptance_state() -> None:
         assert payload["recipients"] == ["Blue1#BR1", "Red1#BR1"]
     finally:
         await state_manager.remove_acceptance(902)
+
+
+@pytest.mark.asyncio
+async def test_register_listener_replays_only_latest_pending_critical_event() -> None:
+    emitter = GrpcEventEmitter()
+    queue: asyncio.Queue = asyncio.Queue()
+
+    await emitter.emit(
+        "match.found",
+        {
+            "matchId": 903,
+            "players": ["Blue1#BR1"],
+            "recipients": ["Blue1#BR1"],
+            "team1": [{"summonerName": "Blue1#BR1"}],
+            "team2": [],
+            "teams": {},
+        },
+    )
+    await emitter.emit(
+        "draft.draft_started",
+        {
+            "matchId": 903,
+            "players": ["Blue1#BR1"],
+            "recipients": ["Blue1#BR1"],
+        },
+    )
+
+    await emitter.register_listener("Blue1#BR1", queue)
+
+    replayed_event = await asyncio.wait_for(queue.get(), timeout=0.2)
+    assert replayed_event["event_type"] == "draft.draft_started"
+    assert '"matchId": 903' in replayed_event["payload_json"]
+
+    with pytest.raises(asyncio.QueueEmpty):
+        queue.get_nowait()
+
+
+@pytest.mark.asyncio
+async def test_acknowledge_critical_event_removes_pending_replay() -> None:
+    emitter = GrpcEventEmitter()
+    queue: asyncio.Queue = asyncio.Queue()
+
+    await emitter.emit(
+        "game.started",
+        {
+            "matchId": 904,
+            "players": ["Blue1#BR1"],
+            "recipients": ["Blue1#BR1"],
+        },
+    )
+
+    acknowledged = await emitter.acknowledge_critical_event(
+        "blue1#br1",
+        "game.started",
+        904,
+    )
+
+    assert acknowledged is True
+
+    await emitter.register_listener("Blue1#BR1", queue)
+
+    with pytest.raises(asyncio.QueueEmpty):
+        queue.get_nowait()

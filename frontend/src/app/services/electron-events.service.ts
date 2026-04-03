@@ -284,6 +284,13 @@ export class ElectronEventsService {
           this.playerSessionUpdate.set({ ...data });
         });
 
+        if (globalThis.window.electronAPI.replayPendingCriticalEvents) {
+          void globalThis.window.electronAPI.replayPendingCriticalEvents()
+            .catch((error: any) => {
+              console.warn('⚠️ [ElectronEvents] Falha ao solicitar replay de eventos críticos:', error);
+            });
+        }
+
         console.log('✅ [ElectronEvents] Listeners do Electron configurados com sucesso!');
       } else {
         console.warn('⚠️ [ElectronEvents] Métodos de eventos não estão disponíveis ainda, tentando novamente em 1s...');

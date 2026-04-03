@@ -292,6 +292,84 @@ function sendToRenderer(channel, payload, logMessage) {
   return false;
 }
 
+const CRITICAL_RENDERER_ACK_BY_CHANNEL = {
+  "match-found": "match_found_acknowledged",
+  "draft-starting": "draft_acknowledged",
+  "draft-started": "draft_acknowledged",
+  "game-started": "game_acknowledged",
+};
+
+const ACK_TYPE_TO_BACKEND_EVENT = {
+  match_found_acknowledged: "match.found",
+  draft_acknowledged: "draft.draft_started",
+  game_acknowledged: "game.started",
+};
+
+function getCriticalMatchId(payload) {
+  const matchId = payload?.matchId ?? payload?.data?.matchId ?? payload?.match_id;
+  if (matchId === undefined || matchId === null || matchId === "") {
+    return null;
+  }
+  return String(matchId);
+}
+
+function rememberPendingCriticalRendererEvent(channel, payload) {
+  const ackType = CRITICAL_RENDERER_ACK_BY_CHANNEL[channel];
+  const matchId = getCriticalMatchId(payload);
+  if (!ackType || !matchId) {
+    return;
+  }
+
+  pendingCriticalRendererEvents.set(matchId, {
+    ackType,
+    channel,
+    payload,
+    matchId,
+  });
+}
+
+function acknowledgePendingCriticalRendererEvent(ackType, matchId) {
+  const normalizedMatchId = getCriticalMatchId({ matchId });
+  if (!ackType || !normalizedMatchId) {
+    return false;
+  }
+
+  const pendingEvent = pendingCriticalRendererEvents.get(normalizedMatchId);
+  if (!pendingEvent || pendingEvent.ackType !== ackType) {
+    return false;
+  }
+
+  pendingCriticalRendererEvents.delete(normalizedMatchId);
+  return true;
+}
+
+function clearPendingCriticalRendererEvent(matchId) {
+  const normalizedMatchId = getCriticalMatchId({ matchId });
+  if (!normalizedMatchId) {
+    return false;
+  }
+  return pendingCriticalRendererEvents.delete(normalizedMatchId);
+}
+
+function sendCriticalEventToRenderer(channel, payload, logMessage) {
+  rememberPendingCriticalRendererEvent(channel, payload);
+  return sendToRenderer(channel, payload, logMessage);
+}
+
+function replayPendingCriticalRendererEvents() {
+  if (!pendingCriticalRendererEvents.size) {
+    return 0;
+  }
+
+  let replayed = 0;
+  for (const pendingEvent of pendingCriticalRendererEvents.values()) {
+    if (sendToRenderer(pendingEvent.channel, pendingEvent.payload, null)) {
+      replayed += 1;
+    }
+  }
+  return replayed;
+}
+
 function buildMatchFoundFrontendData(eventPayload) {
   const frontendData = { ...(eventPayload.data || eventPayload) };
 
@@ -765,6 +843,48 @@ async function resolveValidatedSummonerName(fallbackSummoner) {
   throw new Error("Summoner atual nao disponivel no Electron/LCU");
 }
 
+async function postCriticalEventAckToBackend(ackType, matchId, summonerName) {
+  if (!currentBackendBaseUrl) {
+    throw new Error("Backend URL atual nao disponivel no Electron");
+  }
+
+  const response = await fetch(
+    `${currentBackendBaseUrl}/api/sync/critical-event/ack`,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "User-Agent": "LoL-Matchmaking-Electron/1.0.0",
+        "X-Summoner-Name": summonerName,
+        ...(process.env.BACKEND_GATEWAY_TOKEN
+          ? { Authorization: "Bearer " + process.env.BACKEND_GATEWAY_TOKEN }
+          : {}),
+      },
+      body: JSON.stringify({
+        type: ackType,
+        matchId,
+        summonerName,
+      }),
+    }
+  );
+
+  let data = null;
+  try {
+    data = await response.json();
+  } catch (_error) {
+    data = null;
+  }
+
+  if (!response.ok || data?.success === false) {
+    throw new Error(
+      data?.error ||
+        `Falha ao confirmar ack critico no backend (HTTP ${response.status})`
+    );
+  }
+
+  return data;
+}
+
 function startGrpcStreamWhenReady(backendBase) {
   getPreGeneratedSessionInfo().then((sessionInfo) => {
     if (!sessionInfo || !sessionInfo.summonerName) return;
@@ -1159,6 +1279,7 @@ void (async () => { // NOSONAR - Electron main process runs in CommonJS, top-lev
 
     const frontendUrl = getFrontendUrl();
     const backendUrl = await pickBackendUrl();
+    currentBackendBaseUrl = String(backendUrl || "").replace(/\/+$/, "");
     console.log("[electron] Frontend URL:", frontendUrl);
     console.log("[electron] Backend URL:", backendUrl);
     mainWindow = createWindow(frontendUrl, isDev);
@@ -1823,6 +1944,8 @@ let lastKnownPuuid = null;
 let lastKnownSummoner = null;
 let lastKnownCustomSessionId = null;
 let identityMonitorTimer = null;
+let currentBackendBaseUrl = null;
+const pendingCriticalRendererEvents = new Map();
 
 // ✅ NOVO: Variáveis para configuração personalizada do League
 let lockfileCandidates = [
@@ -2117,7 +2240,7 @@ async function handleMatchFoundEvent(json) {
     // ✅ ENVIAR para o frontend via IPC
     if (mainWindow && !mainWindow.isDestroyed()) {
       const frontendData = buildMatchFoundFrontendData(json);
-      sendToRenderer(
+      sendCriticalEventToRenderer(
         "match-found",
         frontendData,
         "🎯 [session-match-found] ✅ Match_found enviado para o frontend via IPC"
@@ -2286,7 +2409,7 @@ async function handleDraftStartedEvent(json) {
       const eventType =
         json.type === "draft_starting" ? "draft-starting" : "draft-started";
       // ✅ CORREÇÃO: Enviar draftData completo (já com matchId)
-      sendToRenderer(
+      sendCriticalEventToRenderer(
         eventType,
         frontendData,
         `🎮 [draft-started] ✅ ${eventType} enviado para o frontend via IPC`
@@ -3208,7 +3331,7 @@ async function handleGameStartedEvent(json) {
         status: gameData.status || "in_progress"
       };
 
-      mainWindow.webContents.send("game-started", frontendData);
+      sendCriticalEventToRenderer("game-started", frontendData, null);
       safeLog(
         "🎮 [game-started] ✅ Game_started enviado para o frontend via IPC",
         { matchId: frontendData.matchId, hasGameData: !!frontendData.gameData }
@@ -3525,6 +3648,7 @@ async function handleMatchCancelledEvent(json) {
     safeLog(
       "❌ [match-cancelled] ================================================"
     );
+    clearPendingCriticalRendererEvent(json.data?.matchId || json.matchId);
 
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.send("match-cancelled", json);
@@ -3570,6 +3694,7 @@ async function handleDraftCancelledEvent(json) {
     safeLog(
       "🚫 [draft-cancelled] ================================================"
     );
+    clearPendingCriticalRendererEvent(json.data?.matchId || json.matchId);
 
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.send("draft-cancelled", json);
@@ -3615,6 +3740,7 @@ async function handleGameCancelledEvent(json) {
     safeLog(
       "🏳️ [game-cancelled] ================================================"
     );
+    clearPendingCriticalRendererEvent(json.data?.matchId || json.matchId);
 
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.send("game-cancelled", json);
@@ -3667,6 +3793,78 @@ async function validateAndSendGameAction(actionType, actionData) {
 }
 
 // ✅ NOVO: Handlers IPC para TODAS as ações do frontend (SEGURANÇA TOTAL)
+ipcMain.handle("gateway:ack-critical-event", async (_event, ackData) => {
+  try {
+    const ackType = ackData?.type || ackData?.eventType;
+    const matchId = ackData?.matchId ?? ackData?.data?.matchId;
+    if (!ACK_TYPE_TO_BACKEND_EVENT[ackType]) {
+      return {
+        success: false,
+        acknowledged: false,
+        error: "unsupported ack type",
+      };
+    }
+
+    if (!matchId) {
+      return {
+        success: false,
+        acknowledged: false,
+        error: "missing matchId",
+      };
+    }
+
+    const summonerName = await resolveValidatedSummonerName(
+      ackData?.summonerName || ackData?.playerName
+    );
+    const localAcknowledged = acknowledgePendingCriticalRendererEvent(
+      ackType,
+      matchId
+    );
+    const backendResponse = await postCriticalEventAckToBackend(
+      ackType,
+      matchId,
+      summonerName
+    );
+
+    safeLog("✅ [gateway-ack] Ack crítico confirmado", {
+      ackType,
+      matchId,
+      summonerName,
+      localAcknowledged,
+      backendAcknowledged: backendResponse?.acknowledged === true,
+    });
+
+    return {
+      success: true,
+      acknowledged:
+        localAcknowledged || backendResponse?.acknowledged === true,
+      localAcknowledged,
+      backendAcknowledged: backendResponse?.acknowledged === true,
+    };
+  } catch (error) {
+    safeLog("❌ [gateway-ack] Falha ao confirmar ack crítico", {
+      ackType: ackData?.type || ackData?.eventType,
+      matchId: ackData?.matchId ?? ackData?.data?.matchId,
+      error: error?.message || String(error),
+    });
+    return {
+      success: false,
+      acknowledged: false,
+      error: error?.message || String(error),
+    };
+  }
+});
+
+ipcMain.handle("gateway:replay-pending-critical-events", async () => {
+  const replayed = replayPendingCriticalRendererEvents();
+  safeLog("ℹ️ [gateway-ack] Replay de eventos críticos pendentes", {
+    replayed,
+  });
+  return {
+    success: true,
+    replayed,
+  };
+});
 
 // === MATCH ACTIONS ===
 // === MATCH ACTIONS ===

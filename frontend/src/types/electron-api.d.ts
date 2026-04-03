@@ -12,6 +12,8 @@ declare global {
       getVersion: () => string;
       getBackendApiUrl: () => string;
       isElectron: () => boolean;
+      gatewayAckCriticalEvent: (ackData: any) => Promise<any>;
+      replayPendingCriticalEvents: () => Promise<{ success: boolean; replayed: number }>;
 
       // === EVENT LISTENERS ===
       onMatchFound: (callback: (event: any, data: any) => void) => void;

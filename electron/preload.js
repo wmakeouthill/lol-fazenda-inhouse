@@ -207,6 +207,10 @@ const electronAPI = {
       return false;
     }
   },
+  gatewayAckCriticalEvent: (ackData) =>
+    ipcRenderer.invoke("gateway:ack-critical-event", ackData),
+  replayPendingCriticalEvents: () =>
+    ipcRenderer.invoke("gateway:replay-pending-critical-events"),
   lcu: {
     request: async (pathname, method, body) => {
       const info = readLockfile();
