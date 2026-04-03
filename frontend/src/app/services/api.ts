@@ -886,11 +886,13 @@ export class ApiService {
 
   // ✅ NOVO: Simular última partida do LCU como partida customizada (para testes)
   simulateLastLcuMatch(lcuMatchData: any): Observable<any> {
-    return this.http.post(`${this.baseUrl}/debug/simulate-last-match`, lcuMatchData, {
+    return this.http.post(`${this.baseUrl}/admin/simulate-last-match`, lcuMatchData, {
       headers: this.getAuthenticatedHeaders()
     })
       .pipe(
-        catchError(this.handleError)
+        catchError(() => this.http.post(`${this.baseUrl}/debug/simulate-last-match`, lcuMatchData, {
+          headers: this.getAuthenticatedHeaders()
+        }).pipe(catchError(this.handleError)))
       );
   }
 
@@ -2288,7 +2290,7 @@ export class ApiService {
     }).pipe(
       catchError((error: HttpErrorResponse) => {
         console.error('❌ [API] Erro ao obter configuração de special user:', error);
-        return of({ voteWeight: 1, allowMultipleVotes: false, maxVotes: 1 }); // Fallback
+        return of({ voteWeight: 5, allowMultipleVotes: false, maxVotes: 1 }); // Fallback
       })
     );
   }

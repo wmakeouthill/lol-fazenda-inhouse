@@ -133,6 +133,7 @@ export class WinnerConfirmationModalComponent implements OnInit, OnDestroy {
           this.isSpecialUser.set(isSpecial || false);
 
           if (this.isSpecialUser()) {
+            this.selectedVoteWeight.set(5);
             console.log('🌟 [WinnerModal] Special user detectado:', this.currentSummonerName());
             // Carregar configuração atual do special user
             await this.loadSpecialUserConfig();
@@ -672,13 +673,15 @@ export class WinnerConfirmationModalComponent implements OnInit, OnDestroy {
         }
       } else {
         // Voto registrado, mas aguardando mais votos
+        const requiredVotes = Number(voteResponse?.requiredVotes || 6);
+        const currentVotes = Number(voteResponse?.voteCount || 1);
+        const remainingVotes = Math.max(0, requiredVotes - currentVotes);
+
         if (voteResponse?.specialUserVote === true) {
           console.log('⏳ [WinnerModal] Special user votou, mas peso insuficiente. Aguardando mais votos...');
-          const remainingVotes = 6 - (voteResponse.voteCount || 1);
           alert(`🌟 ${voteResponse.voterName || 'Você'} é um SPECIAL USER!\nSeu voto valeu ${voteResponse.voteWeight || 1} voto(s).\nAguardando mais ${remainingVotes} votos para finalizar automaticamente.`);
         } else {
           console.log('⏳ [WinnerModal] Voto registrado, aguardando mais votos...');
-          const remainingVotes = 6 - (voteResponse.voteCount || 1);
           alert(`✅ Seu voto foi registrado!\nAguardando mais ${remainingVotes} votos para finalizar automaticamente.`);
         }
 

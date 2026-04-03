@@ -12,18 +12,20 @@ import io
 from pathlib import Path
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.application.services.match_service import MatchService
+from app.application.services.match_simulation_service import MatchSimulationService
 from app.application.services.matchmaking_service import MatchmakingService, TeamAssignment
 from app.application.services.queue_service import QueueService
 from app.application.services.special_user_service import SpecialUserService
 from app.application.services.unified_log_service import LogLevel, get_unified_log_service
 from app.domain.entities.player import Player
 from app.infrastructure.cache import memory_store
+from app.infrastructure.cache.concurrency import event_bus
 from app.infrastructure.config.settings import settings
 from app.infrastructure.database.session import get_session
 from app.infrastructure.repositories import (
@@ -34,6 +36,7 @@ from app.infrastructure.repositories import (
 from app.interfaces.api.v1.dependencies.services import (
     get_event_inbox_repository,
     get_match_service,
+    get_match_simulation_service,
     get_matchmaking_service,
     get_player_repository,
     get_queue_service,
@@ -174,6 +177,44 @@ async def add_bot_to_queue(
         "botName": result.get("botName"),
         "message": "Bot adicionado à fila",
     }
+
+
+@router.post("/simulate-last-match")
+async def simulate_last_match(
+    lcu_match_data: dict,
+    session: AsyncSession = Depends(get_session),
+    x_summoner_name: str = Header(..., alias="X-Summoner-Name"),
+    special_user_service: SpecialUserService = Depends(get_special_user_service),
+    match_simulation_service: MatchSimulationService = Depends(get_match_simulation_service),
+):
+    """Simula uma partida in_progress a partir de uma partida real anterior do LCU."""
+    if not await special_user_service.is_special_user(x_summoner_name):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Somente special users/admin podem simular partidas",
+        )
+
+    simulation_result = await match_simulation_service.simulate_from_lcu_match(
+        lcu_match_data,
+        requested_by=x_summoner_name,
+    )
+
+    await session.commit()
+
+    recipients = simulation_result.game_started_payload.get("recipients", [])
+    await event_bus.publish(
+        "match.started",
+        {
+            "match_id": simulation_result.match.id,
+            "matchId": simulation_result.match.id,
+            "gameData": simulation_result.game_started_payload.get("gameData"),
+            "status": simulation_result.game_started_payload.get("status"),
+            "recipients": recipients,
+        },
+    )
+    await event_bus.publish("game.started", simulation_result.game_started_payload)
+
+    return simulation_result.response_body
 
 
 # === Cache ===

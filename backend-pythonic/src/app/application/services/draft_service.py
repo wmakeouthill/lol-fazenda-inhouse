@@ -1075,7 +1075,7 @@ class DraftService:
 
         confirmation_service = DraftConfirmationService()
         pending_bots = await confirmation_service.get_pending_bot_confirmations(match_id)
-        if pending_bots <= 0:
+        if not pending_bots:
             return
 
         async def _run_auto_confirmation() -> None:

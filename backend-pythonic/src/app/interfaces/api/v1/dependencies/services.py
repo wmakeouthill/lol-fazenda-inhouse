@@ -14,6 +14,7 @@ from app.application.services.match_history_service import (
     get_match_history_service as get_match_history_service_factory,
 )
 from app.application.services.match_completion_service import MatchCompletionService
+from app.application.services.match_simulation_service import MatchSimulationService
 from app.application.services.match_service import MatchService
 from app.application.services.match_vote_flow_service import MatchVoteFlowService
 from app.application.services.match_vote_service import get_match_vote_service
@@ -143,6 +144,17 @@ def get_match_completion_service(
         player_repository=player_repo,
         lp_service=get_lp_calculation_service(),
         monitoring_service=get_game_monitoring_service(),
+    )
+
+
+def get_match_simulation_service(
+    match_repo: SQLAlchemyMatchRepository = Depends(get_match_repository),
+    player_repo: SQLAlchemyPlayerRepository = Depends(get_player_repository),
+) -> MatchSimulationService:
+    """Retorna MatchSimulationService."""
+    return MatchSimulationService(
+        match_repository=match_repo,
+        player_repository=player_repo,
     )
 
 

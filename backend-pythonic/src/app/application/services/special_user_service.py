@@ -44,13 +44,13 @@ class SpecialUserService:
     Serviço para gerenciar usuários especiais.
     
     Usuários especiais têm privilégios como:
-    - Votos com peso dobrado em votações
+    - Votos com peso ampliado em votações
     - Acesso a comandos admin
     - Prioridade em matchmaking (opcional)
     """
     
     # Peso dos votos de usuários especiais
-    SPECIAL_VOTE_WEIGHT = 2
+    SPECIAL_VOTE_WEIGHT = 5
     NORMAL_VOTE_WEIGHT = 1
     
     def __init__(self, session: Optional[AsyncSession] = None):
@@ -78,7 +78,7 @@ class SpecialUserService:
             summoner_name: Nome do invocador
             
         Returns:
-            Peso do voto (2 para especiais, 1 para normais)
+            Peso do voto (5 para especiais por padrão, 1 para normais)
         """
         config = await self.get_user_config(summoner_name)
         return config.vote_weight

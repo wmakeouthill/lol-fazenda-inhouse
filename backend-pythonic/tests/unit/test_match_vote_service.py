@@ -43,3 +43,24 @@ async def test_consensus_uses_weighted_votes_against_required_votes() -> None:
     assert result.winning_game_id == 111
 
     await service.cancel_session(2, reason="test_cleanup")
+
+
+@pytest.mark.asyncio
+async def test_special_vote_with_weight_five_auto_consensus() -> None:
+    service = MatchVoteService()
+    players = [f"Player{i}#BR1" for i in range(1, 11)]
+
+    await service.create_session(match_id=3, players=players)
+
+    result = await service.vote(
+        match_id=3,
+        summoner_name=players[0],
+        lcu_game_id=333,
+        vote_weight=5,
+    )
+
+    assert result.current_votes == 1
+    assert result.current_weighted_votes == 5
+    assert result.required_votes == 5
+    assert result.has_consensus is True
+    assert result.winning_game_id == 333

@@ -128,7 +128,8 @@ class MatchVoteService:
     
     # Pesos de voto
     NORMAL_VOTE_WEIGHT = 1.0
-    SPECIAL_USER_WEIGHT = 2.0
+    SPECIAL_USER_WEIGHT = 5.0
+    SPECIAL_USER_AUTO_LINK_THRESHOLD = 5.0
     
     def __init__(
         self,
@@ -251,8 +252,20 @@ class MatchVoteService:
 
             distribution = session.get_vote_distribution()
             current_weighted_votes = distribution.get(lcu_game_id, 0.0)
+            required_votes = session.required_votes
             winning_game_id = session.get_winning_game_id()
             has_consensus = winning_game_id is not None
+
+            if (
+                not has_consensus
+                and self._should_auto_link_special_vote(weight)
+            ):
+                # Paridade com o fluxo legado: voto especial suficientemente
+                # forte encerra a votação imediatamente para viabilizar
+                # testes/admin sem depender de mais jogadores.
+                winning_game_id = lcu_game_id
+                has_consensus = True
+                required_votes = int(self.SPECIAL_USER_AUTO_LINK_THRESHOLD)
             
             result = VoteResult(
                 success=True,
@@ -264,7 +277,7 @@ class MatchVoteService:
                 has_consensus=has_consensus,
                 vote_weight=weight,
                 current_weighted_votes=current_weighted_votes,
-                required_votes=session.required_votes,
+                required_votes=required_votes,
                 winning_game_id=winning_game_id,
                 vote_distribution=distribution,
                 voted_players=list(session.votes.keys()),
@@ -278,7 +291,7 @@ class MatchVoteService:
                 "weight": weight,
                 "current_votes": session.vote_count,
                 "current_weighted_votes": current_weighted_votes,
-                "required_votes": session.required_votes,
+                "required_votes": required_votes,
                 "vote_distribution": distribution,
                 "has_consensus": has_consensus,
             })
@@ -437,6 +450,10 @@ class MatchVoteService:
             if player_name.strip().lower() == normalized:
                 return player_name
         return None
+
+    def _should_auto_link_special_vote(self, weight: float) -> bool:
+        """Replica o bypass de fechamento usado para special user no legado."""
+        return float(weight) >= self.SPECIAL_USER_AUTO_LINK_THRESHOLD
 
 
 # Factory function para dependency injection

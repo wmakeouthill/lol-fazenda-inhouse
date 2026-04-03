@@ -32,6 +32,10 @@ from app.application.services.match_completion_service import (
     MatchCompletionService,
     MatchCompletionResult,
 )
+from app.application.services.match_simulation_service import (
+    MatchSimulationResult,
+    MatchSimulationService,
+)
 from app.application.services.match_monitoring_recovery_service import (
     MatchMonitoringRecoveryService,
 )
@@ -109,6 +113,8 @@ __all__ = [
     # Match completion
     "MatchCompletionService",
     "MatchCompletionResult",
+    "MatchSimulationService",
+    "MatchSimulationResult",
     "MatchMonitoringRecoveryService",
     "MatchSessionRecoveryService",
     # Match Acceptance
