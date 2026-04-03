@@ -7,6 +7,7 @@ Servico para gerenciar confirmacoes do draft final.
 import json
 import logging
 import time
+import asyncio
 from copy import deepcopy
 from dataclasses import dataclass
 from typing import Any, Optional
@@ -59,8 +60,8 @@ class DraftConfirmationService:
 
     def __init__(
         self,
-        idempotency_service: IdempotencyService,
-        match_service: MatchService,
+        idempotency_service: Optional[IdempotencyService] = None,
+        match_service: Optional[MatchService] = None,
         monitoring_service: Optional[GameMonitoringService] = None,
     ):
         self._idempotency_service = idempotency_service
@@ -139,6 +140,48 @@ class DraftConfirmationService:
 
             return self._build_status_with_game_data(pick_ban_data, None)
 
+    async def auto_confirm_bots(
+        self,
+        match_id: int,
+        delay_seconds: float = 0.2,
+    ) -> int:
+        """
+        Confirma bots automaticamente ao fim do draft.
+
+        Permite que partidas com bots avancem ate IN_PROGRESS sem depender
+        de um renderer humano aberto no modal de confirmacao.
+        """
+        bot_names = await self.get_pending_bot_confirmations(match_id)
+
+        for index, bot_name in enumerate(bot_names):
+            if index > 0 and delay_seconds > 0:
+                await asyncio.sleep(delay_seconds)
+            await self.confirm(match_id, bot_name)
+
+        return len(bot_names)
+
+    async def get_pending_bot_confirmations(self, match_id: int) -> list[str]:
+        """Retorna bots da partida que ainda nao confirmaram o draft final."""
+        async with AsyncSessionLocal() as session:
+            persistence_service = DraftPersistenceService(session)
+            pick_ban_data = await persistence_service.get_pick_ban_data(match_id)
+
+        if not pick_ban_data:
+            return []
+
+        confirmations = {
+            str(player_name).strip().lower()
+            for player_name in (pick_ban_data.get("confirmations") or [])
+            if player_name
+        }
+        recipients = build_recipients_from_pick_ban_data(pick_ban_data)
+        return [
+            player_name
+            for player_name in recipients
+            if self._is_bot_player(player_name)
+            and player_name.strip().lower() not in confirmations
+        ]
+
     async def _transition_to_in_progress(
         self,
         match_id: int,
@@ -146,7 +189,7 @@ class DraftConfirmationService:
     ) -> dict[str, Any]:
         """Transiciona a partida para IN_PROGRESS quando todos confirmaram."""
         try:
-            match = await self._match_service.get_by_id(match_id)
+            match = await self._get_match_by_id(match_id)
             updated_match = match
 
             self._write_debug_log(
@@ -160,7 +203,7 @@ class DraftConfirmationService:
             )
 
             if match.status == MatchStatus.DRAFT:
-                updated_match = await self._match_service.start_game(match_id)
+                updated_match = await self._start_game_transition(match_id)
 
             async with AsyncSessionLocal() as session:
                 persistence_service = DraftPersistenceService(session)
@@ -168,7 +211,7 @@ class DraftConfirmationService:
                 pick_ban_data["status"] = "in_game"
                 await persistence_service._update_pick_ban_data(match_id, pick_ban_data)
 
-            updated_match = await self._match_service.get_by_id(match_id)
+            updated_match = await self._get_match_by_id(match_id)
             await self._start_monitoring(updated_match)
 
             game_data = await self._build_game_data(updated_match, pick_ban_data)
@@ -325,6 +368,47 @@ class DraftConfirmationService:
         )
 
         await event_bus.publish("game.started", game_started_payload)
+
+    async def _get_match_by_id(self, match_id: int) -> MatchResponse:
+        """Busca match reutilizando service injetado ou criando um local."""
+        if self._match_service is not None:
+            return await self._match_service.get_by_id(match_id)
+
+        async with AsyncSessionLocal() as session:
+            match_service = self._build_match_service(session)
+            return await match_service.get_by_id(match_id)
+
+    async def _start_game_transition(self, match_id: int) -> MatchResponse:
+        """Executa transicao DRAFT -> IN_PROGRESS com fallback local."""
+        if self._match_service is not None:
+            return await self._match_service.start_game(match_id)
+
+        async with AsyncSessionLocal() as session:
+            match_service = self._build_match_service(session)
+            return await match_service.start_game(match_id)
+
+    def _build_match_service(self, session: Any) -> MatchService:
+        """Cria MatchService local quando o fluxo nao veio via DI."""
+        from app.infrastructure.repositories.match_repository_impl import (
+            SQLAlchemyMatchRepository,
+        )
+        from app.infrastructure.repositories.player_repository_impl import (
+            SQLAlchemyPlayerRepository,
+        )
+
+        return MatchService(
+            SQLAlchemyMatchRepository(session),
+            SQLAlchemyPlayerRepository(session),
+        )
+
+    def _is_bot_player(self, summoner_name: str) -> bool:
+        """Detecta bots usando os mesmos padroes do restante do runtime."""
+        normalized_name = str(summoner_name or "").strip().lower()
+        if not normalized_name:
+            return False
+
+        bot_patterns = ["bot", "ai", "computer", "test"]
+        return any(pattern in normalized_name for pattern in bot_patterns)
 
     async def _start_monitoring(self, match: MatchResponse) -> None:
         """Inicia monitoramento local sem bloquear a transicao principal."""

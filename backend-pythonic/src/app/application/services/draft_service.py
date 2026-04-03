@@ -182,6 +182,7 @@ class DraftService:
         self._all_champions = all_champions or []
         self._active_timers: dict[int, asyncio.Task] = {}
         self._active_bot_actions: dict[int, asyncio.Task] = {}
+        self._active_bot_confirmations: dict[int, asyncio.Task] = {}
         self._lock = asyncio.Lock()
 
     @property
@@ -832,6 +833,7 @@ class DraftService:
             del self._active_timers[match_id]
 
         await self._cancel_bot_action(match_id)
+        await self._cancel_bot_confirmation(match_id)
         
         removed = await state_manager.remove_draft(match_id)
         
@@ -916,6 +918,7 @@ class DraftService:
             del self._active_timers[match_id]
 
         await self._cancel_bot_action(match_id)
+        await self._cancel_bot_confirmation(match_id)
         recipients = await self._get_event_recipients(match_id)
         
         await event_bus.publish("draft.completed", {
@@ -925,6 +928,7 @@ class DraftService:
             "red_picks": draft.red_picks,
             "recipients": recipients,
         })
+        await self._schedule_bot_confirmation(match_id)
 
     async def _activate_timer_task(self, match_id: int) -> None:
         """Liga timer e autoacao de bot sem resetar timestamps persistidos."""
@@ -1054,6 +1058,34 @@ class DraftService:
             task.cancel()
             with suppress(asyncio.CancelledError):
                 await task
+
+    async def _cancel_bot_confirmation(self, match_id: int) -> None:
+        """Cancela auto-confirmacao de bots pendente (se existir)."""
+        task = self._active_bot_confirmations.pop(match_id, None)
+        if task:
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
+
+    async def _schedule_bot_confirmation(self, match_id: int) -> None:
+        """Agenda a auto-confirmacao final de bots quando o draft termina."""
+        from app.application.services.draft_confirmation_service import (
+            DraftConfirmationService,
+        )
+
+        confirmation_service = DraftConfirmationService()
+        pending_bots = await confirmation_service.get_pending_bot_confirmations(match_id)
+        if pending_bots <= 0:
+            return
+
+        async def _run_auto_confirmation() -> None:
+            try:
+                await confirmation_service.auto_confirm_bots(match_id, delay_seconds=0.2)
+            finally:
+                self._active_bot_confirmations.pop(match_id, None)
+
+        task = asyncio.create_task(_run_auto_confirmation())
+        self._active_bot_confirmations[match_id] = task
 
     async def _schedule_bot_action(self, match_id: int) -> None:
         """Agenda ação automática para bots após pequeno delay."""
