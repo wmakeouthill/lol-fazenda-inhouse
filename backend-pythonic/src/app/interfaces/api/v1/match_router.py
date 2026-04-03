@@ -36,6 +36,7 @@ from app.domain.exceptions import (
     PlayerNotInMatchError,
     AcceptanceExpiredError,
     AcceptanceAlreadyProcessedError,
+    InvalidMatchStatusError,
     ValidationError,
 )
 from app.interfaces.api.v1.dependencies.services import (
@@ -682,6 +683,8 @@ async def confirm_final_draft(
             result = await confirmation_service.confirm(match_id, payload.playerId)
         except MatchNotFoundError as exc:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+        except InvalidMatchStatusError as exc:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
 
         response_body = {
             "confirmations": result.confirmations,
@@ -741,6 +744,8 @@ async def confirm_final_draft(
         result = await confirmation_service.confirm(match_id, payload.playerId)
     except MatchNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except InvalidMatchStatusError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
 
     response_body = {
         "confirmations": result.confirmations,

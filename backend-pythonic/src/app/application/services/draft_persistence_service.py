@@ -225,6 +225,7 @@ class DraftPersistenceService:
         pick_ban_data["timeRemaining"] = DRAFT_TIMEOUT_SECONDS
         pick_ban_data["timeoutSeconds"] = DRAFT_TIMEOUT_SECONDS
         pick_ban_data["lastActionStartMs"] = int(time.time() * 1000)
+        pick_ban_data["isComplete"] = action_index + 1 >= len(DRAFT_SEQUENCE)
 
         if action_index + 1 < len(DRAFT_SEQUENCE):
             next_action = DRAFT_SEQUENCE[action_index + 1]
@@ -245,7 +246,10 @@ class DraftPersistenceService:
             pick_ban_data["phase"] = "draft_complete"
             pick_ban_data["status"] = "draft_complete"
             pick_ban_data["currentPlayer"] = None
-        
+            pick_ban_data["currentActionType"] = None
+            pick_ban_data["currentPhase"] = "completed"
+            pick_ban_data["currentTeam"] = None
+
         # Salvar no banco
         await self._update_pick_ban_data(match_id, pick_ban_data)
 

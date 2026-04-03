@@ -407,9 +407,7 @@ class DraftService:
             # Verifica se completou
             is_complete = draft.current_action_index >= self.TOTAL_ACTIONS
             
-            if is_complete:
-                await self._complete_draft(match_id)
-            else:
+            if not is_complete:
                 # Atualiza fase e time atual
                 await self._update_draft_phase(match_id)
 
@@ -422,18 +420,7 @@ class DraftService:
                 summoner_name,
             )
 
-            # CRÍTICO: Reinicia timer ANTES de notificar
-            # Isso garante que o timer comece imediatamente após a ação
-            if not is_complete:
-                # Cancela timer anterior e bot action pendente
-                await self._cancel_bot_action(match_id)
-                # Reinicia timer para próxima ação
-                await self._restart_timer(match_id)
-
-            # Salva estado
-            await state_manager.update_draft(match_id, lambda d: None)  # Trigger save
-
-            # Persistir ação para idempotência por slot
+            # Persistir ação para idempotência por slot antes dos broadcasts finais
             await self._persist_action(
                 match_id=match_id,
                 action_index=action_index,
@@ -448,6 +435,20 @@ class DraftService:
                     "isComplete": is_complete,
                 },
             )
+
+            if is_complete:
+                await self._complete_draft(match_id)
+
+            # CRÍTICO: Reinicia timer ANTES de notificar
+            # Isso garante que o timer comece imediatamente após a ação
+            if not is_complete:
+                # Cancela timer anterior e bot action pendente
+                await self._cancel_bot_action(match_id)
+                # Reinicia timer para próxima ação
+                await self._restart_timer(match_id)
+
+            # Salva estado
+            await state_manager.update_draft(match_id, lambda d: None)  # Trigger save
             
             # CRÍTICO: Notifica atualização IMEDIATAMENTE após resetar timer
             # Isso garante que frontend receba timer resetado e próxima ação
@@ -908,6 +909,10 @@ class DraftService:
     
     async def _complete_draft(self, match_id: int) -> None:
         """Marca draft como completo."""
+        from app.application.services.draft_confirmation_service import (
+            DraftConfirmationService,
+        )
+
         draft = await state_manager.get_draft_state(match_id)
         if not draft:
             return
@@ -928,6 +933,7 @@ class DraftService:
             "red_picks": draft.red_picks,
             "recipients": recipients,
         })
+        await DraftConfirmationService().transition_if_ready(match_id)
         await self._schedule_bot_confirmation(match_id)
 
     async def _activate_timer_task(self, match_id: int) -> None:

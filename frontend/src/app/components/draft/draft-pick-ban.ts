@@ -1409,6 +1409,49 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
     }
   }
 
+  private getDraftPhases(currentSession: any): any[] {
+    if (Array.isArray(currentSession?.actions) && currentSession.actions.length > 0) {
+      return currentSession.actions;
+    }
+    if (Array.isArray(currentSession?.phases)) {
+      return currentSession.phases;
+    }
+    return [];
+  }
+
+  private isDraftActionCompleted(phase: any): boolean {
+    if (!phase) {
+      return false;
+    }
+    const status = String(phase.status || '').toLowerCase();
+    return status === 'completed' && phase.championId !== undefined && phase.championId !== null && phase.championId !== '';
+  }
+
+  private isDraftReadyForConfirmation(currentSession: any): boolean {
+    const phases = this.getDraftPhases(currentSession);
+    if (!phases.length) {
+      return false;
+    }
+
+    const allPhasesCompleted = phases.every((phase: any) => this.isDraftActionCompleted(phase));
+    if (!allPhasesCompleted) {
+      return false;
+    }
+
+    const currentAction = Number(currentSession?.currentAction ?? currentSession?.currentIndex ?? -1);
+    const normalizedPhase = String(currentSession?.phase || '').toLowerCase();
+    const normalizedStatus = String(currentSession?.status || '').toLowerCase();
+    const explicitComplete =
+      currentSession?.isComplete === true ||
+      normalizedPhase === 'completed' ||
+      normalizedPhase === 'draft_complete' ||
+      normalizedStatus === 'completed' ||
+      normalizedStatus === 'draft_complete' ||
+      normalizedStatus === 'in_game';
+
+    return explicitComplete || currentAction >= phases.length;
+  }
+
   // ✅ MELHORADO: Atualização de estado com logs detalhados e controle de concorrência
   private updateDraftState(): void {
     if (!this.session) {
@@ -1449,54 +1492,51 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
         return;
       }
 
+      const isDraftCompleted = this.isDraftReadyForConfirmation(currentSession);
+
       // ✅ CORREÇÃO: Verificar se draft foi completado ANTES de considerar currentAction inválido
+      if (isDraftCompleted) {
+        logDraft('🎯 [updateDraftState] Draft completado detectado - exibindo modal de confirmação');
+        saveLogToRoot(`✅ [updateDraftState] Draft completado (currentAction=${currentSession.currentAction}, phases=${currentSession.phases.length})`);
+
+        // ✅ LOGS DETALHADOS: Investigar dados da sessão para o modal
+        console.log('🔍 [Modal Confirmação] Dados da sessão:', {
+          currentAction: currentSession.currentAction,
+          phase: currentSession.phase,
+          phasesCount: currentSession.phases?.length,
+          phasesWithanys: currentSession.phases?.filter((phase: any) => phase.champion)?.length || 0,
+          blueTeamLength: currentSession.blueTeam?.length || 0,
+          redTeamLength: currentSession.redTeam?.length || 0,
+          confirmationData: this.confirmationData()
+        });
+
+        // Log detalhado das fases
+        currentSession.phases?.forEach((phase: any, index: number) => {
+          console.log(`🔍 [Modal Confirmação] Fase ${index}:`, {
+            action: phase.action,
+            team: phase.team,
+            playerId: phase.playerId,
+            playerName: phase.playerName,
+            hasany: !!phase.champion,
+            championName: phase.champion?.name || 'N/A'
+          });
+        });
+
+        // ✅ CORREÇÃO: Limpar completamente o áudio quando draft completa
+        this.clearGlobalDraftAudio();
+
+        // ✅ SIGNALS: Atualizar estado da interface para mostrar modal de confirmação
+        this.isMyTurn.set(false);
+        this.showChampionModal.set(false);
+        this.showConfirmationModal.set(true);
+        // ✅ CRÍTICO: Forçar detecção de mudanças para OnPush
+        this.cdr.markForCheck();
+        return;
+      }
+
       if (currentSession.currentAction >= currentSession.phases.length) {
-        const isDraftCompleted = currentSession.phase === 'completed' ||
-          currentSession.currentAction >= currentSession.phases.length;
-
-        if (isDraftCompleted) {
-          logDraft('🎯 [updateDraftState] Draft completado detectado - exibindo modal de confirmação');
-          saveLogToRoot(`✅ [updateDraftState] Draft completado (currentAction=${currentSession.currentAction}, phases=${currentSession.phases.length})`);
-
-          // ✅ LOGS DETALHADOS: Investigar dados da sessão para o modal
-          console.log('🔍 [Modal Confirmação] Dados da sessão:', {
-            currentAction: currentSession.currentAction,
-            phase: currentSession.phase,
-            phasesCount: currentSession.phases?.length,
-            phasesWithanys: currentSession.phases?.filter((phase: any) => phase.champion)?.length || 0,
-            blueTeamLength: currentSession.blueTeam?.length || 0,
-            redTeamLength: currentSession.redTeam?.length || 0,
-            confirmationData: this.confirmationData()
-          });
-
-          // Log detalhado das fases
-          currentSession.phases?.forEach((phase: any, index: number) => {
-            console.log(`🔍 [Modal Confirmação] Fase ${index}:`, {
-              action: phase.action,
-              team: phase.team,
-              playerId: phase.playerId,
-              playerName: phase.playerName,
-              hasany: !!phase.champion,
-              championName: phase.champion?.name || 'N/A'
-            });
-          });
-
-          // ✅ CORREÇÃO: Limpar completamente o áudio quando draft completa
-          this.clearGlobalDraftAudio();
-
-          // ✅ SIGNALS: Atualizar estado da interface para mostrar modal de confirmação
-          this.isMyTurn.set(false);
-          this.showChampionModal.set(false);
-          this.showConfirmationModal.set(true);
-          // ✅ CRÍTICO: Forçar detecção de mudanças para OnPush
-          this.cdr.markForCheck();
-          return;
-        }
-
         saveLogToRoot(`⚠️ [updateDraftState] currentAction inválido (${currentSession.currentAction}), aguardando ngOnChanges...`);
         logDraft('⚠️ [updateDraftState] currentAction inválido, aguardando ngOnChanges...');
-        // ✅ CRÍTICO: NÃO forçar sync HTTP - aguardar WebSocket + ngOnChanges
-        // this.syncSessionWithBackend();
         return;
       }
 
@@ -1602,18 +1642,11 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
 
     // ✅ NOVO: Verificar se draft foi completado
     // ✅ CRÍTICO: Modal só deve abrir quando TODOS os jogadores terminaram suas ações
-    const allPhasesCompleted = currentSession.phases?.every((phase: any) => {
-      // Verificar se a fase tem um campeão selecionado
-      return !!(phase.championId || phase.champion?.id);
-    }) || false;
-
-    const isDraftCompleted = (currentSession.phase === 'completed' ||
-      currentSession.currentAction >= (currentSession.phases?.length || 0)) &&
-      allPhasesCompleted;
+    const isDraftCompleted = this.isDraftReadyForConfirmation(currentSession);
 
     if (isDraftCompleted) {
       logDraft('🎯 [updateInterfaceState] Draft completado - mostrando modal de confirmação');
-      saveLogToRoot(`✅ [updateInterfaceState] Draft completado - mostrando modal de confirmação (todas as fases completas: ${allPhasesCompleted})`);
+      saveLogToRoot(`✅ [updateInterfaceState] Draft completado - mostrando modal de confirmação`);
       this.showChampionModal.set(false);
       this.showConfirmationModal.set(true);
       // ✅ CRÍTICO: Forçar detecção de mudanças para OnPush
@@ -2208,7 +2241,7 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
     }
 
     // ✅ NOVO: Se o draft está completo (currentAction >= phases.length), não há fase atual
-    if (currentSession.currentAction >= currentSession.phases.length) {
+    if (this.isDraftReadyForConfirmation(currentSession)) {
       logDraft('🏁 [getCurrentPlayerName] Draft completado - todas as ações concluídas');
       return 'Draft Completo';
     }
@@ -2349,7 +2382,7 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
     // ✅ PERMITIR reabrir modal mesmo se não for mais a vez (caso tenha fechado sem querer)
     console.log('✅ [openChampionModal] Abrindo modal - isMyTurn:', this.isMyTurn());
 
-    if (currentSession.phase === 'completed' || currentSession.currentAction >= currentSession.phases.length) {
+    if (this.isDraftReadyForConfirmation(currentSession)) {
       console.log('❌ [openChampionModal] Draft completado');
       logDraft('❌ [openChampionModal] Sessão completada ou inválida - não abrindo modal');
       saveLogToRoot(`❌ [openChampionModal] Sessão completada ou inválida. phase=${currentSession.phase}, currentAction=${currentSession.currentAction}, phases.length=${currentSession.phases.length}`);
@@ -2416,17 +2449,18 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
   // ✅ NOVO: Método para sincronizar dados de confirmação
   private async syncConfirmationData(): Promise<void> {
     try {
-      if (!this.matchId) return;
+      const currentMatchId = this.matchId();
+      if (!currentMatchId) return;
 
       logDraft('🔄 [syncConfirmationData] Sincronizando dados de confirmação...');
 
-      const response = await firstValueFrom(this.http.get(`${this.baseUrl}/match/${this.matchId}/confirmation-status`, {
+      const response = await firstValueFrom(this.http.get(`${this.baseUrl}/match/${currentMatchId}/confirmation-status`, {
         headers: this.apiService.getAuthenticatedHeaders()
       }));
 
       if (response && (response as any).confirmationData) {
-        this.confirmationData = (response as any).confirmationData;
-        logDraft('✅ [syncConfirmationData] Dados de confirmação sincronizados:', this.confirmationData);
+        this.confirmationData.set((response as any).confirmationData);
+        logDraft('✅ [syncConfirmationData] Dados de confirmação sincronizados:', this.confirmationData());
         // ✅ CRÍTICO: Forçar detecção de mudanças para OnPush
         this.cdr.markForCheck();
       }
@@ -2515,8 +2549,7 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
     }
 
     // ✅ NOVO: Verificar se estamos em draft completado (modo confirmação)
-    const isDraftCompleted = currentSession.phase === 'completed' ||
-      currentSession.currentAction >= (currentSession.phases?.length || 0);
+    const isDraftCompleted = this.isDraftReadyForConfirmation(currentSession);
 
     if (isDraftCompleted) {
       logDraft('🔄 [onanySelected] Draft completado - editando pick via botão');

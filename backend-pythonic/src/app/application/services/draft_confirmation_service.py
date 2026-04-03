@@ -25,7 +25,7 @@ from app.application.services.game_monitoring_service import (
 from app.application.services.idempotency_service import IdempotencyService
 from app.application.services.match_service import MatchService
 from app.domain.enums.match_status import MatchStatus
-from app.domain.exceptions import MatchNotFoundError
+from app.domain.exceptions import InvalidMatchStatusError, MatchNotFoundError
 from app.domain.schemas.match_schema import MatchResponse
 from app.infrastructure.cache.concurrency import event_bus
 from app.infrastructure.database.session import AsyncSessionLocal
@@ -33,6 +33,12 @@ from app.infrastructure.database.session import AsyncSessionLocal
 logger = logging.getLogger(__name__)
 
 TOTAL_PLAYERS = 10
+COMPLETED_DRAFT_PHASES = {
+    "draft_complete",
+    "completed",
+    "in_game",
+    "post_game",
+}
 
 
 @dataclass
@@ -96,6 +102,18 @@ class DraftConfirmationService:
             if not pick_ban_data:
                 raise MatchNotFoundError(match_id)
 
+            if not self._is_draft_ready_for_confirmation(pick_ban_data):
+                current_status = str(
+                    pick_ban_data.get("status")
+                    or pick_ban_data.get("phase")
+                    or MatchStatus.DRAFT.value
+                )
+                raise InvalidMatchStatusError(
+                    match_id,
+                    current_status,
+                    "draft_complete",
+                )
+
             if "confirmations" not in pick_ban_data:
                 pick_ban_data["confirmations"] = []
 
@@ -139,6 +157,32 @@ class DraftConfirmationService:
                 raise MatchNotFoundError(match_id)
 
             return self._build_status_with_game_data(pick_ban_data, None)
+
+    async def transition_if_ready(self, match_id: int) -> Optional[dict[str, Any]]:
+        """Transiciona para IN_PROGRESS se o draft e as confirmacoes ja estiverem completos."""
+        async with AsyncSessionLocal() as session:
+            persistence_service = DraftPersistenceService(session)
+            pick_ban_data = await persistence_service.get_pick_ban_data(match_id)
+
+        if not pick_ban_data:
+            raise MatchNotFoundError(match_id)
+
+        confirmed_count = len(pick_ban_data.get("confirmations") or [])
+        pick_ban_data["confirmedCount"] = confirmed_count
+        pick_ban_data["totalPlayers"] = TOTAL_PLAYERS
+        pick_ban_data["allConfirmed"] = confirmed_count >= TOTAL_PLAYERS
+
+        if not pick_ban_data["allConfirmed"]:
+            return None
+
+        if not self._is_draft_ready_for_confirmation(pick_ban_data):
+            return None
+
+        match = await self._get_match_by_id(match_id)
+        if match.status != MatchStatus.DRAFT.value:
+            return None
+
+        return await self._transition_to_in_progress(match_id, pick_ban_data)
 
     async def auto_confirm_bots(
         self,
@@ -368,6 +412,63 @@ class DraftConfirmationService:
         )
 
         await event_bus.publish("game.started", game_started_payload)
+
+    def _is_draft_ready_for_confirmation(self, pick_ban_data: dict[str, Any]) -> bool:
+        """Valida se o draft persistido realmente terminou antes de aceitar confirmacoes."""
+        actions = pick_ban_data.get("actions") or pick_ban_data.get("phases") or []
+        if not isinstance(actions, list) or not actions:
+            return False
+
+        all_actions_completed = all(
+            self._is_completed_draft_action(action) for action in actions
+        )
+        if not all_actions_completed:
+            return False
+
+        current_action = self._coerce_optional_int(
+            pick_ban_data.get("currentAction"),
+            default=-1,
+        )
+        current_index = self._coerce_optional_int(
+            pick_ban_data.get("currentIndex"),
+            default=current_action,
+        )
+        explicit_completion = (
+            bool(pick_ban_data.get("isComplete"))
+            or str(pick_ban_data.get("phase") or "").strip().lower()
+            in COMPLETED_DRAFT_PHASES
+            or str(pick_ban_data.get("status") or "").strip().lower()
+            in COMPLETED_DRAFT_PHASES
+        )
+        cursor_completion = max(current_action, current_index) >= len(actions)
+        return explicit_completion or cursor_completion
+
+    def _is_completed_draft_action(self, action: Any) -> bool:
+        """Verifica se uma acao de pick/ban foi persistida como concluida."""
+        if not isinstance(action, dict):
+            return False
+
+        status = str(action.get("status") or "").strip().lower()
+        champion_id = action.get("championId")
+        return status == "completed" and champion_id not in (None, "")
+
+    def _coerce_optional_int(self, value: Any, default: int) -> int:
+        """Converte valores de currentAction/currentIndex para inteiro."""
+        if isinstance(value, bool):
+            return default
+        if isinstance(value, int):
+            return value
+        if isinstance(value, float):
+            return int(value)
+        if isinstance(value, str):
+            stripped = value.strip()
+            if not stripped:
+                return default
+            try:
+                return int(float(stripped))
+            except ValueError:
+                return default
+        return default
 
     async def _get_match_by_id(self, match_id: int) -> MatchResponse:
         """Busca match reutilizando service injetado ou criando um local."""

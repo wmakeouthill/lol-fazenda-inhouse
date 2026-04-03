@@ -8,6 +8,8 @@ import app.application.services.draft_confirmation_service as confirmation_modul
 import app.application.services.draft_service as draft_module
 from app.application.services.draft_confirmation_service import DraftConfirmationService
 from app.application.services.draft_service import DraftService
+from app.domain.enums.match_status import MatchStatus
+from app.domain.exceptions import InvalidMatchStatusError
 
 
 class _AsyncSessionContext:
@@ -56,9 +58,78 @@ async def test_get_pending_bot_confirmations_returns_only_unconfirmed_bots(
 
 
 @pytest.mark.asyncio
+async def test_confirm_rejects_confirmation_before_draft_is_complete(
+    monkeypatch,
+) -> None:
+    service = DraftConfirmationService()
+    pick_ban_data = {
+        "status": "draft",
+        "phase": "draft",
+        "currentAction": 20,
+        "actions": [
+            {"status": "completed", "championId": 1},
+            {"status": "pending", "championId": None},
+        ],
+    }
+
+    monkeypatch.setattr(confirmation_module, "AsyncSessionLocal", _AsyncSessionContext)
+    monkeypatch.setattr(
+        confirmation_module,
+        "DraftPersistenceService",
+        lambda session: SimpleNamespace(
+            get_pick_ban_data=lambda match_id: _return_pick_ban_data(pick_ban_data),
+        ),
+    )
+
+    with pytest.raises(InvalidMatchStatusError):
+        await service.confirm(55, "Bot1")
+
+
+@pytest.mark.asyncio
+async def test_transition_if_ready_starts_game_when_draft_and_confirmations_are_complete(
+    monkeypatch,
+) -> None:
+    service = DraftConfirmationService()
+    pick_ban_data = {
+        "status": "draft_complete",
+        "phase": "draft_complete",
+        "currentAction": 20,
+        "actions": [
+            {"status": "completed", "championId": 11},
+            {"status": "completed", "championId": 22},
+        ],
+        "confirmations": [f"Bot{i}" for i in range(1, 11)],
+    }
+
+    monkeypatch.setattr(confirmation_module, "AsyncSessionLocal", _AsyncSessionContext)
+    monkeypatch.setattr(
+        confirmation_module,
+        "DraftPersistenceService",
+        lambda session: SimpleNamespace(
+            get_pick_ban_data=lambda match_id: _return_pick_ban_data(pick_ban_data),
+        ),
+    )
+    monkeypatch.setattr(
+        service,
+        "_get_match_by_id",
+        lambda match_id: _return_value(SimpleNamespace(status=MatchStatus.DRAFT.value)),
+    )
+    monkeypatch.setattr(
+        service,
+        "_transition_to_in_progress",
+        lambda match_id, payload: _return_value({"matchId": match_id, "status": "in_progress"}),
+    )
+
+    result = await service.transition_if_ready(55)
+
+    assert result == {"matchId": 55, "status": "in_progress"}
+
+
+@pytest.mark.asyncio
 async def test_complete_draft_schedules_bot_confirmations(monkeypatch) -> None:
     service = DraftService()
     scheduled_matches: list[int] = []
+    transitioned_matches: list[int] = []
     published_events: list[tuple[str, dict]] = []
 
     async def fake_get_draft_state(match_id: int):
@@ -93,6 +164,16 @@ async def test_complete_draft_schedules_bot_confirmations(monkeypatch) -> None:
         lambda match_id: _append_match(scheduled_matches, match_id),
     )
     monkeypatch.setattr(
+        confirmation_module,
+        "DraftConfirmationService",
+        lambda: SimpleNamespace(
+            transition_if_ready=lambda match_id: _append_match(
+                transitioned_matches,
+                match_id,
+            )
+        ),
+    )
+    monkeypatch.setattr(
         draft_module,
         "state_manager",
         SimpleNamespace(get_draft_state=fake_get_draft_state),
@@ -106,6 +187,7 @@ async def test_complete_draft_schedules_bot_confirmations(monkeypatch) -> None:
     await service._complete_draft(77)
 
     assert scheduled_matches == [77]
+    assert transitioned_matches == [77]
     assert published_events == [
         (
             "draft.completed",
