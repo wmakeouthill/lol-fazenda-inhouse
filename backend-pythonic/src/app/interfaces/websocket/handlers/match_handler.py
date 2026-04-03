@@ -9,9 +9,13 @@ from __future__ import annotations
 import logging
 from typing import Any, TYPE_CHECKING, Callable, Awaitable, TypeVar
 
+from app.application.services.game_monitoring_service import get_game_monitoring_service
 from app.application.services.match_acceptance_service import get_match_acceptance_service
+from app.application.services.match_completion_service import MatchCompletionService
 from app.application.services.match_service import MatchService
+from app.application.services.match_vote_flow_service import MatchVoteFlowService
 from app.application.services.match_vote_service import get_match_vote_service
+from app.application.services.special_user_service import get_special_user_service
 from app.infrastructure.database.session import AsyncSessionLocal
 from app.infrastructure.repositories.match_repository_impl import SQLAlchemyMatchRepository
 from app.infrastructure.repositories.player_repository_impl import SQLAlchemyPlayerRepository
@@ -71,6 +75,33 @@ class MatchHandler(BaseHandler):
 
     def _get_vote_service(self):
         return self._vote_service or get_match_vote_service()
+
+    async def _run_with_vote_flow_service(
+        self,
+        action: Callable[[MatchVoteFlowService], Awaitable[T]],
+    ) -> T:
+        async with AsyncSessionLocal() as session:
+            match_repo = SQLAlchemyMatchRepository(session)
+            player_repo = SQLAlchemyPlayerRepository(session)
+            monitoring_service = get_game_monitoring_service()
+            service = MatchVoteFlowService(
+                match_repository=match_repo,
+                vote_service=self._get_vote_service(),
+                special_user_service=get_special_user_service(session),
+                monitoring_service=monitoring_service,
+                completion_service=MatchCompletionService(
+                    match_repository=match_repo,
+                    player_repository=player_repo,
+                    monitoring_service=monitoring_service,
+                ),
+            )
+            try:
+                result = await action(service)
+                await session.commit()
+                return result
+            except Exception:
+                await session.rollback()
+                raise
     
     @property
     def domain(self) -> str:
@@ -250,41 +281,36 @@ class MatchHandler(BaseHandler):
         match_id_int = int(match_id)
         game_id_int = int(game_id)
 
-        vote_service = self._get_vote_service()
-        result = await vote_service.vote(match_id_int, summoner_name, game_id_int)
-        threshold = getattr(vote_service, "_threshold", 0.6)
-        required_votes = max(1, int((result.total_players * threshold) + 0.9999))
+        flow_result = await self._run_with_vote_flow_service(
+            lambda service: service.submit_vote(
+                match_id=match_id_int,
+                summoner_name=summoner_name,
+                lcu_game_id=game_id_int,
+            )
+        )
+        result = flow_result.vote_result
 
         logger.info(f"[WS] {summoner_name} votou gameId {game_id} para match {match_id}")
         
-        # Confirma voto
+        # Confirma o request; progresso e vinculo sao propagados via event_bus/event_bridge.
         await self.send_to_connection(
             message.connection_id,
             WebSocketMessageType.VOTE_CAST,
             {
-                "summonerName": summoner_name,
-                "matchId": match_id,
-                "gameId": game_id,
-                "voteCount": result.current_votes,
-                "totalPlayers": result.total_players,
-                "hasConsensus": result.has_consensus,
-                "winningGameId": result.winning_game_id,
-            },
-        )
-        
-        # Broadcast atualização de votos
-        await self.broadcast_to_match(
-            match_id_int,
-            WebSocketMessageType.VOTE_CAST,
-            {
-                "matchId": match_id,
+                "summonerName": flow_result.voter_name,
+                "matchId": match_id_int,
                 "gameId": game_id_int,
-                "votedBy": summoner_name,
-                "voteCount": result.current_votes,
-                "requiredVotes": required_votes,
+                "voteCount": result.current_weighted_votes,
+                "requiredVotes": result.required_votes,
+                "voteWeight": flow_result.vote_weight,
+                "specialUserVote": flow_result.vote_weight > 1,
                 "totalPlayers": result.total_players,
                 "hasConsensus": result.has_consensus,
                 "winningGameId": result.winning_game_id,
+                "shouldLink": flow_result.should_link,
+                "linked": flow_result.linked,
+                "linkedWinner": flow_result.linked_winner,
+                "linkReason": flow_result.link_reason,
             },
         )
     

@@ -22,15 +22,23 @@ from app.interfaces.websocket.connection_manager import (
 )
 
 logger = logging.getLogger(__name__)
+_BRIDGES_REGISTERED = False
 
 
 def register_realtime_event_bridges() -> None:
+    global _BRIDGES_REGISTERED
+    if _BRIDGES_REGISTERED:
+        return
+
     event_bus.subscribe("match.acceptance_timer", _handle_acceptance_timer)
     event_bus.subscribe("match.player_accepted", _handle_acceptance_progress)
     event_bus.subscribe("match.player_declined", _handle_acceptance_progress)
     event_bus.subscribe("match.all_accepted", _handle_all_accepted)
     event_bus.subscribe("match.cancelled", _handle_match_cancelled)
     event_bus.subscribe("match.started", _handle_match_started)
+    event_bus.subscribe("match_vote_progress", _handle_match_vote_progress)
+    event_bus.subscribe("match_vote_update", _handle_match_vote_update)
+    event_bus.subscribe("match_linked", _handle_match_linked)
     event_bus.subscribe("draft.timer", _handle_draft_timer)
     event_bus.subscribe("draft.draft_started", _handle_draft_started)
     event_bus.subscribe("draft.draft_action", _handle_draft_action)
@@ -42,6 +50,7 @@ def register_realtime_event_bridges() -> None:
     event_bus.subscribe("queue.player_joined", _handle_queue_player_joined)
     event_bus.subscribe("queue.player_left", _handle_queue_player_left)
     event_bus.subscribe("queue.queue_update", _handle_queue_update)
+    _BRIDGES_REGISTERED = True
 
 
 async def _get_match_players(match_id: int) -> list[str]:
@@ -194,6 +203,59 @@ async def _handle_match_cancelled(data: dict) -> None:
 
     await _send_to_match_players(match_id, message)
     logger.info(f"[EventBridge] Match {match_id} cancelada: {reason}")
+
+
+async def _handle_match_vote_progress(data: dict) -> None:
+    """Propaga progresso de votos do pos-jogo para o Angular/browser."""
+    await _broadcast_vote_event(
+        data,
+        WebSocketMessageType.MATCH_VOTE_PROGRESS,
+    )
+
+
+async def _handle_match_vote_update(data: dict) -> None:
+    """Propaga consolidacao de votos do pos-jogo para o Angular/browser."""
+    await _broadcast_vote_event(
+        data,
+        WebSocketMessageType.MATCH_VOTE_UPDATE,
+    )
+
+
+async def _handle_match_linked(data: dict) -> None:
+    """Notifica vinculacao definitiva da partida real do LCU."""
+    match_id = data.get("matchId") or data.get("match_id")
+    if match_id is None:
+        return
+
+    payload = dict(data)
+    message = WebSocketMessage(
+        type=WebSocketMessageType.MATCH_LINKED,
+        data=payload,
+    )
+    await _send_to_match_players(match_id, message)
+    logger.info("[EventBridge] Match linked propagado: match_id=%s", match_id)
+
+
+async def _broadcast_vote_event(
+    data: dict,
+    message_type: WebSocketMessageType,
+) -> None:
+    """Entrega eventos de voto com o mesmo shape usado por HTTP/gRPC."""
+    match_id = data.get("matchId") or data.get("match_id")
+    if match_id is None:
+        return
+
+    payload = dict(data)
+    message = WebSocketMessage(
+        type=message_type,
+        data=payload,
+    )
+    await _send_to_match_players(match_id, message)
+    logger.info(
+        "[EventBridge] Evento de voto propagado: type=%s match_id=%s",
+        message_type.value,
+        match_id,
+    )
 
 
 async def _handle_draft_timer(data: dict) -> None:

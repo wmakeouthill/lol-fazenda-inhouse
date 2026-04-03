@@ -45,6 +45,7 @@ from app.infrastructure.tasks.match_acceptance_timeout_task import MatchAcceptan
 from app.infrastructure.tasks.matchmaking_orchestrator_task import MatchmakingOrchestratorTask
 from app.infrastructure.tasks.queue_broadcast_task import QueueBroadcastTask
 from app.application.services.database_seeder_service import DatabaseSeederService
+from app.interfaces.websocket.event_bridge import register_realtime_event_bridges
 from app.interfaces.api.v1.routers import (
     admin_router,
     champion_router,
@@ -195,8 +196,8 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             len(restored_matches),
         )
 
-    # WebSocket/event_bridge desativado: eventos em tempo real apenas via gRPC (Fase 7)
-    # register_realtime_event_bridges()
+    # Mantem browser mode do Angular funcional via WebSocket sem afetar o caminho gRPC do Electron.
+    register_realtime_event_bridges()
 
     # task_manager.register(QueueBroadcastTask())
     if task_manager.get_task("matchmaking_orchestrator") is None:
