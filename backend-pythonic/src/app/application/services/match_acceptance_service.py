@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Optional, Any, cast
 
+from app.domain.enums.lane import Lane
 from app.domain.enums.match_status import MatchStatus
 from app.domain.exceptions import (
     MatchNotFoundError,
@@ -122,16 +123,17 @@ class MatchAcceptanceService:
             timeout_seconds=timeout,
         )
         
-        # CRÍTICO: Notifica match found IMEDIATAMENTE (antes de iniciar timer)
-        # Isso garante que os jogadores vejam o modal o mais rápido possível
-        await self._notify_match_found(match_id, player_names, timeout)
-        
-        # Publica evento após notificar (para outros listeners)
-        await event_bus.publish("match.found", {
-            "match_id": match_id,
-            "players": player_names,
-            "timeout_seconds": timeout,
-        })
+        match_found_payload = await self._build_match_found_payload(
+            match_id=match_id,
+            player_names=player_names,
+            timeout_seconds=timeout,
+        )
+
+        # CRÍTICO: dispara os dois caminhos ao mesmo tempo para todos os 10 jogadores.
+        await asyncio.gather(
+            self._notify_match_found(player_names, match_found_payload),
+            event_bus.publish("match.found", match_found_payload),
+        )
         
         # Inicia timer DEPOIS de notificar (para não bloquear)
         self._start_timer(match_id, timeout)
@@ -500,9 +502,19 @@ class MatchAcceptanceService:
         try:
             # Broadcast a cada segundo
             for remaining in range(timeout_seconds, -1, -1):
+                state = await state_manager.get_acceptance_state(match_id)
+                if not state:
+                    return
+                recipients = list(state.players.keys())
                 await event_bus.publish("match.acceptance_timer", {
                     "match_id": match_id,
+                    "matchId": match_id,
                     "seconds": remaining,
+                    "secondsRemaining": remaining,
+                    "timeRemaining": remaining,
+                    "timeoutSeconds": state.timeout_seconds,
+                    "players": recipients,
+                    "recipients": recipients,
                 })
                 
                 if remaining > 0:
@@ -812,11 +824,95 @@ class MatchAcceptanceService:
         bot_patterns = ["bot", "ai", "computer", "test"]
         return any(pattern in lower_name for pattern in bot_patterns)
 
-    async def _notify_match_found(
+    async def _build_match_found_payload(
         self,
         match_id: int,
         player_names: list[str],
         timeout_seconds: int,
+    ) -> dict[str, Any]:
+        """Monta payload completo de match_found reutilizado por gRPC e WebSocket."""
+        from app.infrastructure.database.session import AsyncSessionLocal
+        from app.infrastructure.repositories.match_repository_impl import SQLAlchemyMatchRepository
+        from app.infrastructure.repositories.player_repository_impl import SQLAlchemyPlayerRepository
+        from app.domain.schemas.unified_match_data_mapper import UnifiedMatchDataMapper
+
+        fallback_payload = {
+            "match_id": match_id,
+            "matchId": match_id,
+            "phase": "match_found",
+            "status": "match_found",
+            "timeout_seconds": timeout_seconds,
+            "timeoutSeconds": timeout_seconds,
+            "acceptedCount": 0,
+            "acceptedPlayers": [],
+            "pendingPlayers": list(player_names),
+            "totalPlayers": len(player_names),
+            "players": list(player_names),
+            "recipients": list(player_names),
+        }
+
+        async with AsyncSessionLocal() as session:
+            match_repo = SQLAlchemyMatchRepository(session)
+            player_repo = SQLAlchemyPlayerRepository(session)
+            match = await match_repo.get_by_id(match_id)
+            if not match:
+                return fallback_payload
+
+            pick_ban_data = match.pick_ban_data
+
+            if not pick_ban_data:
+                team1_entities = [
+                    player
+                    for player in await asyncio.gather(
+                        *[
+                            player_repo.get_by_summoner_name(name)
+                            for name in match.team1_players
+                        ]
+                    )
+                    if player
+                ]
+                team2_entities = [
+                    player
+                    for player in await asyncio.gather(
+                        *[
+                            player_repo.get_by_summoner_name(name)
+                            for name in match.team2_players
+                        ]
+                    )
+                    if player
+                ]
+
+                unified_match = UnifiedMatchDataMapper.to_unified_dto(
+                    match,
+                    team1_entities,
+                    team2_entities,
+                    phase="match_found",
+                )
+                pick_ban_data = unified_match.to_json_dict()
+                UnifiedMatchDataMapper._add_legacy_team_arrays(pick_ban_data)
+
+        if not isinstance(pick_ban_data, dict):
+            return fallback_payload
+
+        payload = dict(pick_ban_data)
+        payload.setdefault("match_id", match_id)
+        payload.setdefault("matchId", match_id)
+        payload.setdefault("phase", "match_found")
+        payload.setdefault("status", "match_found")
+        payload["timeout_seconds"] = timeout_seconds
+        payload["timeoutSeconds"] = timeout_seconds
+        payload.setdefault("acceptedCount", 0)
+        payload.setdefault("acceptedPlayers", [])
+        payload.setdefault("pendingPlayers", list(player_names))
+        payload.setdefault("totalPlayers", len(player_names))
+        payload["players"] = list(player_names)
+        payload["recipients"] = list(player_names)
+        return payload
+
+    async def _notify_match_found(
+        self,
+        player_names: list[str],
+        payload: dict[str, Any],
     ) -> None:
         """
         Envia payload completo de match_found para os jogadores via WebSocket.
@@ -825,77 +921,31 @@ class MatchAcceptanceService:
         Usa asyncio.gather com return_exceptions para não bloquear.
         """
         try:
-            from app.infrastructure.database.session import AsyncSessionLocal
-            from app.infrastructure.repositories.match_repository_impl import SQLAlchemyMatchRepository
-            from app.infrastructure.repositories.player_repository_impl import SQLAlchemyPlayerRepository
-            from app.domain.schemas.unified_match_data_mapper import UnifiedMatchDataMapper
             from app.interfaces.websocket.connection_manager import (
                 WebSocketMessage,
                 WebSocketMessageType,
                 ws_manager,
             )
 
-            # CRÍTICO: Busca match e prepara dados ANTES de enviar
-            async with AsyncSessionLocal() as session:
-                match_repo = SQLAlchemyMatchRepository(session)
-                player_repo = SQLAlchemyPlayerRepository(session)
-                match = await match_repo.get_by_id(match_id)
-                if not match:
-                    logger.warning(f"[MatchFound] Match {match_id} não encontrada")
-                    return
+            message = WebSocketMessage(
+                type=WebSocketMessageType.MATCH_FOUND,
+                data=payload,
+            )
 
-                pick_ban_data = match.pick_ban_data
+            await asyncio.gather(
+                *[
+                    ws_manager.send_to_summoner(summoner_name, message)
+                    for summoner_name in player_names
+                ],
+                return_exceptions=True,
+            )
 
-                # Se não tem pick_ban_data, cria rapidamente
-                if not pick_ban_data:
-                    # CRÍTICO: Busca players em paralelo para otimizar
-                    team1_names = list(match.team1_players)
-                    team2_names = list(match.team2_players)
-                    
-                    # Busca players em paralelo
-                    team1_tasks = [
-                        player_repo.get_by_summoner_name(name) 
-                        for name in team1_names
-                    ]
-                    team2_tasks = [
-                        player_repo.get_by_summoner_name(name) 
-                        for name in team2_names
-                    ]
-                    
-                    team1_entities = [p for p in await asyncio.gather(*team1_tasks) if p]
-                    team2_entities = [p for p in await asyncio.gather(*team2_tasks) if p]
-
-                    unified_match = UnifiedMatchDataMapper.to_unified_dto(
-                        match,
-                        team1_entities,
-                        team2_entities,
-                        phase="match_found",
-                    )
-                    pick_ban_data = unified_match.to_json_dict()
-                    UnifiedMatchDataMapper._add_legacy_team_arrays(pick_ban_data)
-
-                if isinstance(pick_ban_data, dict):
-                    pick_ban_data.setdefault("phase", "match_found")
-                    pick_ban_data.setdefault("timeoutSeconds", timeout_seconds)
-                    pick_ban_data.setdefault("acceptedCount", 0)
-                    pick_ban_data.setdefault("totalPlayers", len(player_names))
-
-                message = WebSocketMessage(
-                    type=WebSocketMessageType.MATCH_FOUND,
-                    data=pick_ban_data,
-                )
-
-                # CRÍTICO: Envia para todos os jogadores em paralelo (não bloqueia)
-                # Usa return_exceptions=True para não falhar se um jogador não estiver conectado
-                await asyncio.gather(
-                    *[
-                        ws_manager.send_to_summoner(summoner_name, message)
-                        for summoner_name in player_names
-                    ],
-                    return_exceptions=True,
-                )
-                
-                logger.info(f"[MatchFound] ✅ Notificação enviada para {len(player_names)} jogadores (match {match_id})")
+            match_id = payload.get("matchId") or payload.get("match_id")
+            logger.info(
+                "[MatchFound] ✅ Notificação enviada para %s jogadores (match %s)",
+                len(player_names),
+                match_id,
+            )
         except Exception as e:
             logger.error(f"[MatchFound] ❌ Falha ao notificar jogadores: {e}", exc_info=True)
 
@@ -967,6 +1017,9 @@ class MatchAcceptanceService:
         2. Depois propaga via WebSocket
         3. Usa locks adequados para evitar race conditions
         """
+        state = await state_manager.get_acceptance_state(match_id)
+        player_names = list(state.players.keys()) if state else []
+
         # Cancela timer
         if match_id in self._active_timers:
             self._active_timers[match_id].cancel()
@@ -999,6 +1052,10 @@ class MatchAcceptanceService:
             # PASSO 2: Notifica que todos aceitaram (via WebSocket)
             await event_bus.publish("match.all_accepted", {
                 "match_id": match_id,
+                "matchId": match_id,
+                "allAccepted": True,
+                "players": player_names,
+                "recipients": player_names,
             })
             
             # PASSO 3: Inicia draft (que também atualiza banco e propaga via WebSocket)
@@ -1018,9 +1075,12 @@ class MatchAcceptanceService:
             # Depois propaga via WebSocket
             await event_bus.publish("match.cancelled", {
                 "match_id": match_id,
+                "matchId": match_id,
                 "reason": reason,
                 "declined_by": declined_by,
                 "not_accepted": not_accepted or [],
+                "players": player_names,
+                "recipients": player_names,
             })
         
         # Remove estado de aceitação (após atualizar banco)
@@ -1119,7 +1179,6 @@ class MatchAcceptanceService:
         from app.infrastructure.database.session import AsyncSessionLocal
         from app.infrastructure.repositories.match_repository_impl import SQLAlchemyMatchRepository
         from app.application.services.draft_service import get_draft_service
-        from app.domain.enums.lane import Lane
         
         try:
             # Carrega match do banco (fonte de verdade)
@@ -1130,9 +1189,7 @@ class MatchAcceptanceService:
                     logger.error(f"[Draft] Match {match_id} não encontrada")
                     return
                 
-                # Prepara times com lanes (TODO: pegar do pick_ban_data quando disponível)
-                blue_team = {player: Lane.FILL for player in match.team1_players}
-                red_team = {player: Lane.FILL for player in match.team2_players}
+                blue_team, red_team = self._build_draft_teams_from_match(match)
             
             # ✅ CRÍTICO: Carregar campeões antes de iniciar o draft
             from app.infrastructure.external.champion_service import get_champion_service
@@ -1161,6 +1218,62 @@ class MatchAcceptanceService:
             
         except Exception as e:
             logger.error(f"[Draft] Erro ao iniciar draft para match {match_id}: {e}", exc_info=True)
+
+    def _build_draft_teams_from_match(self, match: Any) -> tuple[dict[str, Lane], dict[str, Lane]]:
+        """Extrai lanes persistidas para iniciar o draft sem perder a distribuicao."""
+        pick_ban_data = match.pick_ban_data if isinstance(match.pick_ban_data, dict) else {}
+        teams = pick_ban_data.get("teams") if isinstance(pick_ban_data, dict) else {}
+
+        blue_team = self._extract_team_lanes(
+            teams.get("blue") if isinstance(teams, dict) else None,
+            list(match.team1_players),
+        )
+        red_team = self._extract_team_lanes(
+            teams.get("red") if isinstance(teams, dict) else None,
+            list(match.team2_players),
+        )
+        return blue_team, red_team
+
+    def _extract_team_lanes(
+        self,
+        team_entry: Any,
+        fallback_players: list[str],
+    ) -> dict[str, Lane]:
+        """Converte players persistidos em mapa `summoner -> lane`."""
+        lanes_by_player: dict[str, Lane] = {}
+        if isinstance(team_entry, dict):
+            players = team_entry.get("players")
+            if isinstance(players, list):
+                for player in players:
+                    if not isinstance(player, dict):
+                        continue
+                    summoner_name = str(
+                        player.get("summonerName") or player.get("summoner_name") or ""
+                    ).strip()
+                    if not summoner_name:
+                        continue
+                    lane_value = (
+                        player.get("assignedLane")
+                        or player.get("assigned_lane")
+                        or player.get("primaryLane")
+                        or player.get("primary_lane")
+                    )
+                    lanes_by_player[summoner_name] = self._normalize_lane(lane_value)
+
+        return {
+            summoner_name: lanes_by_player.get(summoner_name, Lane.FILL)
+            for summoner_name in fallback_players
+        }
+
+    def _normalize_lane(self, value: Any) -> Lane:
+        """Normaliza lane persistida para o enum de dominio."""
+        lane = str(value or Lane.FILL.value).strip().lower()
+        if lane == "bot":
+            lane = Lane.ADC.value
+        try:
+            return Lane(lane)
+        except ValueError:
+            return Lane.FILL
 
 
 # Factory function para dependency injection

@@ -24,8 +24,11 @@ from app.domain.schemas.unified_match_data import (
     UnifiedMatchData,
 )
 from app.domain.schemas.unified_match_data_mapper import UnifiedMatchDataMapper
+from app.infrastructure.config.settings import settings
 
 logger = logging.getLogger(__name__)
+
+DRAFT_TIMEOUT_SECONDS = settings.DRAFT_ACTION_TIMEOUT_SECONDS
 
 
 def _parse_summoner_name(name: str) -> tuple[str, str]:
@@ -141,9 +144,9 @@ class DraftPersistenceService:
             "currentActionType": "ban",
             "currentPhase": "ban1",
             "currentTeam": "blue",
-            "timeRemaining": 30,
+            "timeRemaining": DRAFT_TIMEOUT_SECONDS,
             "lastActionStartMs": int(time.time() * 1000),
-            "timeoutSeconds": 30,
+            "timeoutSeconds": DRAFT_TIMEOUT_SECONDS,
             "totalPlayers": 10,
             "acceptedCount": 0,
             "acceptedPlayers": [],
@@ -219,7 +222,8 @@ class DraftPersistenceService:
         pick_ban_data["currentAction"] = action_index + 1
         
         # CRÍTICO: Resetar timer para próxima ação
-        pick_ban_data["timeRemaining"] = 30
+        pick_ban_data["timeRemaining"] = DRAFT_TIMEOUT_SECONDS
+        pick_ban_data["timeoutSeconds"] = DRAFT_TIMEOUT_SECONDS
         pick_ban_data["lastActionStartMs"] = int(time.time() * 1000)
 
         if action_index + 1 < len(DRAFT_SEQUENCE):

@@ -148,6 +148,7 @@ class GrpcEventEmitter:
             match_id=int(match_id) if str(match_id or "").isdigit() else None,
         )
 
+        target_queues: list[asyncio.Queue] = []
         async with self._lock:
             for summoner in recipients:
                 if summoner not in self._listeners:
@@ -157,7 +158,13 @@ class GrpcEventEmitter:
                     self._session_metadata[summoner]["last_activity_ms"] = now_ms
 
                 for queue in self._listeners[summoner]:
-                    await queue.put(gateway_event)
+                    target_queues.append(queue)
+
+        for queue in target_queues:
+            try:
+                queue.put_nowait(gateway_event)
+            except asyncio.QueueFull:
+                await queue.put(gateway_event)
 
     def get_active_sessions(self) -> list[dict]:
         """Retorna lista de sessoes ativas."""
@@ -191,6 +198,7 @@ class GrpcEventEmitter:
             )
             event_type = "match.acceptance_progress"
         elif event_type == "match.acceptance_timer":
+            normalized_payload = await self._attach_acceptance_recipients(normalized_payload)
             match_id = normalized_payload.get("match_id") or normalized_payload.get("matchId")
             normalized_payload.setdefault("match_id", match_id)
             normalized_payload.setdefault("matchId", match_id)
@@ -199,6 +207,12 @@ class GrpcEventEmitter:
                     "secondsRemaining",
                     normalized_payload["seconds"],
                 )
+                normalized_payload.setdefault(
+                    "timeRemaining",
+                    normalized_payload["seconds"],
+                )
+        elif event_type in {"match.all_accepted", "match.cancelled"}:
+            normalized_payload = await self._attach_acceptance_recipients(normalized_payload)
 
         return event_type, normalized_payload
 
@@ -318,6 +332,38 @@ class GrpcEventEmitter:
         if source_event == "match.player_declined" and summoner_name:
             progress_payload["declinedBy"] = summoner_name
         return progress_payload
+
+    async def _attach_acceptance_recipients(self, payload: dict) -> dict:
+        """Enriquece eventos de acceptance com os jogadores da sessao ativa."""
+        match_id = payload.get("match_id") or payload.get("matchId")
+        if match_id is None:
+            return payload
+
+        state = await state_manager.get_acceptance_state(int(match_id))
+        if state is None:
+            return payload
+
+        recipients = list(state.players.keys())
+        normalized_payload = dict(payload)
+        normalized_payload.setdefault("match_id", match_id)
+        normalized_payload.setdefault("matchId", match_id)
+        normalized_payload.setdefault("players", recipients)
+        normalized_payload.setdefault("recipients", recipients)
+        normalized_payload.setdefault(
+            "acceptedPlayers",
+            [name for name, accepted in state.players.items() if accepted is True],
+        )
+        normalized_payload.setdefault(
+            "pendingPlayers",
+            [name for name, accepted in state.players.items() if accepted is None],
+        )
+        normalized_payload.setdefault(
+            "acceptedCount",
+            sum(1 for accepted in state.players.values() if accepted is True),
+        )
+        normalized_payload.setdefault("totalPlayers", len(recipients))
+        normalized_payload.setdefault("allAccepted", state.all_accepted)
+        return normalized_payload
 
     def _resolve_recipients(self, payload: dict) -> set[str]:
         recipients: set[str] = set()
