@@ -14,6 +14,7 @@ declare global {
       isElectron: () => boolean;
       gatewayAckCriticalEvent: (ackData: any) => Promise<any>;
       replayPendingCriticalEvents: () => Promise<{ success: boolean; replayed: number }>;
+      requestDraftState: (draftData: { matchId: number; reason?: string }) => Promise<any>;
 
       // === EVENT LISTENERS ===
       onMatchFound: (callback: (event: any, data: any) => void) => void;

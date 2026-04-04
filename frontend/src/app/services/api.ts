@@ -1892,9 +1892,24 @@ export class ApiService {
   }
 
   sendWebSocketMessage(message: any): void {
+    const messageType = (message as any)?.type;
+    if (messageType === 'request_draft_state') {
+      const matchId = Number((message as any)?.matchId);
+      if (!Number.isFinite(matchId) || matchId <= 0) {
+        console.warn('⚠️ [DraftSync] request_draft_state ignorado: matchId inválido', message);
+        return;
+      }
+
+      void this.requestDraftState(matchId, (message as any)?.reason || 'frontend_request')
+        .catch((error: any) => {
+          console.error('❌ [DraftSync] Falha ao solicitar estado atual do draft:', error);
+        });
+      return;
+    }
+
     // ✅ Fase 7: no Electron, mensagens em tempo real vão via gRPC/IPC, não WebSocket.
     if (this.isElectron()) {
-      const ackType = (message as any)?.type;
+      const ackType = messageType;
       const isCriticalAck = ackType === 'match_found_acknowledged'
         || ackType === 'draft_acknowledged'
         || ackType === 'game_acknowledged';
@@ -1920,6 +1935,57 @@ export class ApiService {
       this.wsMessageQueue.push(typeof message === 'string' ? message : JSON.parse(payload));
     } catch (e) {
       // swallow
+    }
+  }
+
+  private async requestDraftState(matchId: number, reason: string): Promise<void> {
+    if (this.isElectron()) {
+      const electronApi = (globalThis.window as any).electronAPI;
+      if (electronApi?.requestDraftState) {
+        const response = await electronApi.requestDraftState({ matchId, reason });
+        if (response?.success === false) {
+          throw new Error(response.error || 'Falha ao solicitar estado atual do draft via Electron');
+        }
+        return;
+      }
+      console.warn('⚠️ [DraftSync] requestDraftState não disponível no Electron, usando fallback HTTP.');
+    }
+
+    const url = this.normalizeUrl(this.baseUrl, `match/${matchId}/draft-session`);
+    const response: any = await firstValueFrom(
+      this.http.get(url, { headers: this.getAuthenticatedHeaders() })
+    );
+
+    if (!response || response.exists === false) {
+      console.warn('⚠️ [DraftSync] Snapshot do draft não encontrado para refresh imediato:', matchId);
+      return;
+    }
+
+    const draftPayload = {
+      ...response,
+      matchId: response.matchId || response.id || matchId,
+      syncSource: 'request_draft_state',
+      syncReason: reason,
+      _syncTimestamp: Date.now()
+    };
+
+    this.webSocketMessageSubject.next({
+      type: 'draft_updated',
+      data: draftPayload
+    });
+
+    const timeRemaining = draftPayload.timeRemaining ?? draftPayload.timerSeconds;
+    if (timeRemaining !== undefined) {
+      this.webSocketMessageSubject.next({
+        type: 'draft_update',
+        data: {
+          matchId: draftPayload.matchId,
+          timeRemaining,
+          timerSeconds: draftPayload.timerSeconds ?? timeRemaining,
+          syncSource: 'request_draft_state',
+          syncReason: reason
+        }
+      });
     }
   }
 

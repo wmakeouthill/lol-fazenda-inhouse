@@ -788,6 +788,24 @@ export class App implements OnInit, OnDestroy {
         };
       }
 
+      const updatedTeam1 = data.team1
+        ? data.team1.map((player: any) => ({ ...player }))
+        : updatedTeams?.blue?.players
+          ? updatedTeams.blue.players.map((player: any) => ({ ...player }))
+          : this.draftData.team1;
+
+      const updatedTeam2 = data.team2
+        ? data.team2.map((player: any) => ({ ...player }))
+        : updatedTeams?.red?.players
+          ? updatedTeams.red.players.map((player: any) => ({ ...player }))
+          : this.draftData.team2;
+
+      const updatedConfirmations = data.confirmations !== undefined
+        ? (Array.isArray(data.confirmations)
+          ? [...data.confirmations]
+          : { ...data.confirmations })
+        : this.draftData.confirmations;
+
       // ✅ CRÍTICO: Clonar phases também (não apenas referenciar)
       const newPhases = phases && phases.length > 0
         ? phases.map((p: any) => ({ ...p }))
@@ -803,9 +821,18 @@ export class App implements OnInit, OnDestroy {
         currentPlayer: data.currentPlayer,
         timeRemaining: newTimeRemaining,
         teams: updatedTeams,
-        currentPhase: data.currentPhase,
-        currentTeam: data.currentTeam,
-        currentActionType: data.currentActionType,
+        team1: updatedTeam1,
+        team2: updatedTeam2,
+        confirmations: updatedConfirmations,
+        confirmedCount: data.confirmedCount ?? this.draftData.confirmedCount,
+        totalPlayers: data.totalPlayers ?? this.draftData.totalPlayers,
+        allConfirmed: data.allConfirmed ?? this.draftData.allConfirmed,
+        isComplete: data.isComplete ?? this.draftData.isComplete,
+        status: data.status ?? this.draftData.status,
+        phase: data.phase ?? this.draftData.phase,
+        currentPhase: data.currentPhase ?? data.phase ?? this.draftData.currentPhase,
+        currentTeam: data.currentTeam ?? this.draftData.currentTeam,
+        currentActionType: data.currentActionType ?? this.draftData.currentActionType,
         _updateTimestamp: Date.now() // ✅ Força mudança de referência
       };
 
@@ -2453,8 +2480,16 @@ export class App implements OnInit, OnDestroy {
     // Placeholder: implementar se houver polling específico do draft
   }
 
-  private forceDraftSyncImmediate(_matchId: number, _reason: string): void {
-    // Placeholder: enviar uma mensagem ao backend se necessário
+  private forceDraftSyncImmediate(matchId: number, reason: string): void {
+    if (!matchId) {
+      return;
+    }
+
+    this.apiService.sendWebSocketMessage({
+      type: 'request_draft_state',
+      matchId,
+      reason
+    });
   }
 
   private async savePlayerData(player: any): Promise<void> {

@@ -1048,6 +1048,100 @@ async function postMatchVoteToBackend(matchId, summonerName, lcuGameId) {
   return data;
 }
 
+async function requestDraftStateFromBackend(matchId, reason = "manual") {
+  const numericMatchId = Number(matchId);
+  if (!Number.isFinite(numericMatchId) || numericMatchId <= 0) {
+    throw new Error("matchId invalido para request_draft_state");
+  }
+
+  const backendBaseUrl = currentBackendBaseUrl || (await pickBackendUrl());
+  const summonerName = await resolveValidatedSummonerName();
+  const response = await fetch(
+    `${backendBaseUrl}/api/match/${numericMatchId}/draft-session`,
+    {
+      method: "GET",
+      headers: {
+        "Content-Type": "application/json",
+        "User-Agent": "LoL-Matchmaking-Electron/1.0.0",
+        "X-Summoner-Name": summonerName,
+        ...(process.env.BACKEND_GATEWAY_TOKEN
+          ? { Authorization: "Bearer " + process.env.BACKEND_GATEWAY_TOKEN }
+          : {}),
+      },
+    }
+  );
+
+  let data = null;
+  try {
+    data = await response.json();
+  } catch (_error) {
+    data = null;
+  }
+
+  if (!response.ok || !data || data.exists === false) {
+    throw new Error(
+      data?.detail ||
+        data?.error ||
+        `Falha ao buscar snapshot atual do draft (HTTP ${response.status})`
+    );
+  }
+
+  const draftPayload = {
+    ...data,
+    matchId: data.matchId || data.id || numericMatchId,
+    syncSource: "request_draft_state",
+    syncReason: reason,
+    requestedBy: summonerName,
+    _syncTimestamp: Date.now(),
+  };
+  const eventTimestamp = new Date().toISOString();
+
+  safeLog("🔄 [draft-sync] Snapshot atual do draft recebido do backend", {
+    matchId: draftPayload.matchId,
+    reason,
+    currentAction: draftPayload.currentAction,
+    currentPlayer: draftPayload.currentPlayer,
+    timeRemaining: draftPayload.timeRemaining,
+    status: draftPayload.status,
+    phase: draftPayload.currentPhase || draftPayload.phase,
+    confirmedCount: draftPayload.confirmedCount,
+  });
+
+  await handleDraftUpdatedEvent({
+    type: "draft_updated",
+    matchId: draftPayload.matchId,
+    data: draftPayload,
+    timestamp: eventTimestamp,
+  });
+
+  const timeRemaining =
+    draftPayload.timeRemaining ?? draftPayload.timerSeconds;
+  if (timeRemaining !== undefined) {
+    await handleDraftUpdateEvent({
+      type: "draft_update",
+      matchId: draftPayload.matchId,
+      data: {
+        matchId: draftPayload.matchId,
+        timeRemaining,
+        timerSeconds: draftPayload.timerSeconds ?? timeRemaining,
+        syncSource: "request_draft_state",
+        syncReason: reason,
+      },
+      timestamp: eventTimestamp,
+    });
+  }
+
+  return {
+    success: true,
+    refreshed: true,
+    matchId: draftPayload.matchId,
+    currentAction: draftPayload.currentAction,
+    timeRemaining,
+    phase: draftPayload.currentPhase || draftPayload.phase,
+    confirmedCount: draftPayload.confirmedCount || 0,
+  };
+}
+
 function startGrpcStreamWhenReady(backendBase) {
   getPreGeneratedSessionInfo().then((sessionInfo) => {
     if (!sessionInfo || !sessionInfo.summonerName) return;
@@ -4211,6 +4305,26 @@ ipcMain.handle("gateway:replay-pending-critical-events", async () => {
     success: true,
     replayed,
   };
+});
+
+ipcMain.handle("gateway:request-draft-state", async (_event, payload) => {
+  try {
+    return await requestDraftStateFromBackend(
+      payload?.matchId,
+      payload?.reason || "renderer_request"
+    );
+  } catch (error) {
+    safeLog("❌ [draft-sync] Falha ao processar request_draft_state", {
+      matchId: payload?.matchId,
+      reason: payload?.reason,
+      error: error?.message || String(error),
+    });
+    return {
+      success: false,
+      refreshed: false,
+      error: error?.message || String(error),
+    };
+  }
 });
 
 // === MATCH ACTIONS ===
