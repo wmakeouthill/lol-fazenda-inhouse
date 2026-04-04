@@ -27,7 +27,7 @@ from app.application.services.match_service import MatchService
 from app.domain.enums.match_status import MatchStatus
 from app.domain.exceptions import InvalidMatchStatusError, MatchNotFoundError
 from app.domain.schemas.match_schema import MatchResponse
-from app.infrastructure.cache.concurrency import event_bus
+from app.infrastructure.cache.concurrency import DistributedLock, event_bus
 from app.infrastructure.database.session import AsyncSessionLocal
 
 logger = logging.getLogger(__name__)
@@ -233,33 +233,68 @@ class DraftConfirmationService:
     ) -> dict[str, Any]:
         """Transiciona a partida para IN_PROGRESS quando todos confirmaram."""
         try:
-            match = await self._get_match_by_id(match_id)
-            updated_match = match
-
-            self._write_debug_log(
-                "H2",
-                "draft_confirmation_service._transition_to_in_progress",
-                "before start_game",
-                {
-                    "matchId": match_id,
-                    "currentStatus": getattr(match, "status", None),
-                },
+            lock = DistributedLock(
+                f"draft-confirmation-transition:{match_id}",
+                ttl_seconds=15,
             )
+            async with lock.acquire():
+                async with AsyncSessionLocal() as session:
+                    persistence_service = DraftPersistenceService(session)
+                    match_service = self._build_match_service(session)
+                    current_pick_ban_data = await persistence_service.get_pick_ban_data(
+                        match_id
+                    ) or deepcopy(pick_ban_data)
+                    match = await match_service.get_by_id(match_id)
 
-            if match.status == MatchStatus.DRAFT:
-                updated_match = await self._start_game_transition(match_id)
+                    self._write_debug_log(
+                        "H2",
+                        "draft_confirmation_service._transition_to_in_progress",
+                        "before start_game",
+                        {
+                            "matchId": match_id,
+                            "currentStatus": getattr(match, "status", None),
+                        },
+                    )
 
-            async with AsyncSessionLocal() as session:
-                persistence_service = DraftPersistenceService(session)
-                pick_ban_data["phase"] = "in_game"
-                pick_ban_data["status"] = "in_game"
-                await persistence_service._update_pick_ban_data(match_id, pick_ban_data)
+                    match_status = self._normalize_match_status(match.status)
+                    pick_ban_status = self._normalize_pick_ban_status(
+                        current_pick_ban_data
+                    )
 
-            updated_match = await self._get_match_by_id(match_id)
+                    if (
+                        match_status == MatchStatus.IN_PROGRESS
+                        and pick_ban_status == "in_game"
+                    ):
+                        return await self._build_game_data(match, current_pick_ban_data)
+
+                    if match_status != MatchStatus.DRAFT:
+                        raise InvalidMatchStatusError(
+                            match_id,
+                            match_status.value,
+                            MatchStatus.DRAFT.value,
+                        )
+
+                    await match_service.start_game(match_id)
+
+                    current_pick_ban_data["phase"] = "in_game"
+                    current_pick_ban_data["status"] = "in_game"
+                    await persistence_service._update_pick_ban_data(
+                        match_id,
+                        current_pick_ban_data,
+                    )
+
+                    updated_match = await match_service.get_by_id(match_id)
+
             await self._start_monitoring(updated_match)
-
-            game_data = await self._build_game_data(updated_match, pick_ban_data)
-            await self._broadcast_confirmed(updated_match, pick_ban_data, game_data)
+            game_data = await self._build_game_data(
+                updated_match,
+                current_pick_ban_data,
+            )
+            await self._broadcast_confirmed(
+                updated_match,
+                current_pick_ban_data,
+                game_data,
+            )
 
             logger.info(
                 "[DraftConfirmation] Partida %s transicionou para IN_PROGRESS "
@@ -469,6 +504,20 @@ class DraftConfirmationService:
             except ValueError:
                 return default
         return default
+
+    def _normalize_match_status(self, value: Any) -> MatchStatus:
+        """Normaliza MatchStatus vindo como enum ou string."""
+        if isinstance(value, MatchStatus):
+            return value
+        return MatchStatus(str(value).strip().lower())
+
+    def _normalize_pick_ban_status(self, pick_ban_data: dict[str, Any]) -> str:
+        """Normaliza status persistido do pick_ban_data."""
+        return str(
+            pick_ban_data.get("status")
+            or pick_ban_data.get("phase")
+            or ""
+        ).strip().lower()
 
     async def _get_match_by_id(self, match_id: int) -> MatchResponse:
         """Busca match reutilizando service injetado ou criando um local."""

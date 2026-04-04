@@ -196,9 +196,6 @@ export class DraftConfirmationModalComponent implements OnInit, OnDestroy {
           this.initializeConfirmationStatuses();
           this.setupWebSocketListeners();
 
-          // Auto-confirmar bots para facilitar testes
-          this.autoConfirmBots();
-
           // ✅ CRÍTICO: Resetar flag DEPOIS para permitir próxima inicialização
           setTimeout(() => {
             this.isInitializing = false;
@@ -1222,7 +1219,8 @@ export class DraftConfirmationModalComponent implements OnInit, OnDestroy {
       logConfirmationModal('✅ [confirmFinalDraft] Confirmação registrada:', response);
 
       // ✅ Atualizar UI com resposta
-      if (response.success) {
+      const success = response === true || response?.success !== false;
+      if (success) {
         const { allConfirmed, confirmedCount, totalPlayers, message } = response;
 
         this.confirmationMessage.set(message ||

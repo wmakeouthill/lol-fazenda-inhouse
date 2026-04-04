@@ -126,6 +126,89 @@ async def test_transition_if_ready_starts_game_when_draft_and_confirmations_are_
 
 
 @pytest.mark.asyncio
+async def test_transition_to_in_progress_uses_single_session_for_status_and_pick_ban_update(
+    monkeypatch,
+) -> None:
+    service = DraftConfirmationService(match_service=SimpleNamespace())
+    shared_session = object()
+    calls: list[tuple[str, object]] = []
+
+    class _SharedSessionContext:
+        async def __aenter__(self):
+            return shared_session
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return False
+
+    class _PersistenceService:
+        def __init__(self, session):
+            assert session is shared_session
+
+        async def get_pick_ban_data(self, match_id):
+            return {
+                "status": "draft_complete",
+                "phase": "draft_complete",
+                "confirmations": [f"Bot{i}" for i in range(1, 11)],
+            }
+
+        async def _update_pick_ban_data(self, match_id, pick_ban_data):
+            calls.append(("pick_ban_update", shared_session))
+
+    class _MatchService:
+        async def get_by_id(self, match_id):
+            if any(name == "start_game" for name, _ in calls):
+                return SimpleNamespace(id=match_id, status=MatchStatus.IN_PROGRESS)
+            return SimpleNamespace(id=match_id, status=MatchStatus.DRAFT)
+
+        async def start_game(self, match_id):
+            calls.append(("start_game", shared_session))
+            return SimpleNamespace(id=match_id, status=MatchStatus.IN_PROGRESS)
+
+    monkeypatch.setattr(confirmation_module, "AsyncSessionLocal", _SharedSessionContext)
+    monkeypatch.setattr(
+        confirmation_module,
+        "DraftPersistenceService",
+        _PersistenceService,
+    )
+    monkeypatch.setattr(
+        confirmation_module,
+        "DistributedLock",
+        lambda *args, **kwargs: SimpleNamespace(acquire=lambda: _AsyncLockContext()),
+    )
+    monkeypatch.setattr(service, "_build_match_service", lambda session: _MatchService())
+    monkeypatch.setattr(
+        service,
+        "_start_monitoring",
+        lambda *args, **kwargs: _return_none(),
+    )
+    monkeypatch.setattr(
+        service,
+        "_build_game_data",
+        lambda match, payload: _return_value({"matchId": match.id, "status": "in_progress"}),
+    )
+    monkeypatch.setattr(
+        service,
+        "_broadcast_confirmed",
+        lambda *args, **kwargs: _return_none(),
+    )
+
+    result = await service._transition_to_in_progress(
+        55,
+        {
+            "status": "draft_complete",
+            "phase": "draft_complete",
+            "confirmations": [f"Bot{i}" for i in range(1, 11)],
+        },
+    )
+
+    assert result == {"matchId": 55, "status": "in_progress"}
+    assert calls == [
+        ("start_game", shared_session),
+        ("pick_ban_update", shared_session),
+    ]
+
+
+@pytest.mark.asyncio
 async def test_complete_draft_schedules_bot_confirmations(monkeypatch) -> None:
     service = DraftService()
     scheduled_matches: list[int] = []
@@ -216,3 +299,11 @@ async def _return_value(value):
 
 async def _append_match(scheduled_matches: list[int], match_id: int) -> None:
     scheduled_matches.append(match_id)
+
+
+class _AsyncLockContext:
+    async def __aenter__(self):
+        return True
+
+    async def __aexit__(self, exc_type, exc, tb):
+        return False

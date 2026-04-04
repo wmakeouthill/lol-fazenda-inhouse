@@ -687,12 +687,20 @@ async def confirm_final_draft(
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
 
         response_body = {
+            "success": True,
             "confirmations": result.confirmations,
             "confirmedCount": result.confirmed_count,
             "totalPlayers": result.total_players,
             "allConfirmed": result.all_confirmed,
             "confirmationData": result.confirmation_data,
             "gameData": result.game_data,
+            "message": (
+                "Todos confirmaram! Iniciando partida..."
+                if result.all_confirmed
+                else (
+                    "Confirmado! Aguardando outros jogadores..."
+                )
+            ),
         }
         return response_body
 
@@ -748,12 +756,18 @@ async def confirm_final_draft(
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
 
     response_body = {
+        "success": True,
         "confirmations": result.confirmations,
         "confirmedCount": result.confirmed_count,
         "totalPlayers": result.total_players,
         "allConfirmed": result.all_confirmed,
         "confirmationData": result.confirmation_data,
         "gameData": result.game_data,
+        "message": (
+            "Todos confirmaram! Iniciando partida..."
+            if result.all_confirmed
+            else "Confirmado! Aguardando outros jogadores..."
+        ),
     }
     # #region agent log
     try:
