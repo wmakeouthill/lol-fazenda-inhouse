@@ -2454,7 +2454,8 @@ async function isMatchFoundForThisPlayer(json, currentSummoner) {
     findPlayerInTeams(json.teams, currentNormalized, "ðŸŽ® [match-found]") ||
     isPlayerInList(json.team1, currentNormalized) ||
     isPlayerInList(json.team2, currentNormalized) ||
-    isPlayerInList(json.players, currentNormalized)
+    isPlayerInList(json.players, currentNormalized) ||
+    isPlayerInList(json.recipients, currentNormalized)
   );
 }
 

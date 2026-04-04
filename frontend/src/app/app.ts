@@ -380,10 +380,9 @@ export class App implements OnInit, OnDestroy {
         // ✅ CRÍTICO: Parar todos os sons
         this.audioService.stopDraftMusic();
         this.audioService.stopMatchFound();
-        this._showMatchFoundSignal.set(false);
-        this.inDraftPhase = false;
-        this.inGamePhase = false;
-        this.cdr.markForCheck();
+        this.clearActiveStates();
+        this.currentView = 'queue';
+        this.cdr.detectChanges();
       }
     });
 
@@ -394,10 +393,9 @@ export class App implements OnInit, OnDestroy {
         // ✅ CRÍTICO: Parar todos os sons
         this.audioService.stopDraftMusic();
         this.audioService.stopMatchFound();
-        this._showMatchFoundSignal.set(false);
-        this.inDraftPhase = false;
-        this.inGamePhase = false;
-        this.cdr.markForCheck();
+        this.clearActiveStates();
+        this.currentView = 'queue';
+        this.cdr.detectChanges();
       }
     });
 
@@ -408,10 +406,9 @@ export class App implements OnInit, OnDestroy {
         // ✅ CRÍTICO: Parar todos os sons
         this.audioService.stopDraftMusic();
         this.audioService.stopMatchFound();
-        this._showMatchFoundSignal.set(false);
-        this.inDraftPhase = false;
-        this.inGamePhase = false;
-        this.cdr.markForCheck();
+        this.clearActiveStates();
+        this.currentView = 'queue';
+        this.cdr.detectChanges();
       }
     });
 
@@ -5056,25 +5053,30 @@ export class App implements OnInit, OnDestroy {
     try {
       console.log(`🔄 [App] Cancelando partida ${matchId}...`);
 
-      // ✅ CORREÇÃO: Usar ApiService que inclui header X-Summoner-Name
-      const response: any = await firstValueFrom(
-        this.apiService.cancelMatchInProgress(matchId)
-      );
+      let response: any;
+      if (this.electronGameActions.isElectron()) {
+        response = await this.electronGameActions.cancelMatch({
+          matchId,
+          reason: 'cancelled_draft',
+          timestamp: Date.now()
+        });
+      } else {
+        response = await firstValueFrom(
+          this.apiService.cancelMatchInProgress(matchId)
+        );
+      }
 
-      if (response?.success === false || response?.error) {
+      const success = response === true || response?.success === true || (!!response && !response?.error);
+      if (!success) {
         console.error('❌ [App] Erro ao cancelar partida:', response.error || response);
         this.addNotification('error', 'Erro ao Cancelar', response.error || 'Erro desconhecido');
       } else {
-        console.log('✅ [App] Partida cancelada com sucesso:', response?.message || response);
-        this.addNotification('success', 'Draft Cancelado', 'A partida foi cancelada e os canais foram deletados');
+        console.log('✅ [App] Solicitação de cancelamento enviada:', response?.message || response);
+        this.addNotification('success', 'Cancelamento Enviado', 'A partida será cancelada para todos os jogadores');
       }
     } catch (error: any) {
       console.error('❌ [App] Erro ao cancelar draft:', error);
       this.addNotification('error', 'Erro ao Cancelar', error.message || 'Erro ao comunicar com servidor');
-    } finally {
-      // Limpar estados independentemente do resultado
-      this.clearActiveStates();
-      this.cdr.detectChanges();
     }
   }
 

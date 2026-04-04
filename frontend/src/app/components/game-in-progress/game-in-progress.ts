@@ -885,7 +885,7 @@ export class GameInProgressComponent implements OnInit, OnDestroy, OnChanges {
         );
       }
 
-      const success = response === true || response?.success === true;
+      const success = response === true || response?.success === true || (!!response && !response?.error);
       if (success) {
         logGameInProgress('✅ [GameInProgress] Partida cancelada com sucesso');
         // O WebSocket vai receber o evento match_cancelled e redirecionar

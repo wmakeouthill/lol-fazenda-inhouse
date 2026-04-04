@@ -4,8 +4,10 @@ Match Service
 Serviço de gerenciamento de partidas.
 """
 
+from copy import deepcopy
 from datetime import datetime, timezone
-from typing import Optional
+import logging
+from typing import Any, Optional
 
 from app.domain.entities.match import Match
 from app.domain.enums.match_status import MatchStatus
@@ -24,6 +26,9 @@ from app.domain.schemas.match_schema import (
     MatchResponse,
     MatchUpdate,
 )
+from app.infrastructure.cache.concurrency import event_bus
+
+logger = logging.getLogger(__name__)
 
 
 class MatchService:
@@ -232,21 +237,25 @@ class MatchService:
         
         if not match:
             raise MatchNotFoundError(match_id)
-        
-        if match.match_status == MatchStatus.COMPLETED:
+
+        previous_status = match.match_status
+
+        if previous_status == MatchStatus.COMPLETED:
             raise MatchAlreadyStartedError(match_id)
 
-        if reason and not match.description:
-            match.description = reason
+        if previous_status == MatchStatus.CANCELLED:
+            return self._to_response(match)
 
+        cancel_reason = reason or "cancelled"
+        await self._cleanup_runtime_state(match_id, previous_status, cancel_reason)
+        self._mark_match_as_cancelled(match, cancel_reason)
         match.match_status = MatchStatus.CANCELLED
         match.completed_at = datetime.now(timezone.utc)
         
         updated = await self._match_repo.update(match)
-        
-        # Libera jogadores
         await self._update_players_state(match, PlayerState.IDLE)
-        
+        await self._publish_cancel_event(updated, previous_status, cancel_reason)
+
         return self._to_response(updated)
     
     async def cleanup_stale(self, older_than_minutes: int = 60) -> int:
@@ -261,21 +270,7 @@ class MatchService:
         count = 0
         for match in stale:
             if match.match_status not in (MatchStatus.COMPLETED, MatchStatus.CANCELLED):
-                match.match_status = MatchStatus.CANCELLED
-                match.completed_at = datetime.now(timezone.utc)
-                await self._match_repo.update(match)
-                await self._update_players_state(match, PlayerState.IDLE)
-                try:
-                    from app.application.services.match_acceptance_service import (
-                        get_match_acceptance_service,
-                    )
-                    from app.infrastructure.cache.state_manager import state_manager
-
-                    acceptance_service = get_match_acceptance_service()
-                    await acceptance_service.cancel(match.id, "stale_cleanup")
-                    await state_manager.remove_draft(match.id)
-                except Exception:
-                    pass
+                await self.cancel(match.id, "stale_cleanup")
                 count += 1
         
         return count
@@ -393,6 +388,126 @@ class MatchService:
             if player:
                 player.add_loss()
                 await self._player_repo.update(player)
+
+    async def _cleanup_runtime_state(
+        self,
+        match_id: int,
+        status: MatchStatus,
+        reason: str,
+    ) -> None:
+        try:
+            if status in (MatchStatus.PENDING, MatchStatus.ACCEPTING):
+                from app.application.services.match_acceptance_service import (
+                    get_match_acceptance_service,
+                )
+
+                await get_match_acceptance_service().cancel(match_id, reason)
+                return
+
+            if status == MatchStatus.DRAFT:
+                from app.application.services.draft_service import get_draft_service
+
+                await get_draft_service().cancel_draft(
+                    match_id,
+                    reason=reason,
+                    broadcast=False,
+                )
+                return
+
+            if status == MatchStatus.IN_PROGRESS:
+                from app.application.services.game_monitoring_service import (
+                    get_game_monitoring_service,
+                )
+
+                await get_game_monitoring_service().stop_monitoring(match_id)
+        except Exception:
+            logger.warning(
+                "[MatchService] Falha ao limpar estado runtime da partida %s",
+                match_id,
+                exc_info=True,
+            )
+
+    def _mark_match_as_cancelled(self, match: Match, reason: str) -> None:
+        if reason and not match.description:
+            match.description = reason
+
+        pick_ban_data = deepcopy(match.pick_ban_data or {})
+        if not isinstance(pick_ban_data, dict):
+            return
+
+        pick_ban_data["status"] = MatchStatus.CANCELLED.value
+        pick_ban_data["phase"] = MatchStatus.CANCELLED.value
+        pick_ban_data["matchId"] = match.id
+        pick_ban_data["cancelReason"] = reason
+        if not isinstance(pick_ban_data.get("teams"), dict):
+            pick_ban_data["teams"] = self._build_fallback_teams_payload(match)
+        match.pick_ban_data = pick_ban_data
+
+    async def _publish_cancel_event(
+        self,
+        match: Match,
+        previous_status: MatchStatus,
+        reason: str,
+    ) -> None:
+        await event_bus.publish(
+            self._resolve_cancel_event_type(previous_status),
+            self._build_cancel_event_payload(match, reason),
+        )
+
+    def _build_cancel_event_payload(
+        self,
+        match: Match,
+        reason: str,
+    ) -> dict[str, Any]:
+        teams = self._build_cancel_teams_payload(match)
+        players = list(match.all_players)
+        pick_ban_data = deepcopy(match.pick_ban_data or {})
+        if isinstance(pick_ban_data, dict):
+            pick_ban_data.setdefault("teams", deepcopy(teams))
+            pick_ban_data["status"] = MatchStatus.CANCELLED.value
+            pick_ban_data["phase"] = MatchStatus.CANCELLED.value
+            pick_ban_data["matchId"] = match.id
+
+        return {
+            "match_id": match.id,
+            "matchId": match.id,
+            "reason": reason,
+            "status": MatchStatus.CANCELLED.value,
+            "players": players,
+            "recipients": players,
+            "team1": deepcopy(teams["blue"]["players"]),
+            "team2": deepcopy(teams["red"]["players"]),
+            "teams": teams,
+            "pickBanData": pick_ban_data,
+        }
+
+    def _build_cancel_teams_payload(self, match: Match) -> dict[str, Any]:
+        pick_ban_data = match.pick_ban_data or {}
+        teams = pick_ban_data.get("teams") if isinstance(pick_ban_data, dict) else None
+        if isinstance(teams, dict):
+            blue_players = teams.get("blue", {}).get("players")
+            red_players = teams.get("red", {}).get("players")
+            if isinstance(blue_players, list) and isinstance(red_players, list):
+                return {
+                    "blue": {"players": deepcopy(blue_players)},
+                    "red": {"players": deepcopy(red_players)},
+                }
+
+        return self._build_fallback_teams_payload(match)
+
+    def _build_fallback_teams_payload(self, match: Match) -> dict[str, Any]:
+        return {
+            "blue": {"players": list(match.team1_players)},
+            "red": {"players": list(match.team2_players)},
+        }
+
+    @staticmethod
+    def _resolve_cancel_event_type(status: MatchStatus) -> str:
+        if status == MatchStatus.DRAFT:
+            return "draft.cancelled"
+        if status == MatchStatus.IN_PROGRESS:
+            return "game.cancelled"
+        return "match.cancelled"
     
     def _to_response(self, match: Match) -> MatchResponse:
         """Converte entidade para DTO."""

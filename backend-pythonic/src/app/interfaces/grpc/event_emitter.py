@@ -273,6 +273,8 @@ class GrpcEventEmitter:
                 )
         elif event_type in {"match.all_accepted", "match.cancelled"}:
             normalized_payload = await self._attach_acceptance_recipients(normalized_payload)
+        elif event_type in {"draft.cancelled", "game.cancelled"}:
+            normalized_payload = await self._attach_match_recipients(normalized_payload)
 
         return event_type, normalized_payload
 
@@ -423,6 +425,36 @@ class GrpcEventEmitter:
         )
         normalized_payload.setdefault("totalPlayers", len(recipients))
         normalized_payload.setdefault("allAccepted", state.all_accepted)
+        return normalized_payload
+
+    async def _attach_match_recipients(self, payload: dict) -> dict:
+        """Enriquece eventos de match/draft/game com jogadores persistidos."""
+        match_id = payload.get("match_id") or payload.get("matchId")
+        if match_id is None:
+            return payload
+
+        try:
+            normalized_match_id = int(match_id)
+        except (TypeError, ValueError):
+            return payload
+
+        async with AsyncSessionLocal() as session:
+            match_repo = SQLAlchemyMatchRepository(session)
+            match = await match_repo.get_by_id(normalized_match_id)
+            if not match:
+                return payload
+
+        recipients = list(match.all_players)
+        normalized_payload = dict(payload)
+        normalized_payload.setdefault("match_id", match_id)
+        normalized_payload.setdefault("matchId", match_id)
+        normalized_payload.setdefault("players", recipients)
+        normalized_payload.setdefault("recipients", recipients)
+        normalized_payload.setdefault("team1", list(match.team1_players))
+        normalized_payload.setdefault("team2", list(match.team2_players))
+        if isinstance(match.pick_ban_data, dict):
+            normalized_payload.setdefault("teams", match.pick_ban_data.get("teams"))
+            normalized_payload.setdefault("pickBanData", match.pick_ban_data)
         return normalized_payload
 
     def _resolve_recipients(self, payload: dict) -> set[str]:

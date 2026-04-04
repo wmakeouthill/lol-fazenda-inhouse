@@ -827,7 +827,13 @@ class DraftService:
             return 0
         return draft.timer_remaining
     
-    async def cancel_draft(self, match_id: int, reason: str = "cancelled") -> bool:
+    async def cancel_draft(
+        self,
+        match_id: int,
+        reason: str = "cancelled",
+        *,
+        broadcast: bool = True,
+    ) -> bool:
         """Cancela um draft em andamento."""
         if match_id in self._active_timers:
             self._active_timers[match_id].cancel()
@@ -838,12 +844,13 @@ class DraftService:
         
         removed = await state_manager.remove_draft(match_id)
         
-        if removed:
+        if removed and broadcast:
             recipients = await self._get_event_recipients(match_id)
             await event_bus.publish("draft.cancelled", {
                 "match_id": match_id,
                 "matchId": match_id,
                 "reason": reason,
+                "players": recipients,
                 "recipients": recipients,
             })
         

@@ -95,17 +95,7 @@ class MatchServicer(match_pb2_grpc.MatchServiceServicer):
         """Cancela uma partida (Admin ou Sistema)."""
         match_id = request.match_id
         reason = request.reason or "Cancelado via gRPC"
-        
-        # Tenta cancelar via AcceptanceService primeiro (se estiver na fase de aceitação)
-        try:
-            acceptance_service = get_match_acceptance_service()
-            if await acceptance_service.cancel(match_id, reason):
-                return match_pb2.CancelMatchResponse(success=True)
-        except Exception:
-            # Ignora erro aqui e tenta cancelar via MatchService (DB)
-            pass
 
-        # Se não estava em aceitação ou falhou, cancela via MatchService (DB)
         async with AsyncSessionLocal() as session:
             service = MatchService(
                 SQLAlchemyMatchRepository(session),
