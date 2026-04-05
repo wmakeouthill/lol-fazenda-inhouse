@@ -164,6 +164,10 @@ class MatchVoteFlowService:
     ) -> MatchLinkResult:
         if match.riot_game_id == str(lcu_game_id) and match.lcu_match_data:
             actual_winner, winner = self._extract_winner(match.lcu_match_data)
+            # Fallback para actual_winner já persistido (ex: partida simulada)
+            if actual_winner is None and match.actual_winner in (1, 2):
+                actual_winner = match.actual_winner
+                winner = "blue" if actual_winner == 1 else "red"
             return MatchLinkResult(
                 linked=True,
                 lcu_game_id=lcu_game_id,
@@ -425,8 +429,9 @@ class MatchVoteFlowService:
                 return MatchVoteFlowService._normalize_team_id(team_id)
 
         for participant in lcu_match_data.get("participants", []):
-            stats = participant.get("stats", {})
-            if stats.get("win") is True:
+            stats = participant.get("stats") if isinstance(participant.get("stats"), dict) else {}
+            # Checar tanto no participante quanto nos stats (formatos variam por versão do LCU)
+            if bool(participant.get("win")) or bool(stats.get("win")):
                 team_id = participant.get("teamId")
                 return MatchVoteFlowService._normalize_team_id(team_id)
 

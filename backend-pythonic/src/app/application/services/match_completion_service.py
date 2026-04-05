@@ -429,8 +429,8 @@ class MatchCompletionService:
                     return 2
 
         for participant in lcu_match_data.get("participants", []):
-            stats = participant.get("stats", {})
-            if stats.get("win") is True:
+            stats = participant.get("stats") if isinstance(participant.get("stats"), dict) else {}
+            if bool(participant.get("win")) or bool(stats.get("win")):
                 team_id = participant.get("teamId")
                 if team_id in (100, 1, "100", "1"):
                     return 1
