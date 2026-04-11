@@ -133,7 +133,7 @@ export class WinnerConfirmationModalComponent implements OnInit, OnDestroy {
           this.isSpecialUser.set(isSpecial || false);
 
           if (this.isSpecialUser()) {
-            this.selectedVoteWeight.set(5);
+            this.selectedVoteWeight.set(6);
             console.log('🌟 [WinnerModal] Special user detectado:', this.currentSummonerName());
             // Carregar configuração atual do special user
             await this.loadSpecialUserConfig();
@@ -157,7 +157,7 @@ export class WinnerConfirmationModalComponent implements OnInit, OnDestroy {
 
       if (config && config.voteWeight) {
         // ✅ SIGNALS: Usar set() para atualizar signal
-        this.selectedVoteWeight.set(config.voteWeight);
+        this.selectedVoteWeight.set(Math.max(Number(config.voteWeight) || 1, 6));
         console.log('🌟 [WinnerModal] Configuração carregada - peso:', this.selectedVoteWeight());
       }
     } catch (error) {

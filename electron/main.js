@@ -1107,6 +1107,11 @@ async function postMatchVoteToBackend(matchId, summonerName, lcuGameId) {
     throw new Error("Backend URL atual nao disponivel no Electron");
   }
 
+  const customSessionId = lastKnownCustomSessionId || buildCustomSessionId(summonerName);
+  if (!customSessionId) {
+    throw new Error("customSessionId required for match vote");
+  }
+
   const response = await fetch(
     `${currentBackendBaseUrl}/api/match/${matchId}/vote`,
     {
@@ -1115,6 +1120,7 @@ async function postMatchVoteToBackend(matchId, summonerName, lcuGameId) {
         "Content-Type": "application/json",
         "User-Agent": "LoL-Matchmaking-Electron/1.0.0",
         "X-Summoner-Name": summonerName,
+        "X-Custom-Session-Id": customSessionId,
         ...(process.env.BACKEND_GATEWAY_TOKEN
           ? { Authorization: "Bearer " + process.env.BACKEND_GATEWAY_TOKEN }
           : {}),

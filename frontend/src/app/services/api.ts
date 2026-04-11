@@ -2410,7 +2410,7 @@ export class ApiService {
     }).pipe(
       catchError((error: HttpErrorResponse) => {
         console.error('❌ [API] Erro ao obter configuração de special user:', error);
-        return of({ voteWeight: 5, allowMultipleVotes: false, maxVotes: 1 }); // Fallback
+        return of({ voteWeight: 6, allowMultipleVotes: false, maxVotes: 1 }); // Fallback
       })
     );
   }

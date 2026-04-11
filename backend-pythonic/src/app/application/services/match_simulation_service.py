@@ -61,10 +61,13 @@ class MatchSimulationService:
         lcu_match_data: dict[str, Any],
         *,
         requested_by: str,
+        requested_by_custom_session_id: Optional[str] = None,
     ) -> MatchSimulationResult:
         """Cria uma partida em andamento baseada em uma partida real anterior."""
         if not lcu_match_data:
             raise ValidationError("Dados da partida nao foram fornecidos")
+
+        requester_session_id = str(requested_by_custom_session_id or "").strip() or None
 
         merged_participants = self._merge_participants_with_identities(lcu_match_data)
         if len(merged_participants) != EXPECTED_PLAYERS:
@@ -87,6 +90,8 @@ class MatchSimulationService:
             blue_team=blue_team,
             red_team=red_team,
             players_by_name=players_by_name,
+            requested_by=requested_by,
+            requested_by_custom_session_id=requester_session_id,
         )
         winner_team = self._extract_winner(lcu_match_data)
         pick_ban_data = self._build_pick_ban_data(
@@ -95,6 +100,8 @@ class MatchSimulationService:
             players_by_name=players_by_name,
             lcu_match_data=lcu_match_data,
             winner_team=winner_team,
+            requested_by=requested_by,
+            requested_by_custom_session_id=requester_session_id,
         )
 
         game_duration = self._coerce_int(lcu_match_data.get("gameDuration"))
@@ -153,6 +160,8 @@ class MatchSimulationService:
                 "duration": game_duration,
                 "blueTeam": blue_player_names,
                 "redTeam": red_player_names,
+                "status": game_started_payload.get("status"),
+                "gameData": game_started_payload.get("gameData"),
                 "message": (
                     "Partida simulada criada com sucesso e iniciada em game in progress."
                 ),
@@ -289,6 +298,8 @@ class MatchSimulationService:
         blue_team: list[dict[str, Any]],
         red_team: list[dict[str, Any]],
         players_by_name: dict[str, Player],
+        requested_by: str,
+        requested_by_custom_session_id: Optional[str],
     ) -> list[dict[str, Any]]:
         participants_data: list[dict[str, Any]] = []
         participants_data.extend(
@@ -297,6 +308,8 @@ class MatchSimulationService:
                 players_by_name=players_by_name,
                 team_number=1,
                 start_index=0,
+                requested_by=requested_by,
+                requested_by_custom_session_id=requested_by_custom_session_id,
             )
         )
         participants_data.extend(
@@ -305,6 +318,8 @@ class MatchSimulationService:
                 players_by_name=players_by_name,
                 team_number=2,
                 start_index=EXPECTED_TEAM_SIZE,
+                requested_by=requested_by,
+                requested_by_custom_session_id=requested_by_custom_session_id,
             )
         )
         return participants_data
@@ -316,34 +331,41 @@ class MatchSimulationService:
         players_by_name: dict[str, Player],
         team_number: int,
         start_index: int,
+        requested_by: str,
+        requested_by_custom_session_id: Optional[str],
     ) -> list[dict[str, Any]]:
         built: list[dict[str, Any]] = []
         for team_offset, participant in enumerate(team_participants):
             summoner_name = str(participant["summonerName"])
             player = players_by_name[summoner_name.lower()]
             lane = LANES[team_offset] if team_offset < len(LANES) else "fill"
-            built.append(
-                {
-                    "summonerName": summoner_name,
-                    "playerId": player.id,
-                    "puuid": participant.get("puuid"),
-                    "mmr": int(player.custom_mmr or DEFAULT_SIMULATION_MMR),
-                    "customLp": int(player.custom_lp or 0),
-                    "teamIndex": start_index + team_offset,
-                    "team": team_number,
-                    "primaryLane": lane,
-                    "secondaryLane": lane,
-                    "assignedLane": lane,
-                    "isAutofill": False,
-                    "laneBadge": "primary",
-                    "acceptanceStatus": 1,
-                    "hasAccepted": True,
-                    "metadata": {
-                        "simulated": True,
-                        "source": "admin_simulation",
-                    },
-                }
+            participant_data = {
+                "summonerName": summoner_name,
+                "playerId": player.id,
+                "puuid": participant.get("puuid"),
+                "mmr": int(player.custom_mmr or DEFAULT_SIMULATION_MMR),
+                "customLp": int(player.custom_lp or 0),
+                "teamIndex": start_index + team_offset,
+                "team": team_number,
+                "primaryLane": lane,
+                "secondaryLane": lane,
+                "assignedLane": lane,
+                "isAutofill": False,
+                "laneBadge": "primary",
+                "acceptanceStatus": 1,
+                "hasAccepted": True,
+                "metadata": {
+                    "simulated": True,
+                    "source": "admin_simulation",
+                },
+            }
+            self._attach_requester_session(
+                participant_data,
+                summoner_name=summoner_name,
+                requested_by=requested_by,
+                custom_session_id=requested_by_custom_session_id,
             )
+            built.append(participant_data)
         return built
 
     def _build_pick_ban_data(
@@ -354,6 +376,8 @@ class MatchSimulationService:
         players_by_name: dict[str, Player],
         lcu_match_data: dict[str, Any],
         winner_team: Optional[int],
+        requested_by: str,
+        requested_by_custom_session_id: Optional[str],
     ) -> dict[str, Any]:
         blue_bans = self._extract_team_bans(lcu_match_data, BLUE_TEAM_ID)
         red_bans = self._extract_team_bans(lcu_match_data, RED_TEAM_ID)
@@ -362,12 +386,16 @@ class MatchSimulationService:
             players_by_name=players_by_name,
             team_number=1,
             start_index=0,
+            requested_by=requested_by,
+            requested_by_custom_session_id=requested_by_custom_session_id,
         )
         red_players = self._build_team_players(
             team_participants=red_team,
             players_by_name=players_by_name,
             team_number=2,
             start_index=EXPECTED_TEAM_SIZE,
+            requested_by=requested_by,
+            requested_by_custom_session_id=requested_by_custom_session_id,
         )
         actions = self._build_draft_actions(
             blue_players=blue_players,
@@ -443,6 +471,8 @@ class MatchSimulationService:
         players_by_name: dict[str, Player],
         team_number: int,
         start_index: int,
+        requested_by: str,
+        requested_by_custom_session_id: Optional[str],
     ) -> list[dict[str, Any]]:
         team_players: list[dict[str, Any]] = []
         for team_offset, participant in enumerate(team_participants):
@@ -453,50 +483,55 @@ class MatchSimulationService:
             champion_id = self._coerce_int(participant.get("championId"))
             champion_name = participant.get("championName")
             stats = participant.get("stats") if isinstance(participant.get("stats"), dict) else {}
-            team_players.append(
-                {
-                    "playerId": player.id,
-                    "summonerName": summoner_name,
-                    "gameName": game_name,
-                    "tagLine": tag_line,
-                    "puuid": participant.get("puuid"),
-                    "mmr": int(player.custom_mmr or DEFAULT_SIMULATION_MMR),
-                    "customLp": int(player.custom_lp or 0),
-                    "profileIconId": 29,
-                    "summonerLevel": None,
-                    "teamIndex": start_index + team_offset,
-                    "assignedLane": lane,
-                    "primaryLane": lane,
-                    "secondaryLane": lane,
-                    "isAutofill": False,
-                    "laneBadge": "primary",
-                    "acceptanceStatus": 1,
-                    "hasAccepted": True,
-                    "hasConfirmed": True,
-                    "championId": champion_id,
-                    "championName": champion_name,
-                    "spell1Id": self._coerce_int(participant.get("spell1Id")),
-                    "spell2Id": self._coerce_int(participant.get("spell2Id")),
-                    "kills": self._coerce_int(stats.get("kills")) or 0,
-                    "deaths": self._coerce_int(stats.get("deaths")) or 0,
-                    "assists": self._coerce_int(stats.get("assists")) or 0,
-                    "totalDamageDealt": (
-                        self._coerce_int(stats.get("totalDamageDealtToChampions")) or 0
-                    ),
-                    "goldEarned": self._coerce_int(stats.get("goldEarned")) or 0,
-                    "cs": (
-                        (self._coerce_int(stats.get("totalMinionsKilled")) or 0)
-                        + (self._coerce_int(stats.get("neutralMinionsKilled")) or 0)
-                    ),
-                    "visionScore": self._coerce_int(stats.get("visionScore")) or 0,
-                    "endGameStats": stats,
-                    "actions": [],
-                    "metadata": {
-                        "simulated": True,
-                        "source": "admin_simulation",
-                    },
-                }
+            team_player = {
+                "playerId": player.id,
+                "summonerName": summoner_name,
+                "gameName": game_name,
+                "tagLine": tag_line,
+                "puuid": participant.get("puuid"),
+                "mmr": int(player.custom_mmr or DEFAULT_SIMULATION_MMR),
+                "customLp": int(player.custom_lp or 0),
+                "profileIconId": 29,
+                "summonerLevel": None,
+                "teamIndex": start_index + team_offset,
+                "assignedLane": lane,
+                "primaryLane": lane,
+                "secondaryLane": lane,
+                "isAutofill": False,
+                "laneBadge": "primary",
+                "acceptanceStatus": 1,
+                "hasAccepted": True,
+                "hasConfirmed": True,
+                "championId": champion_id,
+                "championName": champion_name,
+                "spell1Id": self._coerce_int(participant.get("spell1Id")),
+                "spell2Id": self._coerce_int(participant.get("spell2Id")),
+                "kills": self._coerce_int(stats.get("kills")) or 0,
+                "deaths": self._coerce_int(stats.get("deaths")) or 0,
+                "assists": self._coerce_int(stats.get("assists")) or 0,
+                "totalDamageDealt": (
+                    self._coerce_int(stats.get("totalDamageDealtToChampions")) or 0
+                ),
+                "goldEarned": self._coerce_int(stats.get("goldEarned")) or 0,
+                "cs": (
+                    (self._coerce_int(stats.get("totalMinionsKilled")) or 0)
+                    + (self._coerce_int(stats.get("neutralMinionsKilled")) or 0)
+                ),
+                "visionScore": self._coerce_int(stats.get("visionScore")) or 0,
+                "endGameStats": stats,
+                "actions": [],
+                "metadata": {
+                    "simulated": True,
+                    "source": "admin_simulation",
+                },
+            }
+            self._attach_requester_session(
+                team_player,
+                summoner_name=summoner_name,
+                requested_by=requested_by,
+                custom_session_id=requested_by_custom_session_id,
             )
+            team_players.append(team_player)
         return team_players
 
     def _build_draft_actions(
@@ -665,6 +700,29 @@ class MatchSimulationService:
             return summoner_name, ""
         game_name, tag_line = summoner_name.split("#", 1)
         return game_name, tag_line
+
+    @classmethod
+    def _attach_requester_session(
+        cls,
+        payload: dict[str, Any],
+        *,
+        summoner_name: str,
+        requested_by: str,
+        custom_session_id: Optional[str],
+    ) -> None:
+        if not custom_session_id:
+            return
+        if cls._normalize_identity(summoner_name) != cls._normalize_identity(requested_by):
+            return
+
+        payload["customSessionId"] = custom_session_id
+        metadata = payload.get("metadata")
+        if isinstance(metadata, dict):
+            metadata["customSessionId"] = custom_session_id
+
+    @staticmethod
+    def _normalize_identity(value: Any) -> str:
+        return str(value or "").strip().lower().replace(" ", "")
 
     @staticmethod
     def _normalize_team_id(value: Any) -> int:

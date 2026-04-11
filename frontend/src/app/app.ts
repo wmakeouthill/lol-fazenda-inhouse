@@ -2272,20 +2272,7 @@ export class App implements OnInit, OnDestroy {
         });
 
         // ✅ CRÍTICO: Criar NOVA referência ao invés de atribuir diretamente
-        this.gameData = { ...gameData };
-        this.inGamePhase = true;
-        this.inDraftPhase = false;
-        this._showMatchFoundSignal.set(false);
-        this.matchFoundData = null;
-        this.draftData = null;
-
-        console.log('✅ [App] Estado atualizado para game in progress:', {
-          inGamePhase: this.inGamePhase,
-          inDraftPhase: this.inDraftPhase,
-          gameDataMatchId: this.gameData?.matchId
-        });
-
-        this.cdr.detectChanges();
+        this.enterGameInProgressFromPayload(gameData, 'websocket_game_started');
 
         this.addNotification('success', 'Jogo Iniciado!', 'A partida está em andamento');
         break;
@@ -4310,8 +4297,13 @@ export class App implements OnInit, OnDestroy {
           'Entrando na Partida!',
           `Partida com 10 players simulada criada. Redirecionando para Game In Progress...`
         );
-        console.log('✅ [App] Partida com 10 players simulada criada - aguardando broadcast game_started:', simulateResponse);
-        // O WebSocket receberá game_started e redirecionará automaticamente
+        console.log('✅ [App] Partida com 10 players simulada criada:', simulateResponse);
+        const simulatedGameData = simulateResponse.gameData || simulateResponse?.data?.gameData;
+        if (simulatedGameData) {
+          this.enterGameInProgressFromPayload(simulatedGameData, 'simulate_last_match_response');
+        } else {
+          console.warn('⚠️ [App] Simulacao sem gameData no response; aguardando broadcast game_started.');
+        }
       } else {
         this.addNotification('error', 'Erro na Simulação', simulateResponse?.error || 'Erro desconhecido');
         console.error('❌ [App] Erro na simulação:', simulateResponse);
@@ -4321,6 +4313,24 @@ export class App implements OnInit, OnDestroy {
       console.error('❌ [App] Erro ao simular partida:', error);
       this.addNotification('error', 'Erro na Simulação', 'Falha ao simular última partida. Verifique os logs.');
     }
+  }
+
+  private enterGameInProgressFromPayload(gameData: any, source: string): void {
+    this.gameData = { ...gameData };
+    this.inGamePhase = true;
+    this.inDraftPhase = false;
+    this._showMatchFoundSignal.set(false);
+    this.matchFoundData = null;
+    this.draftData = null;
+
+    console.log('✅ [App] Estado atualizado para game in progress:', {
+      source,
+      inGamePhase: this.inGamePhase,
+      inDraftPhase: this.inDraftPhase,
+      gameDataMatchId: this.gameData?.matchId
+    });
+
+    this.cdr.detectChanges();
   }
 
   cleanupTestMatches(): void {

@@ -61,7 +61,8 @@ async def test_simulate_from_lcu_match_creates_in_progress_match() -> None:
 
     result = await service.simulate_from_lcu_match(
         _build_lcu_match_payload(),
-        requested_by="Admin#BR1",
+        requested_by="Blue1#BR1",
+        requested_by_custom_session_id="session-blue1",
     )
 
     assert result.match.status == MatchStatus.IN_PROGRESS.value
@@ -72,12 +73,16 @@ async def test_simulate_from_lcu_match_creates_in_progress_match() -> None:
     assert len(result.match.team2_players) == 5
     assert result.response_body["success"] is True
     assert result.response_body["matchId"] == 77
+    assert result.response_body["status"] == MatchStatus.IN_PROGRESS.value
+    assert result.response_body["gameData"]["matchId"] == 77
+    assert result.response_body["gameData"]["team1"][0]["customSessionId"] == "session-blue1"
     assert result.game_started_payload["matchId"] == 77
     assert result.game_started_payload["status"] == MatchStatus.IN_PROGRESS.value
     assert result.game_started_payload["gameData"]["status"] == MatchStatus.IN_PROGRESS.value
     assert result.game_started_payload["gameData"]["originalMatchData"]["gameId"] == 98765
     assert result.game_started_payload["gameData"]["pickBanData"]["lcuGameId"] == 98765
     assert result.game_started_payload["gameData"]["pickBanData"]["lcuMatchData"]["gameId"] == 98765
+    assert result.match.participants_data[0]["customSessionId"] == "session-blue1"
     assert result.match.pick_ban_data["currentIndex"] == 20
     assert len(result.match.pick_ban_data["actions"]) == 20
     assert result.match.pick_ban_data["teams"]["blue"]["allBans"] == [101, 102, 103, 104, 105]
@@ -90,7 +95,7 @@ async def test_simulate_from_lcu_match_creates_in_progress_match() -> None:
 
 
 @pytest.mark.asyncio
-async def test_special_user_defaults_to_vote_weight_5(monkeypatch) -> None:
+async def test_special_user_defaults_to_vote_weight_6(monkeypatch) -> None:
     service = SpecialUserService()
 
     async def fake_get_special_users():
@@ -100,7 +105,7 @@ async def test_special_user_defaults_to_vote_weight_5(monkeypatch) -> None:
 
     config = await service.get_user_config("Admin#BR1")
 
-    assert config.vote_weight == 5
+    assert config.vote_weight == 6
     assert config.allow_multiple_votes is False
     assert config.max_votes == 1
 

@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 
 from app.application.services.match_vote_flow_service import MatchVoteFlowService
-from app.application.services.match_vote_service import VoteResult
+from app.application.services.match_vote_service import MatchVoteService, VoteResult
 from app.domain.entities.match import Match
 
 
@@ -87,12 +87,18 @@ class FakeCompletionService:
                 "winner": winner,
                 "reported_by": reported_by,
                 "source": source,
+                "lcu_match_data": lcu_match_data,
                 "lcu_game_id": lcu_game_id,
             }
         )
         match = self.repository.match
         match.status = "completed"
         match.winner_team = int(winner)
+        if lcu_match_data:
+            match.lcu_match_data = lcu_match_data
+            match.detected_by_lcu = True
+        if lcu_game_id is not None:
+            match.riot_game_id = str(lcu_game_id)
         return type(
             "Result",
             (),
@@ -109,7 +115,12 @@ class FakeCompletionService:
         )()
 
 
-def _build_match() -> Match:
+def _build_match(
+    *,
+    custom_session_id: str = "session-player1",
+    lcu_match_data: dict | None = None,
+    riot_game_id: str | None = None,
+) -> Match:
     players = [f"Player{i}#BR1" for i in range(1, 11)]
     match = Match(
         status="in_progress",
@@ -140,6 +151,16 @@ def _build_match() -> Match:
         participants_data=[{"summonerName": player} for player in players],
     )
     match.id = 77
+    if custom_session_id:
+        match.pick_ban_data["teams"]["blue"]["players"][0]["customSessionId"] = custom_session_id
+        match.pick_ban_data["teams"]["blue"]["players"][0]["metadata"] = {
+            "customSessionId": custom_session_id
+        }
+        match.participants_data[0]["customSessionId"] = custom_session_id
+    if lcu_match_data is not None:
+        match.lcu_match_data = lcu_match_data
+    if riot_game_id is not None:
+        match.riot_game_id = riot_game_id
     return match
 
 
@@ -202,7 +223,12 @@ async def test_consensus_links_match_and_emits_match_linked(monkeypatch) -> None
         completion_service=completion_service,
     )
 
-    result = await service.submit_vote(77, "Player1#BR1", 555)
+    result = await service.submit_vote(
+        77,
+        "Player1#BR1",
+        555,
+        custom_session_id="session-player1",
+    )
 
     assert result.linked is True
     assert result.should_link is True
@@ -221,6 +247,7 @@ async def test_consensus_links_match_and_emits_match_linked(monkeypatch) -> None
             "winner": 1,
             "reported_by": "Player1#BR1",
             "source": "match_vote_consensus",
+            "lcu_match_data": lcu_service.game_details,
             "lcu_game_id": 555,
         }
     ]
@@ -235,6 +262,67 @@ async def test_consensus_links_match_and_emits_match_linked(monkeypatch) -> None
     assert vote_update_payload["totalPlayers"] == 10
     assert vote_update_payload["winnerTeam"] == "blue"
     assert vote_update_payload["votedFor"] == "blue"
+
+
+@pytest.mark.asyncio
+async def test_special_user_weight_six_completes_simulated_match_with_persisted_lcu_data(
+    monkeypatch,
+) -> None:
+    lcu_match_data = {
+        "gameId": 555,
+        "gameMode": "CLASSIC",
+        "gameDuration": 2100,
+        "teams": [
+            {"teamId": 100, "win": "Win"},
+            {"teamId": 200, "win": "Fail"},
+        ],
+    }
+    match = _build_match(lcu_match_data=lcu_match_data, riot_game_id="555")
+    repository = FakeMatchRepository(match)
+    vote_service = MatchVoteService()
+    special_user_service = FakeSpecialUserService(vote_weight=6)
+    lcu_service = FakeLcuService({"gameId": 999})
+    completion_service = FakeCompletionService(repository)
+    emitted_events: list[tuple[str, dict]] = []
+
+    async def fake_publish(event_type: str, payload: dict) -> None:
+        emitted_events.append((event_type, payload))
+
+    monkeypatch.setattr(
+        "app.application.services.match_vote_flow_service.event_bus.publish",
+        fake_publish,
+    )
+
+    service = MatchVoteFlowService(
+        match_repository=repository,
+        vote_service=vote_service,
+        special_user_service=special_user_service,
+        lcu_service=lcu_service,
+        monitoring_service=FakeMonitoringService(),
+        completion_service=completion_service,
+    )
+
+    result = await service.submit_vote(
+        77,
+        "Player1#BR1",
+        555,
+        custom_session_id="session-player1",
+    )
+
+    assert result.vote_weight == 6
+    assert result.vote_result.current_weighted_votes == 6
+    assert result.vote_result.required_votes == 6
+    assert result.vote_result.has_consensus is True
+    assert result.linked is True
+    assert result.should_link is True
+    assert match.status == "completed"
+    assert match.riot_game_id == "555"
+    assert match.detected_by_lcu is True
+    assert match.lcu_match_data == lcu_match_data
+    assert completion_service.calls[0]["lcu_match_data"] == lcu_match_data
+    assert completion_service.calls[0]["lcu_game_id"] == 555
+    assert lcu_service.requested_ids == []
+    assert emitted_events[-1][0] == "match_linked"
 
 
 @pytest.mark.asyncio
@@ -263,7 +351,12 @@ async def test_consensus_without_lcu_data_does_not_enable_should_link(monkeypatc
         completion_service=FakeCompletionService(repository),
     )
 
-    result = await service.submit_vote(77, "Player1#BR1", 999)
+    result = await service.submit_vote(
+        77,
+        "Player1#BR1",
+        999,
+        custom_session_id="session-player1",
+    )
 
     assert result.vote_result.has_consensus is True
     assert result.should_link is False

@@ -128,8 +128,8 @@ class MatchVoteService:
     
     # Pesos de voto
     NORMAL_VOTE_WEIGHT = 1.0
-    SPECIAL_USER_WEIGHT = 5.0
-    SPECIAL_USER_AUTO_LINK_THRESHOLD = 5.0
+    SPECIAL_USER_WEIGHT = 6.0
+    SPECIAL_USER_AUTO_LINK_THRESHOLD = 6.0
     
     def __init__(
         self,

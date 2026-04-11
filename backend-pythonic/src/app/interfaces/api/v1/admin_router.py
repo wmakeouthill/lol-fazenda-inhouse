@@ -211,6 +211,7 @@ async def simulate_last_match(
     lcu_match_data: dict,
     session: AsyncSession = Depends(get_session),
     x_summoner_name: str = Header(..., alias="X-Summoner-Name"),
+    x_custom_session_id: Optional[str] = Header(None, alias="X-Custom-Session-Id"),
     special_user_service: SpecialUserService = Depends(get_special_user_service),
     match_simulation_service: MatchSimulationService = Depends(get_match_simulation_service),
 ):
@@ -224,6 +225,7 @@ async def simulate_last_match(
     simulation_result = await match_simulation_service.simulate_from_lcu_match(
         lcu_match_data,
         requested_by=x_summoner_name,
+        requested_by_custom_session_id=x_custom_session_id,
     )
 
     await session.commit()

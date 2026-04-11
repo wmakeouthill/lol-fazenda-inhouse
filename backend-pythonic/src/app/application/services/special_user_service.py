@@ -50,7 +50,7 @@ class SpecialUserService:
     """
     
     # Peso dos votos de usuários especiais
-    SPECIAL_VOTE_WEIGHT = 5
+    SPECIAL_VOTE_WEIGHT = 6
     NORMAL_VOTE_WEIGHT = 1
     
     def __init__(self, session: Optional[AsyncSession] = None):
@@ -78,7 +78,7 @@ class SpecialUserService:
             summoner_name: Nome do invocador
             
         Returns:
-            Peso do voto (5 para especiais por padrão, 1 para normais)
+            Peso do voto (6 para especiais por padrão, 1 para normais)
         """
         config = await self.get_user_config(summoner_name)
         return config.vote_weight
@@ -127,6 +127,8 @@ class SpecialUserService:
             vote_weight = self.NORMAL_VOTE_WEIGHT
             allow_multiple_votes = False
             max_votes = 1
+        else:
+            vote_weight = max(self.SPECIAL_VOTE_WEIGHT, vote_weight)
 
         return SpecialUserConfig(
             vote_weight=max(1, vote_weight),
