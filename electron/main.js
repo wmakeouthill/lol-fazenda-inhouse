@@ -3169,6 +3169,9 @@ async function handleReconnectCheckEvent(json) {
           headers: {
             "User-Agent": "LoL-Matchmaking-Electron/1.0.0",
             "X-Summoner-Name": currentSummoner,
+            ...(lastKnownCustomSessionId
+              ? { "X-Custom-Session-Id": lastKnownCustomSessionId }
+              : {}),
             ...(process.env.BACKEND_GATEWAY_TOKEN
               ? { Authorization: "Bearer " + process.env.BACKEND_GATEWAY_TOKEN }
               : {}),
@@ -4399,6 +4402,13 @@ ipcMain.handle("gateway:replay-pending-critical-events", async () => {
   return {
     success: true,
     replayed,
+  };
+});
+
+ipcMain.on("session:get-context", (event) => {
+  event.returnValue = {
+    customSessionId: lastKnownCustomSessionId || null,
+    summonerName: lastKnownSummoner || null,
   };
 });
 

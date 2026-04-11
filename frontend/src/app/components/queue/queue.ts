@@ -979,8 +979,8 @@ export class QueueComponent implements OnInit, OnDestroy {
         {
           method: 'GET',
           headers: {
+            ...this.apiService.getAuthenticatedHeaders(),
             'X-Summoner-Name': summonerName,
-            'Content-Type': 'application/json'
           }
         }
       );

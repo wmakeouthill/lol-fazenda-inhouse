@@ -7,13 +7,16 @@ Compatibilidade com Spring Backend.
 
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Header, Query
 from pydantic import BaseModel
 from sqlalchemy import select, func
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.application.services.active_match_payload_builder import (
     build_active_match_payload,
+)
+from app.application.services.session_ownership_service import (
+    is_custom_session_owner,
 )
 from app.domain.entities.queue_player import QueuePlayer
 from app.infrastructure.database.session import get_session
@@ -42,6 +45,7 @@ class CriticalEventAckRequest(BaseModel):
 @router.get("/status")
 async def get_sync_status(
     summonerName: str = Query(..., description="Nome do invocador"),
+    x_custom_session_id: Optional[str] = Header(None, alias="X-Custom-Session-Id"),
     session: AsyncSession = Depends(get_session),
     match_service: MatchService = Depends(get_match_service),
 ) -> dict:
@@ -52,10 +56,17 @@ async def get_sync_status(
     """
     try:
         status = "none"
+        custom_session_id = str(x_custom_session_id or "").strip()
+        if not custom_session_id:
+            return {"status": status}
         
         # Verifica se está em partida ativa (draft ou game)
         current_match = await match_service.get_current_match(summonerName)
-        if current_match:
+        if current_match and is_custom_session_owner(
+            current_match,
+            summonerName,
+            custom_session_id,
+        ):
             raw_status = current_match.status
             if hasattr(raw_status, "value"):
                 match_status = str(raw_status.value).upper()
@@ -81,6 +92,7 @@ async def get_sync_status(
         result = await session.execute(
             select(QueuePlayer).where(
                 func.lower(QueuePlayer.summoner_name) == func.lower(summonerName),
+                QueuePlayer.custom_session_id == custom_session_id,
                 QueuePlayer.active == True,
             )
         )
@@ -98,6 +110,7 @@ async def get_sync_status(
 async def check_sync(
     identifier: Optional[str] = Query(None, description="Identificador do jogador"),
     summonerName: Optional[str] = Query(None, description="Nome do invocador"),
+    x_custom_session_id: Optional[str] = Header(None, alias="X-Custom-Session-Id"),
     session: AsyncSession = Depends(get_session),
     match_service: MatchService = Depends(get_match_service),
 ) -> dict:
@@ -114,6 +127,7 @@ async def check_sync(
     
     return await get_sync_status(
         summonerName=name,
+        x_custom_session_id=x_custom_session_id,
         session=session,
         match_service=match_service,
     )

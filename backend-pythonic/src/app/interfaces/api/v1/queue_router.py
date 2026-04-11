@@ -16,6 +16,9 @@ from app.infrastructure.config.settings import settings
 from app.application.services.active_match_payload_builder import (
     build_active_match_payload,
 )
+from app.application.services.session_ownership_service import (
+    is_custom_session_owner,
+)
 from app.domain.exceptions import DiscordLinkRequiredError
 from app.domain.schemas.queue_schema import (
     JoinQueueRequest,
@@ -46,7 +49,8 @@ logger = logging.getLogger(__name__)
     description="Retorna informações sobre a fila: jogadores, tempo médio, etc.",
 )
 async def get_queue_status(
-    x_summoner_name: Optional[str] = Header(None, alias="X-Summoner-Name"),
+    _x_summoner_name: Optional[str] = Header(None, alias="X-Summoner-Name"),
+    x_custom_session_id: Optional[str] = Header(None, alias="X-Custom-Session-Id"),
     service: QueueService = Depends(get_queue_service),
 ) -> QueueStatusResponse:
     """
@@ -65,11 +69,12 @@ async def get_queue_status(
 
     players_info: list[QueuePlayerInfo] = []
     current_in_queue = False
+    normalized_session_id = str(x_custom_session_id or "").strip()
 
     for index, player in enumerate(state.players, start=1):
         is_current = (
-            x_summoner_name is not None
-            and player.summoner_name.lower() == x_summoner_name.lower()
+            bool(normalized_session_id)
+            and str(player.custom_session_id or "").strip() == normalized_session_id
         )
         current_in_queue = current_in_queue or is_current
 
@@ -319,6 +324,7 @@ async def add_bot_to_queue(
 async def get_my_active_match(
     summoner_name: Optional[str] = Query(None, alias="summonerName"),
     x_summoner_name: Optional[str] = Header(None, alias="X-Summoner-Name"),
+    x_custom_session_id: Optional[str] = Header(None, alias="X-Custom-Session-Id"),
     match_service: MatchService = Depends(get_match_service),
 ):
     """
@@ -328,15 +334,20 @@ async def get_my_active_match(
     Isso evita poluição do console com erros 404.
     """
     player_name = summoner_name or x_summoner_name
+    custom_session_id = str(x_custom_session_id or "").strip()
     if not player_name:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="summonerName é obrigatório",
         )
+    if not custom_session_id:
+        return None
 
     match = await match_service.get_current_match(player_name)
     if not match:
         # Retorna 200 com null (sem poluir console com 404)
+        return None
+    if not is_custom_session_owner(match, player_name, custom_session_id):
         return None
 
     return build_active_match_payload(match)

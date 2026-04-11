@@ -264,15 +264,32 @@ export class ApiService {
     const summonerName = this.currentSummonerService.getSummonerNameForHeader();
     if (summonerName) {
       headers['X-Summoner-Name'] = summonerName;
-      return headers;
-    }
-
-    // ✅ PRIORIDADE 2: Fallback para _currentSummonerName (legado)
-    if (this._currentSummonerName) {
+    } else if (this._currentSummonerName) {
+      // ✅ PRIORIDADE 2: Fallback para _currentSummonerName (legado)
       headers['X-Summoner-Name'] = this._currentSummonerName;
     }
 
+    const customSessionId = this.getCurrentCustomSessionId();
+    if (customSessionId) {
+      headers['X-Custom-Session-Id'] = customSessionId;
+    }
+
     return headers;
+  }
+
+  public getCurrentCustomSessionId(): string | null {
+    if (!this.isElectron()) {
+      return null;
+    }
+
+    try {
+      const sessionContext = (globalThis.window as any).electronAPI?.getSessionContext?.();
+      const customSessionId = String(sessionContext?.customSessionId || '').trim();
+      return customSessionId || null;
+    } catch (error) {
+      console.warn('⚠️ [ApiService] Falha ao obter customSessionId do Electron:', error);
+      return null;
+    }
   }
 
   /**
@@ -814,6 +831,11 @@ export class ApiService {
    * Usado para restaurar estado ao reabrir app
    */
   getMyActiveMatch(summonerName: string): Observable<any> {
+    if (this.isElectron() && !this.getCurrentCustomSessionId()) {
+      console.log('ℹ️ [ApiService] my-active-match ignorado até customSessionId estar disponível');
+      return of(null);
+    }
+
     const params = { summonerName };
     return this.http.get<any>(`${this.baseUrl}/queue/my-active-match`, {
       params,
@@ -1190,6 +1212,11 @@ export class ApiService {
 
   // Check sync status for a given player identifier
   checkSyncStatus(identifier: string): Observable<any> {
+    if (this.isElectron() && !this.getCurrentCustomSessionId()) {
+      console.log('ℹ️ [ApiService] sync/check ignorado até customSessionId estar disponível');
+      return of({ status: 'none' });
+    }
+
     const url = `${this.baseUrl}/sync/check?identifier=${encodeURIComponent(identifier)}`;
     return this.http.get(url, {
       headers: this.getAuthenticatedHeaders()

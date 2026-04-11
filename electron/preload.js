@@ -214,6 +214,8 @@ const electronAPI = {
     ipcRenderer.invoke("gateway:ack-critical-event", ackData),
   replayPendingCriticalEvents: () =>
     ipcRenderer.invoke("gateway:replay-pending-critical-events"),
+  getSessionContext: () =>
+    ipcRenderer.sendSync("session:get-context"),
   requestDraftState: (draftData) =>
     ipcRenderer.invoke("gateway:request-draft-state", draftData),
   lcu: {
