@@ -2382,6 +2382,26 @@ export class ApiService {
   }
 
   /**
+   * Garante que o jogador esteja na lista de special users.
+   */
+  ensureSpecialUser(summonerName: string): Observable<boolean> {
+    return this.checkSpecialUserStatus(summonerName).pipe(
+      switchMap((isSpecial) => {
+        if (isSpecial) return of(true);
+        return this.http.post(`${this.baseUrl}/admin/special-user/${encodeURIComponent(summonerName)}`, {}, {
+          headers: this.getAuthenticatedHeaders()
+        }).pipe(
+          map(() => true),
+          catchError((error: HttpErrorResponse) => {
+            console.error('❌ [API] Erro ao adicionar special user:', error);
+            return of(false);
+          })
+        );
+      })
+    );
+  }
+
+  /**
    * Obter configuração de special user
    */
   getSpecialUserConfig(summonerName: string): Observable<any> {

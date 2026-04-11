@@ -166,6 +166,33 @@ async def update_special_user_config(
     )
     return config.to_dict()
 
+@router.post("/special-user/{summoner_name}")
+async def add_special_user(
+    summoner_name: str,
+    special_user_service: SpecialUserService = Depends(get_special_user_service),
+):
+    """Adiciona um usuário à lista de special users."""
+    added = await special_user_service.add_special_user(summoner_name)
+    return {
+        "success": True,
+        "summonerName": summoner_name,
+        "added": added,
+    }
+
+
+@router.delete("/special-user/{summoner_name}")
+async def remove_special_user(
+    summoner_name: str,
+    special_user_service: SpecialUserService = Depends(get_special_user_service),
+):
+    """Remove um usuário da lista de special users."""
+    removed = await special_user_service.remove_special_user(summoner_name)
+    return {
+        "success": True,
+        "summonerName": summoner_name,
+        "removed": removed,
+    }
+
 @router.post("/add-bot")
 async def add_bot_to_queue(
     queue_service: QueueService = Depends(get_queue_service),

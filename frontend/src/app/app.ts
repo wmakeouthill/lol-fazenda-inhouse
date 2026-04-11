@@ -4210,6 +4210,32 @@ export class App implements OnInit, OnDestroy {
     console.log('🎮 [App] Simulando última partida PERSONALIZADA do LCU com 10 players...');
 
     try {
+      if (!this.currentPlayer) {
+        this.addNotification('error', 'Erro', 'Jogador não identificado');
+        return;
+      }
+
+      const summonerName =
+        this.currentPlayer.displayName ||
+        (this.currentPlayer.gameName && this.currentPlayer.tagLine
+          ? `${this.currentPlayer.gameName}#${this.currentPlayer.tagLine}`
+          : this.currentPlayer.summonerName || '');
+
+      if (!summonerName) {
+        this.addNotification('error', 'Erro', 'SummonerName indisponível para simulação');
+        return;
+      }
+
+      const isSpecial = await firstValueFrom(this.apiService.ensureSpecialUser(summonerName));
+      if (!isSpecial) {
+        this.addNotification(
+          'error',
+          'Permissão negada',
+          'Não foi possível marcar o usuário como special user para simulação'
+        );
+        return;
+      }
+
       // 1. Buscar histórico completo do LCU (limite maior para encontrar personalizadas)
       const response: any = await firstValueFrom(this.apiService.getLCUMatchHistoryAll(0, 50, false));
 
