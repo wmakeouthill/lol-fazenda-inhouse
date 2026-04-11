@@ -1456,6 +1456,18 @@ export class ApiService {
       );
   }
 
+  // Vincula automaticamente conta Discord ↔ LoL usando o ID do bot + summoner do LCU
+  postDiscordAutoLink(discordId: string, discordUsername: string, summonerName: string): Observable<any> {
+    const params = new URLSearchParams({
+      discord_id: discordId,
+      discord_username: discordUsername,
+      summoner_name: summonerName,
+    });
+    return this.http.post(`${this.baseUrl}/discord/auto-link?${params.toString()}`, null, {
+      headers: this.getAuthenticatedHeaders()
+    }).pipe(catchError(this.handleError));
+  }
+
   // Método para registrar comandos slash do Discord
   registerDiscordCommands(): Observable<any> {
     return this.http.post(`${this.baseUrl}/discord/register-commands`, {}, {

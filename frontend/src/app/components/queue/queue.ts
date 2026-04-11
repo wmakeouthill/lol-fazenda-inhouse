@@ -877,9 +877,36 @@ export class QueueComponent implements OnInit, OnDestroy {
     return '[Vinculado]';
   }
 
-  // Métodos simplificados - backend gerencia convites e vinculação
+  // Vincula conta Discord ↔ LoL diretamente via API
+  // O discord_id vem do bot (usuário já identificado no canal de voz),
+  // e o summonerName vem do LCU detectado no Electron.
   inviteToLink(user: any): void {
-    console.log('🔗 [Queue] Use !vincular no Discord:', user.username);
+    const player = this.currentPlayer();
+    if (!player?.displayName) {
+      alert('Abra o League of Legends e faça login para vincular sua conta.');
+      return;
+    }
+
+    const discordId: string = user?.id;
+    const discordUsername: string = user?.displayName || user?.username || discordId;
+
+    if (!discordId) {
+      alert('Não foi possível identificar o usuário Discord. Tente novamente.');
+      return;
+    }
+
+    this.apiService.postDiscordAutoLink(discordId, discordUsername, player.displayName)
+      .subscribe({
+        next: (_result: any) => {
+          // Recarregar lista de usuários Discord para refletir o novo vínculo
+          this.discordService.requestDiscordUsers();
+        },
+        error: (err: any) => {
+          const detail = err?.error?.detail || err?.message || 'Erro desconhecido';
+          console.error('[vincular] Falhou:', detail);
+          alert(`Erro ao vincular: ${detail}`);
+        }
+      });
   }
 
   inviteToQueue(user: any): void {

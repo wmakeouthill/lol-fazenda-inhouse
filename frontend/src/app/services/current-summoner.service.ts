@@ -43,7 +43,7 @@ export class CurrentSummonerService {
     getSummonerNameForHeader(): string | null {
         const summoner = this.summonerSubject.value;
         if (!summoner) {
-            console.warn('[CurrentSummonerService] No summoner set');
+            console.debug('[CurrentSummonerService] No summoner set');
             return null;
         }
 
@@ -57,7 +57,7 @@ export class CurrentSummonerService {
             return summoner.summonerName;
         }
 
-        console.warn('[CurrentSummonerService] Summoner has no valid name');
+        console.debug('[CurrentSummonerService] Summoner has no valid name');
         return null;
     }
 

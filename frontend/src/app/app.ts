@@ -3807,7 +3807,7 @@ export class App implements OnInit, OnDestroy {
     // ✅ DESABILITADO: Polling HTTP causando oscilação no status do LCU
     // O WebSocket já envia atualizações de status via 'lcu_connection_registered' e outros eventos
     // Manter polling causa race conditions e sobrescreve dados do WebSocket
-    console.warn('⚠️ [App] LCU polling desabilitado - usando apenas WebSocket para status');
+    console.debug('[App] LCU polling desabilitado - usando apenas WebSocket para status');
     return;
 
     /* CÓDIGO DESABILITADO - Causando oscilação no status do LCU
