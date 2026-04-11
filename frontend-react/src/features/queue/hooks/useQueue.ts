@@ -5,6 +5,7 @@ import { useState, useCallback, useEffect, useMemo } from 'react';
 import { useQueueStore } from '@/stores/queue.store';
 import { useAuthStore } from '@/stores/auth.store';
 import { useDiscord } from '@/shared/hooks/useDiscord';
+import { api } from '@/shared/services/api';
 import type { QueuePreferences } from '@/shared/types';
 
 export function useQueue() {
@@ -226,39 +227,46 @@ export function useQueue() {
         }
     }, [isRefreshing]);
 
-    const inviteToLink = useCallback(async (_user: any) => {
-        const electronAPI = (window as any).electronAPI;
-        if (!electronAPI?.discordAutoLink) {
-            // Fora do Electron (browser): instrui o usuário
-            alert('Use o comando /vincular no Discord para vincular sua conta.');
+    const inviteToLink = useCallback(async (user: any) => {
+        // Precisamos do summoner logado no LoL para criar o vínculo
+        if (!currentPlayer?.displayName) {
+            alert('Abra o League of Legends e faça login para vincular sua conta.');
             return;
         }
 
-        const result = await electronAPI.discordAutoLink();
+        // O discord_id já está disponível no objeto `user` que vem do canal de voz (via bot).
+        // Usamos ele diretamente — sem precisar de Discord IPC nem Electron.
+        const discordId = user?.id;
+        const discordUsername = user?.displayName || user?.username || discordId;
 
-        if (result?.success) {
-            if (result.action === 'unchanged') {
-                // Já estava vinculado — só atualiza a lista
+        if (!discordId) {
+            alert('Não foi possível identificar o usuário Discord. Tente novamente.');
+            return;
+        }
+
+        try {
+            const response = await api.post('/discord/auto-link', null, {
+                params: {
+                    discord_id: discordId,
+                    discord_username: discordUsername,
+                    summoner_name: currentPlayer.displayName,
+                },
+            });
+
+            const action = response.data?.action;
+            if (action === 'unchanged') {
+                // Já estava vinculado — garante que a lista reflita o estado atual
             }
             // Recarrega os dados do Discord para refletir o novo vínculo
             try {
                 await refreshDiscordData();
             } catch (_) { /* não crítico */ }
-        } else {
-            const msg = result?.error || 'Erro desconhecido';
-            console.warn('[vincular] Auto-link falhou:', msg);
-            // Se Discord IPC não está disponível, orienta o usuário
-            if (msg.includes('DISCORD_CLIENT_ID')) {
-                alert('Configure DISCORD_CLIENT_ID no ambiente do Electron para vincular automaticamente.');
-            } else if (msg.includes('Discord não encontrado')) {
-                alert('Abra o Discord e tente novamente.');
-            } else if (msg.includes('League of Legends')) {
-                alert('Abra o League of Legends e tente novamente.');
-            } else {
-                alert(`Erro ao vincular: ${msg}`);
-            }
+        } catch (error: any) {
+            console.error('[vincular] Falhou ao vincular via API:', error);
+            const detail = error?.response?.data?.detail || error?.message || 'Erro desconhecido';
+            alert(`Erro ao vincular: ${detail}`);
         }
-    }, [refreshDiscordData]);
+    }, [currentPlayer, refreshDiscordData]);
 
     // Handlers
     const handleJoinClick = useCallback(() => {
