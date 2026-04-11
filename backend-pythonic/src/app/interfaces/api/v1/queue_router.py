@@ -224,6 +224,7 @@ async def leave_queue(
     response: Response,
     x_summoner_name: str = Header(..., alias="X-Summoner-Name"),
     idempotency_key: str = Header(..., alias="Idempotency-Key"),
+    x_custom_session_id: Optional[str] = Header(None, alias="X-Custom-Session-Id"),
     service: QueueService = Depends(get_queue_service),
     idempotency_service: IdempotencyService = Depends(get_idempotency_service),
 ) -> dict:
@@ -254,7 +255,7 @@ async def leave_queue(
             response.status_code = idempotency_result.response_status
         return idempotency_result.response_body
 
-    await service.leave_queue(x_summoner_name)
+    await service.leave_queue(x_summoner_name, custom_session_id=x_custom_session_id)
     result_payload = {
         "success": True,
         "message": f"Jogador {x_summoner_name} removido da fila",

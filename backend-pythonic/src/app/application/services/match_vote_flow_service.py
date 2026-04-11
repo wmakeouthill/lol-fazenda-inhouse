@@ -18,6 +18,7 @@ import logging
 from app.application.services.game_monitoring_service import GameMonitoringService
 from app.application.services.match_completion_service import MatchCompletionService
 from app.application.services.match_vote_service import MatchVoteService, VoteResult
+from app.application.services.session_ownership_service import is_custom_session_owner
 from app.application.services.special_user_service import SpecialUserService
 from app.domain.entities.match import Match
 from app.domain.exceptions import LcuConnectionError, MatchNotFoundError, PlayerNotInMatchError, ValidationError
@@ -80,6 +81,7 @@ class MatchVoteFlowService:
         match_id: int,
         summoner_name: str,
         lcu_game_id: int,
+        custom_session_id: Optional[str] = None,
     ) -> MatchVoteFlowResult:
         """Processa voto e tenta vincular automaticamente quando houver consenso."""
         match = await self._match_repository.get_by_id(match_id)
@@ -88,6 +90,21 @@ class MatchVoteFlowService:
 
         voter_name = self._resolve_match_player(match, summoner_name)
         if voter_name is None:
+            raise PlayerNotInMatchError(summoner_name, match_id)
+
+        # Valida que a sessao Electron pertence ao jogador que esta votando.
+        # Bots nao votam via REST, entao a ausencia de session_id e sempre
+        # rejeitada (voto e acao de jogador real).
+        normalized_session = str(custom_session_id or "").strip()
+        if not normalized_session or not is_custom_session_owner(
+            match, voter_name, normalized_session
+        ):
+            logger.warning(
+                "[MatchVoteFlow] Session ownership falhou: match=%s voter=%s session=%s",
+                match_id,
+                voter_name,
+                "<vazio>" if not normalized_session else "<mismatch>",
+            )
             raise PlayerNotInMatchError(summoner_name, match_id)
 
         if await self._vote_service.get_session(match_id) is None:

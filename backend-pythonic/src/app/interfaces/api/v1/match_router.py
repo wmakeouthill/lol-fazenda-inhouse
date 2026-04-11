@@ -179,6 +179,7 @@ async def cancel_match_delete(
 async def vote_match_result_v2(
     match_id: int,
     vote: MatchVoteCreate,
+    x_custom_session_id: Optional[str] = Header(None, alias="X-Custom-Session-Id"),
     vote_flow_service: MatchVoteFlowService = Depends(get_match_vote_flow_service),
 ):
     """Registra voto de vinculacao com partida do LCU."""
@@ -187,6 +188,7 @@ async def vote_match_result_v2(
             match_id=match_id,
             summoner_name=vote.summoner_name,
             lcu_game_id=vote.lcu_game_id,
+            custom_session_id=x_custom_session_id,
         )
     except MatchNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
@@ -216,10 +218,16 @@ async def vote_match_result_v2(
 async def vote_match_result(
     match_id: int,
     vote: MatchVoteCreate,
+    x_custom_session_id: Optional[str] = Header(None, alias="X-Custom-Session-Id"),
     vote_flow_service: MatchVoteFlowService = Depends(get_match_vote_flow_service),
 ):
     """Registra voto de vinculação com partida do LCU."""
-    return await vote_match_result_v2(match_id, vote, vote_flow_service)
+    return await vote_match_result_v2(
+        match_id=match_id,
+        vote=vote,
+        x_custom_session_id=x_custom_session_id,
+        vote_flow_service=vote_flow_service,
+    )
 
     match = await match_repo.get_by_id(match_id)
     if not match:
