@@ -1,0 +1,41 @@
+# =============================================================================
+# Dockerfile PRODUCAO - Backend Python/FastAPI
+# Multi-stage: poetry exporta requirements no builder, pip instala no venv
+# Imagem final: sem poetry, sem cache, ~150MB
+# =============================================================================
+
+# --- Stage 1: builder ---
+FROM python:3.12-slim AS builder
+
+WORKDIR /app
+
+RUN pip install --no-cache-dir poetry==1.8.0
+
+COPY pyproject.toml poetry.lock* ./
+
+# Cria o venv explicitamente e instala via pip (mais confiavel que poetry install)
+RUN python -m venv /app/.venv && \
+    poetry export --only main --without-hashes -f requirements.txt -o /tmp/requirements.txt && \
+    /app/.venv/bin/pip install --no-cache-dir -r /tmp/requirements.txt
+
+# --- Stage 2: runtime ---
+FROM python:3.12-slim
+
+WORKDIR /app
+
+ENV PYTHONPATH=/app/src \
+    PATH="/app/.venv/bin:$PATH"
+
+# Apenas o venv pronto (sem poetry, sem pip cache)
+COPY --from=builder /app/.venv /app/.venv
+
+# Codigo-fonte
+COPY . .
+
+COPY scripts/entrypoint.prod.sh /entrypoint.sh
+RUN chmod +x /entrypoint.sh
+
+EXPOSE 8080
+EXPOSE 50052
+
+ENTRYPOINT ["/entrypoint.sh"]

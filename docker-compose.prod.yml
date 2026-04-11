@@ -1,0 +1,76 @@
+version: "3.8"
+
+# =============================================================================
+# Docker Compose para PRODUCAO
+# Usado na VPS - sem volumes de codigo, sem hot-reload
+#
+# Variaveis obrigatorias em .env.prod:
+#   POSTGRES_USER, POSTGRES_PASSWORD, POSTGRES_DB, SECRET_KEY
+# =============================================================================
+
+services:
+  # ========================================
+  # Banco de Dados PostgreSQL
+  # ========================================
+  postgres:
+    image: postgres:16-alpine
+    container_name: lol-postgres-prod
+    env_file: .env.prod
+    volumes:
+      - postgres_prod_data:/var/lib/postgresql/data
+    networks:
+      - lol-prod-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres}"]
+      timeout: 20s
+      retries: 10
+      interval: 5s
+    restart: unless-stopped
+
+  # ========================================
+  # Backend Python/FastAPI
+  # ========================================
+  backend-python:
+    image: lol-backend:latest
+    container_name: lol-backend-prod
+    env_file: .env.prod
+    environment:
+      DEBUG: "false"
+      ENVIRONMENT: production
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-lol_matchmaking}
+    ports:
+      - "8080:8080"
+      - "50052:50052"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - lol-prod-network
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    restart: unless-stopped
+
+  # ========================================
+  # Frontend Angular (nginx)
+  # ========================================
+  frontend:
+    image: lol-frontend:latest
+    container_name: lol-frontend-prod
+    ports:
+      - "80:80"
+    depends_on:
+      - backend-python
+    networks:
+      - lol-prod-network
+    restart: unless-stopped
+
+# ========================================
+# Volumes e Rede
+# ========================================
+volumes:
+  postgres_prod_data:
+    driver: local
+
+networks:
+  lol-prod-network:
+    driver: bridge

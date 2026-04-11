@@ -7,11 +7,41 @@
     "start": "electron .",
     "dev": "electron . --dev",
     "electron:angular": "cross-env ELECTRON_FRONTEND_URL=http://localhost:4200 ELECTRON_FRONTEND_NAME=Angular ELECTRON_DEV=1 electron . --dev",
-    "electron:react": "cross-env ELECTRON_FRONTEND_URL=http://localhost:3000 ELECTRON_FRONTEND_NAME=React ELECTRON_DEV=1 electron . --dev"
+    "electron:react": "cross-env ELECTRON_FRONTEND_URL=http://localhost:3000 ELECTRON_FRONTEND_NAME=React ELECTRON_DEV=1 electron . --dev",
+    "build:win": "electron-builder --win --x64"
+  },
+  "build": {
+    "appId": "com.lol.fazenda-inhouse",
+    "productName": "LoL Fazenda Inhouse",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "src/**/*",
+      "protos/**/*",
+      "node_modules/**/*"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "installerLanguages": ["pt_BR"],
+      "language": "1046"
+    }
   },
   "devDependencies": {
     "cross-env": "^7.0.3",
     "electron": "^28.0.0",
+    "electron-builder": "^24.13.3",
     "ws": "^8.14.2"
   },
   "dependencies": {

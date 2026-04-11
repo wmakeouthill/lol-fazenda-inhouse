@@ -214,7 +214,7 @@ function createWindow(frontendUrl, isDev) {
 
 // ✅ Função para obter URL do frontend das variáveis de ambiente
 function getFrontendUrl() {
-  const HARDCODED_FRONTEND_URL = "http://localhost:4200";
+  const HARDCODED_FRONTEND_URL = "http://204.216.170.224";
 
   // Se ELECTRON_FRONTEND_URL está definida, usar ela
   const raw =
@@ -232,7 +232,7 @@ function getFrontendUrl() {
 
 // ✅ Função para obter URL do backend das variáveis de ambiente
 async function pickBackendUrl() {
-  const HARDCODED_BACKEND_URL = "http://localhost:8080";
+  const HARDCODED_BACKEND_URL = "http://204.216.170.224:8080";
 
   // Se ELECTRON_BACKEND_URL ou BACKEND_URL está definida, usar ela
   const raw =
