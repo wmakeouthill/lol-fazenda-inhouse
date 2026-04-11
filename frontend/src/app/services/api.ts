@@ -324,7 +324,12 @@ export class ApiService {
       return browserUrl;
     } catch (error) {
       console.error('❌ [ApiService] Error detecting base URL, using fallback:', error);
-      return 'http://localhost:8080/api'; // Fallback seguro
+      const location = globalThis.window.location;
+      const host = location.hostname;
+      const isLocalHost = host === 'localhost' || host === '127.0.0.1';
+      return isLocalHost
+        ? 'http://localhost:8080/api'
+        : `${location.protocol}//${location.host}/api`;
     }
   }
 
@@ -354,7 +359,7 @@ export class ApiService {
       globalThis.window.location.hostname !== 'localhost' &&
       globalThis.window.location.hostname !== '127.0.0.1') {
       console.log('🔧 [Electron] Hostname específico detectado:', globalThis.window.location.hostname);
-      return `http://${globalThis.window.location.hostname}:8080/api`;
+      return `${globalThis.window.location.protocol}//${globalThis.window.location.host}/api`;
     }
 
     // ✅ PADRÃO: SEMPRE localhost com /api para Electron
@@ -364,6 +369,7 @@ export class ApiService {
 
   private getBrowserBaseUrl(): string {
     const host = globalThis.window.location.hostname;
+    const hostWithPort = globalThis.window.location.host;
     const protocol = globalThis.window.location.protocol === 'https:' ? 'https' : 'http';
 
     // ✅ Detectar se está rodando no Cloud Run ou em produção
@@ -382,6 +388,11 @@ export class ApiService {
     const port = globalThis.window.location.port || '';
     const isLocalHost = host === 'localhost' || host === '127.0.0.1';
     const devFrontendPorts = new Set(['4200', '3000', '5173', '5174', '8081']);
+
+    if (!isLocalHost && host && host !== 'null') {
+      console.log('🌐 [Browser] Host remoto detectado - usando mesmo origin com proxy /api');
+      return `${protocol}://${hostWithPort}/api`;
+    }
 
     // ✅ CORREÇÃO: Frontend em porta de dev deve apontar para backend 8080
     if (isLocalHost && (devFrontendPorts.has(port) || port === '')) {

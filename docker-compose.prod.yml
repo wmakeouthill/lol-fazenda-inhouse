@@ -37,7 +37,8 @@ services:
     environment:
       DEBUG: "false"
       ENVIRONMENT: production
-      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-lol_matchmaking}
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
     ports:
       - "8080:8080"
       - "50052:50052"

@@ -40,7 +40,12 @@ EOF
 
 echo ""
 echo "Aplicando migrations..."
-python -m alembic upgrade head && echo "Migrations OK!" || echo "Aviso: migration retornou erro (pode ja estar atualizado)"
+if python -m alembic upgrade head; then
+    echo "Migrations OK!"
+else
+    echo "ERRO: migration falhou, abortando startup."
+    exit 1
+fi
 
 echo ""
 echo "Iniciando uvicorn..."

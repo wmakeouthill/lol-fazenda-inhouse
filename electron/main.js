@@ -74,6 +74,8 @@ let FRONTEND_LOG_FILE = path.join(__dirname, "..", "frontend.log");
 let cachedInstallationIdentity = null;
 let cachedProcessSessionId = null;
 const INSTALLATION_ID_FILE_NAME = "installation-id.json";
+let lastLoggedLockfilePath = null;
+let lastMissingLockfileLogAt = 0;
 
 function logInternalError(context, error) {
   console.warn(`[electron] ${context}`, error);
@@ -236,7 +238,7 @@ function getFrontendUrl() {
 
 // ✅ Função para obter URL do backend das variáveis de ambiente
 async function pickBackendUrl() {
-  const HARDCODED_BACKEND_URL = "http://204.216.170.224:8080";
+  const HARDCODED_BACKEND_URL = "http://204.216.170.224";
 
   // Se ELECTRON_BACKEND_URL ou BACKEND_URL está definida, usar ela
   const raw =
@@ -1732,6 +1734,30 @@ function postConfigToBackend(backendBase, cfg) {
   }
 }
 
+function shouldPushLcuConfigToBackend(backendBase) {
+  const forcedValue = String(
+    process.env?.ELECTRON_FORCE_LCU_CONFIG_PUSH || ""
+  ).trim().toLowerCase();
+  if (forcedValue === "1" || forcedValue === "true") {
+    return true;
+  }
+
+  try {
+    const parsed = new URL(String(backendBase || ""));
+    return (
+      parsed.hostname === "127.0.0.1" ||
+      parsed.hostname === "localhost" ||
+      parsed.hostname === "::1"
+    );
+  } catch (error) {
+    safeLog("⚠️ [Electron] Backend URL inválida para push legado de LCU:", {
+      backendBase,
+      error: String(error),
+    });
+    return false;
+  }
+}
+
 function startLockfileWatcher(backendBase) {
   const candidates = [
     "C:/Riot Games/League of Legends/lockfile",
@@ -1754,6 +1780,7 @@ function startLockfileWatcher(backendBase) {
   ];
 
   let lastSeen = "";
+  let loggedLegacyPushSkip = false;
 
   // handle single candidate path: return true if the path exists (so we should stop searching)
   function handleCandidate(p) {
@@ -1766,7 +1793,15 @@ function startLockfileWatcher(backendBase) {
         const parsed = parseLockfileContent(content);
         if (parsed) {
           safeLog("lockfile parsed", parsed);
-          postConfigToBackend(backendBase, parsed);
+          if (shouldPushLcuConfigToBackend(backendBase)) {
+            postConfigToBackend(backendBase, parsed);
+          } else if (!loggedLegacyPushSkip) {
+            loggedLegacyPushSkip = true;
+            safeLog(
+              "ℹ️ [Electron] Push legado /api/lcu/configure ignorado para backend não local",
+              backendBase
+            );
+          }
 
           // ✅ REIDENTIFICAÇÃO PROATIVA: Lockfile detectado pela primeira vez
           safeLog(
@@ -2395,8 +2430,21 @@ function initializeProactiveMonitoring() {
     if (lockfileInfo) {
       performLcuRequest("GET", "/lol-summoner/v1/current-summoner")
         .then((summoner) => {
+          const fullName =
+            summoner?.gameName && summoner?.tagLine
+              ? `${summoner.gameName}#${summoner.tagLine}`
+              : summoner?.displayName || summoner?.internalName || "";
+
+          if (!fullName) {
+            proactiveMonitoringEnabled = false;
+            safeLog(
+              "⚠️ [Player-Sessions] [ELECTRON] Monitoramento proativo não iniciado: summoner ainda indisponível no LCU"
+            );
+            return;
+          }
+
           currentSummonerInfo = {
-            summonerName: summoner.displayName,
+            summonerName: fullName,
             gameName: summoner.gameName,
             tagLine: summoner.tagLine,
             puuid: summoner.puuid,
@@ -2405,7 +2453,7 @@ function initializeProactiveMonitoring() {
 
           safeLog(
             "🔗 [Player-Sessions] [ELECTRON] Monitoramento proativo ativo para: " +
-            currentSummonerInfo.summonerName
+            fullName
           );
           proactiveMonitoringEnabled = true;
         })
@@ -5313,7 +5361,10 @@ function readLockfileInfo() {
         const content = fs.readFileSync(p, "utf8");
         const parsed = parseLockfileContent(content);
         if (parsed) {
-          safeLog("✅ [Electron] Lockfile encontrado em:", p);
+          if (lastLoggedLockfilePath !== p) {
+            safeLog("✅ [Electron] Lockfile encontrado em:", p);
+            lastLoggedLockfilePath = p;
+          }
           return {
             host: "127.0.0.1",
             port: parsed.port,
@@ -5326,10 +5377,14 @@ function readLockfileInfo() {
       safeLog("readLockfileInfo error", String(err));
     }
   }
-  safeLog(
-    "⚠️ [Electron] Nenhum lockfile encontrado nos candidatos:",
-    lockfileCandidates
-  );
+  lastLoggedLockfilePath = null;
+  if (Date.now() - lastMissingLockfileLogAt > 30000) {
+    lastMissingLockfileLogAt = Date.now();
+    safeLog(
+      "⚠️ [Electron] Nenhum lockfile encontrado nos candidatos:",
+      lockfileCandidates
+    );
+  }
   return null;
 }
 

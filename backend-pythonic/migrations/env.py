@@ -19,7 +19,11 @@ from sqlalchemy.ext.asyncio import async_engine_from_config
 from alembic import context
 
 # Importar settings e base
-from app.infrastructure.config.settings import settings
+from app.infrastructure.config.settings import (
+    build_alembic_database_url,
+    build_sync_database_url,
+    settings,
+)
 from app.infrastructure.database.base import Base
 
 # Importar TODAS as entidades para auto-geração funcionar
@@ -51,7 +55,10 @@ if config.config_file_name is not None:
 target_metadata = Base.metadata
 
 # Sobrescrever URL do banco com settings
-config.set_main_option(SQLALCHEMY_URL_KEY, settings.DATABASE_URL.replace("+asyncpg", ""))
+config.set_main_option(
+    SQLALCHEMY_URL_KEY,
+    build_alembic_database_url(settings.DATABASE_URL),
+)
 
 
 def run_migrations_offline() -> None:
@@ -99,7 +106,7 @@ async def run_async_migrations() -> None:
     Cria engine assíncrono e executa migrations.
     """
     # Converter URL para sync para migrations (Alembic não suporta asyncpg diretamente)
-    sync_url = settings.DATABASE_URL.replace("postgresql+asyncpg", "postgresql+psycopg2")
+    sync_url = build_sync_database_url(settings.DATABASE_URL)
     
     configuration = config.get_section(config.config_ini_section, {})
     configuration[SQLALCHEMY_URL_KEY] = sync_url
@@ -123,7 +130,7 @@ def run_migrations_online() -> None:
     Conecta ao banco e executa migrations.
     """
     # Para migrations online com async, usar psycopg2 (sync)
-    sync_url = settings.DATABASE_URL.replace("postgresql+asyncpg", "postgresql+psycopg2")
+    sync_url = build_sync_database_url(settings.DATABASE_URL)
     
     from sqlalchemy import create_engine
     

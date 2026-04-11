@@ -8,9 +8,42 @@ Carrega variáveis de ambiente do arquivo .env.
 import json
 from functools import lru_cache
 from typing import Any
+from urllib.parse import quote
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+def build_postgres_database_url(
+    *,
+    user: str,
+    password: str,
+    host: str,
+    port: int,
+    database: str,
+) -> str:
+    safe_user = quote(str(user or "").strip(), safe="")
+    safe_password = quote(str(password or "").strip(), safe="")
+    safe_database = quote(str(database or "").strip(), safe="")
+    normalized_host = str(host or "").strip() or "localhost"
+    normalized_port = int(port or 5432)
+    return (
+        f"postgresql+asyncpg://{safe_user}:{safe_password}"
+        f"@{normalized_host}:{normalized_port}/{safe_database}"
+    )
+
+
+def build_sync_database_url(database_url: str) -> str:
+    normalized_database_url = str(database_url or "").strip()
+    return normalized_database_url.replace(
+        "postgresql+asyncpg",
+        "postgresql+psycopg2",
+    )
+
+
+def build_alembic_database_url(database_url: str) -> str:
+    sync_database_url = build_sync_database_url(database_url)
+    return sync_database_url.replace("%", "%%")
 
 
 class Settings(BaseSettings):
@@ -41,9 +74,29 @@ class Settings(BaseSettings):
     WORKERS: int = 1
     
     # === Database ===
+    POSTGRES_HOST: str = Field(
+        default="localhost",
+        description="Host do PostgreSQL",
+    )
+    POSTGRES_PORT: int = Field(
+        default=5432,
+        description="Porta do PostgreSQL",
+    )
+    POSTGRES_USER: str = Field(
+        default="postgres",
+        description="Usuário do PostgreSQL",
+    )
+    POSTGRES_PASSWORD: str = Field(
+        default="postgres",
+        description="Senha do PostgreSQL",
+    )
+    POSTGRES_DB: str = Field(
+        default="lol_matchmaking",
+        description="Banco do PostgreSQL",
+    )
     DATABASE_URL: str = Field(
-        default="postgresql+asyncpg://postgres:postgres@localhost:5432/lol_matchmaking",
-        description="URL de conexão com PostgreSQL (async)"
+        default="",
+        description="URL de conexão com PostgreSQL (async). Se vazia, é montada a partir de POSTGRES_*",
     )
     DATABASE_ECHO: bool = False
     DATABASE_POOL_SIZE: int = 5
@@ -138,6 +191,22 @@ class Settings(BaseSettings):
         if v.upper() not in allowed:
             raise ValueError(f"LOG_LEVEL deve ser um de: {allowed}")
         return v.upper()
+
+    @model_validator(mode="after")
+    def populate_database_url(self) -> "Settings":
+        """Monta DATABASE_URL a partir de POSTGRES_* quando não vier definida."""
+        database_url = str(self.DATABASE_URL or "").strip()
+        if database_url:
+            return self
+
+        self.DATABASE_URL = build_postgres_database_url(
+            user=self.POSTGRES_USER,
+            password=self.POSTGRES_PASSWORD,
+            host=self.POSTGRES_HOST,
+            port=self.POSTGRES_PORT,
+            database=self.POSTGRES_DB,
+        )
+        return self
 
 
 @lru_cache

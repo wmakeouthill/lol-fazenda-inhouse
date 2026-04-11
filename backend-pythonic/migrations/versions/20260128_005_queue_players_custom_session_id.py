@@ -1,6 +1,6 @@
 """Add custom session id to queue players
 
-Revision ID: 010_queue_players_custom_session_id
+Revision ID: 010_queue_players_session_id
 Revises: 009_draft_actions
 Create Date: 2026-01-28
 """
@@ -11,7 +11,7 @@ import sqlalchemy as sa
 
 
 # revision identifiers, used by Alembic.
-revision: str = "010_queue_players_custom_session_id"
+revision: str = "010_queue_players_session_id"
 down_revision: Union[str, None] = "009_draft_actions"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
