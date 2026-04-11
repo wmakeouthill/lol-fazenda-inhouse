@@ -105,6 +105,7 @@ async def get_draft_state(
 async def pick_champion(
     match_id: int,
     action: DraftAction,
+    x_custom_session_id: Optional[str] = Header(None, alias="X-Custom-Session-Id"),
     service: DraftService = Depends(get_draft_service),
 ):
     """Seleciona um campeão no draft."""
@@ -117,6 +118,7 @@ async def pick_champion(
         summoner_name=action.summoner_name,
         champion_id=action.champion_id,
         champion_name=action.champion_name,
+        custom_session_id=x_custom_session_id,
     )
 
 
@@ -124,6 +126,7 @@ async def pick_champion(
 async def ban_champion(
     match_id: int,
     action: DraftAction,
+    x_custom_session_id: Optional[str] = Header(None, alias="X-Custom-Session-Id"),
     service: DraftService = Depends(get_draft_service),
 ):
     """Bane um campeão no draft."""
@@ -136,6 +139,7 @@ async def ban_champion(
         summoner_name=action.summoner_name,
         champion_id=action.champion_id,
         champion_name=action.champion_name,
+        custom_session_id=x_custom_session_id,
     )
 
 
@@ -226,6 +230,7 @@ async def change_pick(
     payload: ChangePickRequest,
     response: Response,
     idempotency_key: str = Header(..., alias="Idempotency-Key"),
+    x_custom_session_id: Optional[str] = Header(None, alias="X-Custom-Session-Id"),
     service: DraftService = Depends(get_draft_service),
     idempotency_service: IdempotencyService = Depends(get_idempotency_service),
 ):
@@ -267,6 +272,7 @@ async def change_pick(
             match_id=match_id,
             summoner_name=payload.playerId,
             champion_id=payload.championId,
+            custom_session_id=x_custom_session_id,
         )
     except Exception as exc:
         logger.error(

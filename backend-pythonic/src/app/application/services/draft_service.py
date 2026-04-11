@@ -29,7 +29,10 @@ from app.domain.exceptions import (
     ChampionNotAvailableError,
     NotYourTurnError,
     DraftAlreadyCompleteError,
+    MatchNotFoundError,
+    PlayerNotInMatchError,
 )
+from app.application.services.session_ownership_service import is_custom_session_owner
 from app.infrastructure.cache.state_manager import (
     DraftState,
     DraftPlayerState,
@@ -308,6 +311,48 @@ class DraftService:
         await self._activate_timer_task(match_id)
         return "restored"
     
+    async def _ensure_player_session_owner(
+        self,
+        match_id: int,
+        summoner_name: str,
+        custom_session_id: Optional[str],
+    ) -> None:
+        """
+        Valida que custom_session_id pertence ao jogador na partida.
+
+        Bots bypassam a validacao (nao possuem sessao Electron).
+        Para jogadores reais, exige que o session_id bata com o valor
+        armazenado em match.pick_ban_data / participants_data.
+
+        Raises:
+            MatchNotFoundError: partida nao encontrada
+            PlayerNotInMatchError: session_id ausente ou invalido
+        """
+        if self._is_bot_player(summoner_name):
+            return
+
+        from app.infrastructure.repositories.match_repository_impl import (
+            SQLAlchemyMatchRepository,
+        )
+
+        async with AsyncSessionLocal() as session:
+            match = await SQLAlchemyMatchRepository(session).get_by_id(match_id)
+
+        if not match:
+            raise MatchNotFoundError(match_id)
+
+        normalized_session = str(custom_session_id or "").strip()
+        if not normalized_session or not is_custom_session_owner(
+            match, summoner_name, normalized_session
+        ):
+            logger.warning(
+                "[Draft] Session ownership falhou: match_id=%s player=%s session=%s",
+                match_id,
+                summoner_name,
+                "<vazio>" if not normalized_session else "<mismatch>",
+            )
+            raise PlayerNotInMatchError(summoner_name, match_id)
+
     async def process_action(
         self,
         match_id: int,
@@ -316,25 +361,36 @@ class DraftService:
         champion_id: int,
         champion_name: Optional[str] = None,
         action_index: Optional[int] = None,
+        custom_session_id: Optional[str] = None,
+        _bypass_session_check: bool = False,
     ) -> DraftActionResult:
         """
         Processa uma ação de draft (pick ou ban).
-        
+
         Args:
             match_id: ID da partida
             summoner_name: Jogador fazendo a ação
             action_type: Tipo da ação (PICK ou BAN)
             champion_id: ID do campeão
             champion_name: Nome do campeão (opcional)
-        
+            custom_session_id: Sessao Electron do jogador (obrigatorio
+                para chamadas externas — valida autoria da acao)
+            _bypass_session_check: Uso INTERNO apenas (auto-pick, timer
+                expiration, acoes de bot) — pula validacao de sessao
+
         Returns:
             Resultado da ação
         """
         async with self._lock:
+            if not _bypass_session_check:
+                await self._ensure_player_session_owner(
+                    match_id, summoner_name, custom_session_id
+                )
+
             draft = await state_manager.get_draft_state(match_id)
             if not draft:
                 raise DraftNotFoundError(match_id)
-            
+
             if draft.is_complete:
                 raise DraftAlreadyCompleteError(match_id)
             
@@ -569,30 +625,43 @@ class DraftService:
         summoner_name: str,
         champion_id: int,
         champion_name: Optional[str] = None,
+        custom_session_id: Optional[str] = None,
     ) -> DraftActionResult:
         """Alias para processar ban."""
         return await self.process_action(
-            match_id, summoner_name, DraftActionType.BAN, champion_id, champion_name
+            match_id,
+            summoner_name,
+            DraftActionType.BAN,
+            champion_id,
+            champion_name,
+            custom_session_id=custom_session_id,
         )
-    
+
     async def process_pick(
         self,
         match_id: int,
         summoner_name: str,
         champion_id: int,
         champion_name: Optional[str] = None,
+        custom_session_id: Optional[str] = None,
     ) -> DraftActionResult:
         """Alias para processar pick."""
         return await self.process_action(
-            match_id, summoner_name, DraftActionType.PICK, champion_id, champion_name
+            match_id,
+            summoner_name,
+            DraftActionType.PICK,
+            champion_id,
+            champion_name,
+            custom_session_id=custom_session_id,
         )
-    
+
     async def change_pick(
         self,
         match_id: int,
         summoner_name: str,
         champion_id: int,
         champion_name: Optional[str] = None,
+        custom_session_id: Optional[str] = None,
     ) -> dict[str, Any]:
         """
         Edita um pick já realizado no modal de confirmação.
@@ -611,10 +680,14 @@ class DraftService:
             InvalidDraftActionError: Draft não está completo ou jogador não tem pick
         """
         async with self._lock:
+            await self._ensure_player_session_owner(
+                match_id, summoner_name, custom_session_id
+            )
+
             draft = await state_manager.get_draft_state(match_id)
             if not draft:
                 raise DraftNotFoundError(match_id)
-            
+
             # Valida que draft está completo
             if not draft.is_complete:
                 raise InvalidDraftActionError("Draft deve estar completo para editar picks")
@@ -743,6 +816,7 @@ class DraftService:
             action_type=action_type,
             champion_id=champion["id"],
             champion_name=champion.get("name"),
+            _bypass_session_check=True,
         )
 
     def _select_auto_player(
@@ -1299,6 +1373,7 @@ class DraftService:
                 action_type=current_slot.action_type,
                 champion_id=champion["id"],
                 champion_name=champion.get("name"),
+                _bypass_session_check=True,
             )
         except asyncio.CancelledError:
             raise

@@ -77,6 +77,7 @@ class DraftServicer(draft_pb2_grpc.DraftServiceServicer):
                 summoner_name=summoner_name,
                 champion_id=int(champion_id),
                 champion_name=champion_name,
+                custom_session_id=custom_session_id,
             )
 
             logger.info(f"[gRPC] {summoner_name} picou campeão {champion_id} ({champion_name}) em match {match_id}")
@@ -154,6 +155,7 @@ class DraftServicer(draft_pb2_grpc.DraftServiceServicer):
                 summoner_name=summoner_name,
                 champion_id=int(champion_id),
                 champion_name=champion_name,
+                custom_session_id=custom_session_id,
             )
 
             logger.info(f"[gRPC] {summoner_name} baniu campeão {champion_id} ({champion_name}) em match {match_id}")

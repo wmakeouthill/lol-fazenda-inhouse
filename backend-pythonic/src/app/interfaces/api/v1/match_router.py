@@ -465,6 +465,7 @@ async def process_draft_action(
     payload: DraftActionRequest,
     response: Response,
     idempotency_key: str = Header(..., alias="Idempotency-Key"),
+    x_custom_session_id: Optional[str] = Header(None, alias="X-Custom-Session-Id"),
     draft_service_instance = Depends(get_draft_service),
     idempotency_service: IdempotencyService = Depends(get_idempotency_service),
 ):
@@ -537,6 +538,7 @@ async def process_draft_action(
             action_type=action_type,
             champion_id=payload.championId,
             action_index=payload.actionIndex,
+            custom_session_id=x_custom_session_id,
         )
 
         logger.info(
