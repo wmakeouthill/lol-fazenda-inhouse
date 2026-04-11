@@ -329,6 +329,7 @@ async def accept_match(
     payload: MatchAcceptanceRequest,
     response: Response,
     idempotency_key: str = Header(..., alias="Idempotency-Key"),
+    x_custom_session_id: Optional[str] = Header(None, alias="X-Custom-Session-Id"),
     acceptance_service: MatchAcceptanceService = Depends(get_match_acceptance_service),
     idempotency_service: IdempotencyService = Depends(get_idempotency_service),
 ):
@@ -358,7 +359,11 @@ async def accept_match(
         return idempotency_result.response_body
 
     try:
-        result = await acceptance_service.accept(payload.match_id, payload.summoner_name)
+        result = await acceptance_service.accept(
+            payload.match_id,
+            payload.summoner_name,
+            custom_session_id=x_custom_session_id,
+        )
     except MatchNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     except PlayerNotInMatchError as exc:
@@ -386,6 +391,7 @@ async def decline_match(
     payload: MatchAcceptanceRequest,
     response: Response,
     idempotency_key: str = Header(..., alias="Idempotency-Key"),
+    x_custom_session_id: Optional[str] = Header(None, alias="X-Custom-Session-Id"),
     acceptance_service: MatchAcceptanceService = Depends(get_match_acceptance_service),
     idempotency_service: IdempotencyService = Depends(get_idempotency_service),
 ):
@@ -415,7 +421,11 @@ async def decline_match(
         return idempotency_result.response_body
 
     try:
-        result = await acceptance_service.decline(payload.match_id, payload.summoner_name)
+        result = await acceptance_service.decline(
+            payload.match_id,
+            payload.summoner_name,
+            custom_session_id=x_custom_session_id,
+        )
     except MatchNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     except PlayerNotInMatchError as exc:
@@ -643,6 +653,7 @@ async def confirm_final_draft(
     payload: ConfirmFinalDraftRequest,
     response: Response,
     idempotency_key: str | None = Header(None, alias="Idempotency-Key"),
+    x_custom_session_id: Optional[str] = Header(None, alias="X-Custom-Session-Id"),
     confirmation_service: DraftConfirmationService = Depends(get_draft_confirmation_service),
     idempotency_service: IdempotencyService = Depends(get_idempotency_service),
 ):
@@ -680,7 +691,11 @@ async def confirm_final_draft(
             payload.playerId,
         )
         try:
-            result = await confirmation_service.confirm(match_id, payload.playerId)
+            result = await confirmation_service.confirm(
+                match_id,
+                payload.playerId,
+                custom_session_id=x_custom_session_id,
+            )
         except MatchNotFoundError as exc:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
         except InvalidMatchStatusError as exc:
@@ -749,7 +764,11 @@ async def confirm_final_draft(
         return idempotency_result.response_body
 
     try:
-        result = await confirmation_service.confirm(match_id, payload.playerId)
+        result = await confirmation_service.confirm(
+            match_id,
+            payload.playerId,
+            custom_session_id=x_custom_session_id,
+        )
     except MatchNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     except InvalidMatchStatusError as exc:
