@@ -208,15 +208,22 @@ class MatchService:
         match.winner_team = winner_team
         match.match_status = MatchStatus.COMPLETED
         match.completed_at = datetime.now(timezone.utc)
-        
+
         updated = await self._match_repo.update(match)
-        
+
         # Atualiza estatísticas dos jogadores
         await self._update_player_stats(match, winner_team)
-        
+
         # Libera jogadores
         await self._update_players_state(match, PlayerState.IDLE)
-        
+
+        # Publica evento para que o Discord bridge limpe os canais temporários
+        await event_bus.publish("game.ended", {
+            "match_id": match_id,
+            "matchId": match_id,
+            "winner": winner_team,
+        })
+
         return self._to_response(updated)
     
     async def cancel(

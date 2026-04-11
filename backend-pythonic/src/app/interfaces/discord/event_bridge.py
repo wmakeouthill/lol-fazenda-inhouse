@@ -39,8 +39,19 @@ def register_discord_event_bridges() -> None:
         return
 
     event_bus.subscribe("match.all_accepted", _handle_match_all_accepted)
+
+    # Finalização normal — publicado pelo match_completion_service e game_monitoring_service
     event_bus.subscribe("game.ended", _handle_game_ended)
+    # Publicado pelo game_monitoring_task após confirmar fim via LCU
+    event_bus.subscribe("game.completed", _handle_game_ended)
+
+    # Cancelamento pode acontecer em fases diferentes — cada uma publica um evento diferente:
+    # "match.cancelled"  → cancelado durante aceitação/pendente
+    # "draft.cancelled"  → cancelado durante o draft
+    # "game.cancelled"   → cancelado com partida em andamento
     event_bus.subscribe("match.cancelled", _handle_match_cancelled)
+    event_bus.subscribe("draft.cancelled", _handle_match_cancelled)
+    event_bus.subscribe("game.cancelled", _handle_match_cancelled)
 
     _BRIDGES_REGISTERED = True
     logger.info("[DiscordBridge] Bridges de eventos Discord registrados")
