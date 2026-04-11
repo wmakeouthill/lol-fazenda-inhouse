@@ -649,24 +649,37 @@ async def get_custom_matches(
     session: AsyncSession = Depends(get_session),
 ):
     """Retorna partidas customizadas do jogador (compatibilidade frontend)."""
-    matches = await service.get_player_matches(summoner_name, limit=offset + limit)
-    sliced = matches[offset:offset + limit]
+    player_filter = _custom_matches_player_filter(summoner_name)
+    result = await session.execute(
+        select(Match)
+        .where(Match.status == MatchStatus.COMPLETED.value, player_filter)
+        .order_by(Match.created_at.desc())
+        .offset(offset)
+        .limit(limit)
+    )
+    matches = result.scalars().all()
 
     # Usar cast para text + LIKE porque JSON.contains não funciona com texto no PostgreSQL
     count_result = await session.execute(
         select(func.count()).select_from(Match).where(
-            or_(
-                cast(Match.team1_players_json, String).ilike(f"%{summoner_name}%"),
-                cast(Match.team2_players_json, String).ilike(f"%{summoner_name}%"),
-            )
+            Match.status == MatchStatus.COMPLETED.value,
+            player_filter,
         )
     )
     total = count_result.scalar() or 0
 
     return {
         "success": True,
-        "matches": [m.model_dump(by_alias=True) for m in sliced],
+        "matches": [
+            _serialize_custom_match(service._to_response(match))
+            for match in matches
+        ],
         "total": total,
+        "pagination": {
+            "offset": offset,
+            "limit": limit,
+            "total": total,
+        },
     }
 
 
@@ -679,10 +692,8 @@ async def get_custom_matches_count(
     # Usar cast para text + LIKE porque JSON.contains não funciona com texto no PostgreSQL
     count_result = await session.execute(
         select(func.count()).select_from(Match).where(
-            or_(
-                cast(Match.team1_players_json, String).ilike(f"%{summoner_name}%"),
-                cast(Match.team2_players_json, String).ilike(f"%{summoner_name}%"),
-            )
+            Match.status == MatchStatus.COMPLETED.value,
+            _custom_matches_player_filter(summoner_name),
         )
     )
     total = count_result.scalar() or 0
@@ -690,6 +701,29 @@ async def get_custom_matches_count(
         "success": True,
         "count": total,
     }
+
+
+def _custom_matches_player_filter(summoner_name: str):
+    return or_(
+        cast(Match.team1_players_json, String).ilike(f"%{summoner_name}%"),
+        cast(Match.team2_players_json, String).ilike(f"%{summoner_name}%"),
+    )
+
+
+def _serialize_custom_match(match: MatchResponse) -> dict[str, Any]:
+    payload = match.model_dump(by_alias=True)
+    payload["matchId"] = match.id
+    payload["createdAt"] = match.created_at
+    payload["completedAt"] = match.completed_at
+    payload["winnerTeam"] = (
+        "team1" if match.winner_team == 1 else "team2" if match.winner_team == 2 else None
+    )
+    payload["gameMode"] = match.game_mode
+    payload["lpChanges"] = match.lp_changes
+    payload["mmrChanges"] = match.mmr_changes
+    payload["participantsData"] = match.participants_data
+    payload["pickBanData"] = match.pick_ban_data
+    return payload
 
 
 class ConfirmFinalDraftRequest(BaseModel):

@@ -171,7 +171,7 @@ export class MatchHistoryComponent implements OnInit, OnDestroy {
           if (response && response.success && response.matches && response.matches.length > 0) {
 
             this.customMatches = this.mapApiMatchesToModel(response.matches);
-            this.totalMatches = response.pagination.total;
+            this.totalMatches = response.pagination?.total ?? response.total ?? this.customMatches.length;
             // Forçar detecção de mudanças
             this.cdr.detectChanges();
           } else {
@@ -184,26 +184,24 @@ export class MatchHistoryComponent implements OnInit, OnDestroy {
         error: (error) => {
           console.error('❌ Erro na requisição:', error);
 
-          // FALLBACK TEMPORÁRIO: Usar dados mock para testar o frontend
-          this.customMatches = this.generateMockCustomMatches();
-          this.totalMatches = this.customMatches.length;
+          this.customMatches = [];
+          this.totalMatches = 0;
           this.loading = false;
-          this.error = null; // Remover erro para mostrar os dados mock
+          this.error = 'Não foi possível carregar partidas customizadas finalizadas.';
 
-          // Forçar detecção de mudanças para mock data também
+          // Forçar detecção de mudanças
           this.cdr.detectChanges();
         }
       });
     } catch (error: any) {
       console.error('❌ Erro no try/catch:', error);
 
-      // FALLBACK TEMPORÁRIO: Usar dados mock para testar o frontend
-      this.customMatches = this.generateMockCustomMatches();
-      this.totalMatches = this.customMatches.length;
+      this.customMatches = [];
+      this.totalMatches = 0;
       this.loading = false;
-      this.error = null; // Remover erro para mostrar os dados mock
+      this.error = 'Não foi possível carregar partidas customizadas finalizadas.';
 
-      // Forçar detecção de mudanças para mock data também
+      // Forçar detecção de mudanças
       this.cdr.detectChanges();
     }
   }  // ========== TAB SYSTEM ==========
@@ -447,27 +445,23 @@ export class MatchHistoryComponent implements OnInit, OnDestroy {
       console.log('🔍 [mapApiMatchesToModel] Mapeando partida do novo backend Spring:', match);
 
       // Parse participants_data do novo backend (Spring)
-      let participantsData: any[] = [];
-      try {
-        if (match.participantsData) {
-          participantsData = typeof match.participantsData === 'string' ?
-            JSON.parse(match.participantsData) : match.participantsData;
-        }
-      } catch (e) {
-        console.error('❌ Erro ao parsear participantsData:', e);
-        participantsData = [];
-      }
+      const matchId = match.matchId ?? match.id;
+      const createdAt = match.createdAt ?? match.created_at;
+      const gameMode = match.gameMode ?? match.game_mode ?? 'CUSTOM';
+      const winnerTeam = this.getWinnerTeamNumber(match.winnerTeam ?? match.winner_team);
+      const lpChangesSource = match.lpChanges ?? match.lp_changes;
+      const participantsData = this.extractCustomMatchParticipants(match);
 
       // Separar participantes por time baseado no teamId
       const team1Participants = participantsData.filter((p: any) => p.teamId === 100);
       const team2Participants = participantsData.filter((p: any) => p.teamId === 200);
 
       console.log('🔍 [mapApiMatchesToModel] Participantes separados:', {
-        matchId: match.matchId,
+        matchId,
         team1Count: team1Participants.length,
         team2Count: team2Participants.length,
         totalParticipants: participantsData.length,
-        winnerTeam: match.winnerTeam
+        winnerTeam
       });
 
       // Encontrar dados do jogador atual
@@ -489,23 +483,23 @@ export class MatchHistoryComponent implements OnInit, OnDestroy {
       const playerData = participantsData.find(isCurrentPlayer);
 
       const playerTeam = playerData?.teamId || 100;
-      const playerWon = (playerTeam === 100 && match.winnerTeam === 'team1') ||
-        (playerTeam === 200 && match.winnerTeam === 'team2');
+      const playerWon = (playerTeam === 100 && winnerTeam === 1) ||
+        (playerTeam === 200 && winnerTeam === 2);
 
       // Parse lpChanges para obter LP do jogador
       let lpChanges: any = {};
       let playerLpChange = 0;
 
       console.log('🔍 [LP DEBUG] Raw match data:', {
-        matchId: match.id,
-        lpChanges_raw: match.lpChanges,
-        lpChanges_type: typeof match.lpChanges,
+        matchId,
+        lpChanges_raw: lpChangesSource,
+        lpChanges_type: typeof lpChangesSource,
         playerSummonerName: playerData?.summonerName
       });
 
       try {
-        if (match.lpChanges) {
-          lpChanges = typeof match.lpChanges === 'string' ? JSON.parse(match.lpChanges) : match.lpChanges;
+        if (lpChangesSource) {
+          lpChanges = typeof lpChangesSource === 'string' ? JSON.parse(lpChangesSource) : lpChangesSource;
 
           console.log('🔍 [LP DEBUG] Parsed lpChanges:', lpChanges);
           console.log('🔍 [LP DEBUG] Looking for player:', playerData?.summonerName);
@@ -543,10 +537,10 @@ export class MatchHistoryComponent implements OnInit, OnDestroy {
 
       // Mapear participantes para estrutura do frontend
       const mappedMatch = {
-        id: match.matchId,
-        createdAt: new Date(match.createdAt),
+        id: matchId,
+        createdAt: new Date(createdAt),
         duration: match.duration || 1500,
-        gameMode: match.gameMode || 'CUSTOM',
+        gameMode,
 
         // Mapear team1 (teamId 100)
         team1: team1Participants.map((p: any) => {
@@ -614,13 +608,13 @@ export class MatchHistoryComponent implements OnInit, OnDestroy {
           };
         }),
 
-        winner: match.winnerTeam === 'team1' ? 1 : 2,
+        winner: winnerTeam ?? 1,
         averageMMR1: 1200,
         averageMMR2: 1200,
         participants: [...team1Participants, ...team2Participants],
         riotTeams: [
-          { teamId: 100, win: match.winnerTeam === 'team1' },
-          { teamId: 200, win: match.winnerTeam === 'team2' }
+          { teamId: 100, win: winnerTeam === 1 },
+          { teamId: 200, win: winnerTeam === 2 }
         ],
 
         // LP changes de todos os jogadores
@@ -695,6 +689,93 @@ export class MatchHistoryComponent implements OnInit, OnDestroy {
 
       return mappedMatch;
     });
+  }
+
+  private extractCustomMatchParticipants(match: any): any[] {
+    const participants = this.parseJsonArray(match.participantsData ?? match.participants_data);
+    if (participants.some((p: any) => p?.championId || p?.kills !== undefined)) {
+      return participants.map((p: any) => this.normalizeHistoryParticipant(p));
+    }
+
+    const pickBanData = this.parseJsonObject(match.pickBanData ?? match.pick_ban_data);
+    const bluePlayers = pickBanData?.teams?.blue?.players || pickBanData?.team1 || [];
+    const redPlayers = pickBanData?.teams?.red?.players || pickBanData?.team2 || [];
+    const fromPickBan = [
+      ...bluePlayers.map((p: any) => this.normalizeHistoryParticipant(p, 100)),
+      ...redPlayers.map((p: any) => this.normalizeHistoryParticipant(p, 200)),
+    ];
+
+    return fromPickBan.length > 0
+      ? fromPickBan
+      : participants.map((p: any) => this.normalizeHistoryParticipant(p));
+  }
+
+  private normalizeHistoryParticipant(participant: any, fallbackTeamId?: number): any {
+    if (!participant || typeof participant !== 'object') {
+      return {
+        teamId: fallbackTeamId,
+        summonerName: String(participant || ''),
+        championName: 'Unknown',
+        totalMinionsKilled: 0,
+        totalDamageDealtToChampions: 0,
+        champLevel: 18,
+      };
+    }
+
+    const rawTeamId = participant.teamId ?? fallbackTeamId ?? (
+      participant.team === 1 || participant.team === '1'
+        ? 100
+        : participant.team === 2 || participant.team === '2'
+          ? 200
+          : undefined
+    );
+    const teamId = rawTeamId === '100' ? 100 : rawTeamId === '200' ? 200 : rawTeamId;
+
+    return {
+      ...participant,
+      teamId,
+      summonerName: participant.summonerName || participant.name,
+      championName: participant.championName || participant.champion,
+      totalMinionsKilled: participant.totalMinionsKilled ?? participant.cs ?? 0,
+      totalDamageDealtToChampions:
+        participant.totalDamageDealtToChampions ?? participant.totalDamageDealt ?? 0,
+      champLevel: participant.champLevel ?? participant.championLevel ?? 18,
+    };
+  }
+
+  private parseJsonArray(value: any): any[] {
+    const parsed = this.parseJsonValue(value);
+    return Array.isArray(parsed) ? parsed : [];
+  }
+
+  private parseJsonObject(value: any): any {
+    const parsed = this.parseJsonValue(value);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  }
+
+  private parseJsonValue(value: any): any {
+    if (!value) {
+      return null;
+    }
+    if (typeof value !== 'string') {
+      return value;
+    }
+
+    try {
+      return JSON.parse(value);
+    } catch {
+      return null;
+    }
+  }
+
+  private getWinnerTeamNumber(value: any): number | null {
+    if (value === 'team1' || value === 'blue' || value === 1 || value === '1') {
+      return 1;
+    }
+    if (value === 'team2' || value === 'red' || value === 2 || value === '2') {
+      return 2;
+    }
+    return null;
   }
 
   private generateMockMatches(): Match[] {
