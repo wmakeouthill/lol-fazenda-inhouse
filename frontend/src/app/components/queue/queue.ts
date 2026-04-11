@@ -326,21 +326,21 @@ export class QueueComponent implements OnInit, OnDestroy {
       // Signals comparam por REFERÊNCIA, não por conteúdo!
       const newUsers = [...users];
 
-      // ✅ OTIMIZAÇÃO: Só atualizar se realmente mudou (comparação rápida por length primeiro)
+      // Atualizar sempre que houver qualquer mudança: length, IDs ou conteúdo dos vínculos
       const currentUsers = this.discordUsersOnline();
-      if (currentUsers.length !== newUsers.length) {
-        this.discordUsersOnline.set(newUsers);
-        console.log(`👥 [Queue] Discord users atualizados (length mudou): ${currentUsers.length} → ${newUsers.length}`);
-        return;
-      }
+      const hasChanged =
+        currentUsers.length !== newUsers.length ||
+        newUsers.some((u: any, i: number) => {
+          const cur = currentUsers[i];
+          if (!cur || cur.id !== u.id) return true;
+          // Detecta mudança em linkedNickname (ex: vínculo recém-criado)
+          const curLinked = cur.linkedNickname ? JSON.stringify(cur.linkedNickname) : null;
+          const newLinked = u.linkedNickname ? JSON.stringify(u.linkedNickname) : null;
+          return curLinked !== newLinked || cur.hasAppOpen !== u.hasAppOpen;
+        });
 
-      // Se length igual, verificar se há mudanças reais comparando IDs
-      const currentIds = currentUsers.map(u => u.id).sort((a, b) => String(a).localeCompare(String(b))).join(',');
-      const newIds = newUsers.map(u => u.id).sort((a, b) => String(a).localeCompare(String(b))).join(',');
-
-      if (currentIds !== newIds) {
+      if (hasChanged) {
         this.discordUsersOnline.set(newUsers);
-        console.log(`👥 [Queue] Discord users atualizados (IDs diferentes)`);
       }
     });
 
@@ -895,15 +895,33 @@ export class QueueComponent implements OnInit, OnDestroy {
       return;
     }
 
-    this.apiService.postDiscordAutoLink(discordId, discordUsername, player.displayName)
+    // Optimistic update: patch the user locally before the backend re-fetch arrives.
+    // The component's comparison only checks IDs/length so it won't re-render on its
+    // own when only linkedNickname changes — we force it here immediately.
+    const summonerName = player.displayName;
+    const [gameName, tagLine] = summonerName.includes('#')
+      ? summonerName.split('#', 2)
+      : [summonerName, 'BR1'];
+
+    const patchedUsers = this.discordUsersOnline().map((u: any) =>
+      u.id === discordId
+        ? { ...u, linkedNickname: { gameName, tagLine }, hasAppOpen: true }
+        : u
+    );
+    this.discordUsersOnline.set(patchedUsers);
+    this.cdr.detectChanges();
+
+    this.apiService.postDiscordAutoLink(discordId, discordUsername, summonerName)
       .subscribe({
         next: (_result: any) => {
-          // Recarregar lista de usuários Discord para refletir o novo vínculo
+          // Sincroniza com estado real do backend (confirma o vínculo)
           this.discordService.requestDiscordUsers();
         },
         error: (err: any) => {
           const detail = err?.error?.detail || err?.message || 'Erro desconhecido';
           console.error('[vincular] Falhou:', detail);
+          // Reverter optimistic update em caso de erro
+          this.discordService.requestDiscordUsers();
           alert(`Erro ao vincular: ${detail}`);
         }
       });
