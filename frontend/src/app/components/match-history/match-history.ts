@@ -693,16 +693,24 @@ export class MatchHistoryComponent implements OnInit, OnDestroy {
 
   private extractCustomMatchParticipants(match: any): any[] {
     const participants = this.parseJsonArray(match.participantsData ?? match.participants_data);
+    const pickBanData = this.parseJsonObject(match.pickBanData ?? match.pick_ban_data);
+    const lcuParticipants = this.extractLcuParticipants(match, pickBanData);
+
     if (participants.some((p: any) => p?.championId || p?.kills !== undefined)) {
-      return participants.map((p: any) => this.normalizeHistoryParticipant(p));
+      return participants.map((p: any) =>
+        this.normalizeHistoryParticipant(this.enrichHistoryParticipantWithLcuStats(p, lcuParticipants))
+      );
     }
 
-    const pickBanData = this.parseJsonObject(match.pickBanData ?? match.pick_ban_data);
     const bluePlayers = pickBanData?.teams?.blue?.players || pickBanData?.team1 || [];
     const redPlayers = pickBanData?.teams?.red?.players || pickBanData?.team2 || [];
     const fromPickBan = [
-      ...bluePlayers.map((p: any) => this.normalizeHistoryParticipant(p, 100)),
-      ...redPlayers.map((p: any) => this.normalizeHistoryParticipant(p, 200)),
+      ...bluePlayers.map((p: any) =>
+        this.normalizeHistoryParticipant(this.enrichHistoryParticipantWithLcuStats(p, lcuParticipants), 100)
+      ),
+      ...redPlayers.map((p: any) =>
+        this.normalizeHistoryParticipant(this.enrichHistoryParticipantWithLcuStats(p, lcuParticipants), 200)
+      ),
     ];
 
     return fromPickBan.length > 0
@@ -716,6 +724,7 @@ export class MatchHistoryComponent implements OnInit, OnDestroy {
         teamId: fallbackTeamId,
         summonerName: String(participant || ''),
         championName: 'Unknown',
+        items: [0, 0, 0, 0, 0, 0],
         totalMinionsKilled: 0,
         totalDamageDealtToChampions: 0,
         champLevel: 18,
@@ -730,12 +739,20 @@ export class MatchHistoryComponent implements OnInit, OnDestroy {
           : undefined
     );
     const teamId = rawTeamId === '100' ? 100 : rawTeamId === '200' ? 200 : rawTeamId;
+    const items = this.normalizeParticipantItems(participant);
 
     return {
       ...participant,
       teamId,
       summonerName: participant.summonerName || participant.name,
       championName: participant.championName || participant.champion,
+      items,
+      item0: items[0],
+      item1: items[1],
+      item2: items[2],
+      item3: items[3],
+      item4: items[4],
+      item5: items[5],
       totalMinionsKilled: participant.totalMinionsKilled ?? participant.cs ?? 0,
       totalDamageDealtToChampions:
         participant.totalDamageDealtToChampions ?? participant.totalDamageDealt ?? 0,
@@ -776,6 +793,135 @@ export class MatchHistoryComponent implements OnInit, OnDestroy {
       return 2;
     }
     return null;
+  }
+
+  private extractLcuParticipants(match: any, pickBanData: any): any[] {
+    const lcuMatchData = this.parseJsonObject(
+      match.lcuMatchData ??
+      match.lcu_match_data ??
+      pickBanData?.lcuMatchData ??
+      pickBanData?.lcu_match_data
+    );
+
+    return Array.isArray(lcuMatchData?.participants) ? lcuMatchData.participants : [];
+  }
+
+  private enrichHistoryParticipantWithLcuStats(participant: any, lcuParticipants: any[]): any {
+    const lcuParticipant = this.findLcuParticipant(participant, lcuParticipants);
+    const lcuStats = lcuParticipant?.stats;
+    if (!lcuStats || typeof lcuStats !== 'object') {
+      return participant;
+    }
+
+    return {
+      ...participant,
+      endGameStats: participant.endGameStats ?? lcuStats,
+      totalDamageDealt: participant.totalDamageDealt ?? lcuStats.totalDamageDealt,
+      totalDamageDealtToChampions:
+        participant.totalDamageDealtToChampions ?? lcuStats.totalDamageDealtToChampions,
+      totalMinionsKilled: participant.totalMinionsKilled ?? lcuStats.totalMinionsKilled,
+      neutralMinionsKilled: participant.neutralMinionsKilled ?? lcuStats.neutralMinionsKilled,
+      champLevel: participant.champLevel ?? lcuStats.champLevel ?? lcuStats.championLevel,
+      firstBloodKill: participant.firstBloodKill ?? lcuStats.firstBloodKill,
+    };
+  }
+
+  private findLcuParticipant(participant: any, lcuParticipants: any[]): any {
+    if (!participant || !Array.isArray(lcuParticipants) || lcuParticipants.length === 0) {
+      return null;
+    }
+
+    const participantId = this.coerceOptionalNumber(participant.participantId);
+    if (participantId !== null) {
+      const byParticipantId = lcuParticipants.find((lcuParticipant: any) =>
+        this.coerceOptionalNumber(lcuParticipant.participantId) === participantId
+      );
+      if (byParticipantId) {
+        return byParticipantId;
+      }
+    }
+
+    const puuid = String(participant.puuid || '').toLowerCase();
+    if (puuid) {
+      const byPuuid = lcuParticipants.find((lcuParticipant: any) =>
+        String(lcuParticipant.puuid || '').toLowerCase() === puuid
+      );
+      if (byPuuid) {
+        return byPuuid;
+      }
+    }
+
+    const championId = this.coerceOptionalNumber(participant.championId);
+    const teamId = this.getRiotTeamId(participant);
+    return lcuParticipants.find((lcuParticipant: any) =>
+      championId !== null &&
+      this.coerceOptionalNumber(lcuParticipant.championId) === championId &&
+      this.getRiotTeamId(lcuParticipant) === teamId
+    );
+  }
+
+  private getRiotTeamId(participant: any): number | null {
+    const teamLabel = String(participant?.teamId ?? participant?.team ?? '').toLowerCase();
+    if (teamLabel === 'blue' || teamLabel === 'team1') {
+      return 100;
+    }
+    if (teamLabel === 'red' || teamLabel === 'team2') {
+      return 200;
+    }
+
+    const teamId = this.coerceOptionalNumber(participant?.teamId);
+    if (teamId === 100 || teamId === 200) {
+      return teamId;
+    }
+
+    const teamNumber = this.coerceOptionalNumber(participant?.team);
+    if (teamNumber === 1) {
+      return 100;
+    }
+    if (teamNumber === 2) {
+      return 200;
+    }
+    return null;
+  }
+
+  private normalizeParticipantItems(participant: any): number[] {
+    if (!participant || typeof participant !== 'object') {
+      return [0, 0, 0, 0, 0, 0];
+    }
+
+    const endGameStats = participant.endGameStats || {};
+    const stats = participant.stats || {};
+    const itemArray = Array.isArray(participant.items) ? participant.items : [];
+
+    return [0, 1, 2, 3, 4, 5].map(index => this.resolveItemId(
+      participant[`item${index}`] ??
+      stats[`item${index}`] ??
+      endGameStats[`item${index}`] ??
+      itemArray[index],
+      stats[`item${index}`],
+      endGameStats[`item${index}`],
+      itemArray[index]
+    ));
+  }
+
+  private resolveItemId(...values: any[]): number {
+    for (const value of values) {
+      const itemId = this.coerceItemId(value);
+      if (itemId > 0) {
+        return itemId;
+      }
+    }
+    return 0;
+  }
+
+  private coerceOptionalNumber(value: any): number | null {
+    const numericValue = Number(value);
+    return Number.isFinite(numericValue) ? numericValue : null;
+  }
+
+  private coerceItemId(value: any): number {
+    const numericValue = Number(value);
+    return Number.isFinite(numericValue) ? numericValue : 0;
   }
 
   private generateMockMatches(): Match[] {
@@ -1145,7 +1291,7 @@ export class MatchHistoryComponent implements OnInit, OnDestroy {
   }
 
   getPlayerItems(match: Match): number[] {
-    return match.playerStats?.items || [0, 0, 0, 0, 0, 0];
+    return this.normalizeParticipantItems(match.playerStats);
   }
 
   getAverageKDA(): string {
@@ -1368,15 +1514,7 @@ export class MatchHistoryComponent implements OnInit, OnDestroy {
     return ((participant.kills || 0) + (participant.assists || 0)) / participant.deaths;
   }
   getParticipantItems(participant: any): number[] {
-    if (!participant) return [0, 0, 0, 0, 0, 0];
-    return [
-      participant.item0 || 0,
-      participant.item1 || 0,
-      participant.item2 || 0,
-      participant.item3 || 0,
-      participant.item4 || 0,
-      participant.item5 || 0
-    ];
+    return this.normalizeParticipantItems(participant);
   }
 
   /**

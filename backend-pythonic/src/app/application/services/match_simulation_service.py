@@ -483,6 +483,10 @@ class MatchSimulationService:
             champion_id = self._coerce_int(participant.get("championId"))
             champion_name = participant.get("championName")
             stats = participant.get("stats") if isinstance(participant.get("stats"), dict) else {}
+            item_ids = [
+                self._coerce_int(stats.get(f"item{item_index}")) or 0
+                for item_index in range(7)
+            ]
             team_player = {
                 "playerId": player.id,
                 "summonerName": summoner_name,
@@ -509,15 +513,32 @@ class MatchSimulationService:
                 "kills": self._coerce_int(stats.get("kills")) or 0,
                 "deaths": self._coerce_int(stats.get("deaths")) or 0,
                 "assists": self._coerce_int(stats.get("assists")) or 0,
-                "totalDamageDealt": (
+                "totalDamageDealt": self._coerce_int(stats.get("totalDamageDealt")) or 0,
+                "totalDamageDealtToChampions": (
                     self._coerce_int(stats.get("totalDamageDealtToChampions")) or 0
                 ),
                 "goldEarned": self._coerce_int(stats.get("goldEarned")) or 0,
+                "totalMinionsKilled": self._coerce_int(stats.get("totalMinionsKilled")) or 0,
+                "neutralMinionsKilled": self._coerce_int(stats.get("neutralMinionsKilled")) or 0,
                 "cs": (
                     (self._coerce_int(stats.get("totalMinionsKilled")) or 0)
                     + (self._coerce_int(stats.get("neutralMinionsKilled")) or 0)
                 ),
                 "visionScore": self._coerce_int(stats.get("visionScore")) or 0,
+                "champLevel": (
+                    self._coerce_int(stats.get("champLevel"))
+                    or self._coerce_int(stats.get("championLevel"))
+                    or 0
+                ),
+                "firstBloodKill": bool(stats.get("firstBloodKill")),
+                "items": item_ids[:6],
+                "item0": item_ids[0],
+                "item1": item_ids[1],
+                "item2": item_ids[2],
+                "item3": item_ids[3],
+                "item4": item_ids[4],
+                "item5": item_ids[5],
+                "item6": item_ids[6],
                 "endGameStats": stats,
                 "actions": [],
                 "metadata": {

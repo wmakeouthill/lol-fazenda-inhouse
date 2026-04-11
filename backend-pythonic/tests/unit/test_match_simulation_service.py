@@ -87,6 +87,15 @@ async def test_simulate_from_lcu_match_creates_in_progress_match() -> None:
     assert len(result.match.pick_ban_data["actions"]) == 20
     assert result.match.pick_ban_data["teams"]["blue"]["allBans"] == [101, 102, 103, 104, 105]
     assert result.match.pick_ban_data["teams"]["red"]["allBans"] == [201, 202, 203, 204, 205]
+    assert result.match.pick_ban_data["teams"]["blue"]["players"][0]["item0"] == 3001
+    assert result.match.pick_ban_data["teams"]["blue"]["players"][0]["items"] == [
+        3001,
+        3002,
+        3003,
+        3004,
+        3005,
+        3006,
+    ]
     assert len(result.match.participants_data or []) == 10
     assert all(
         state == PlayerState.IN_GAME.value
@@ -138,6 +147,13 @@ def _build_lcu_match_payload() -> dict[str, Any]:
                     "totalMinionsKilled": 180 + participant_id,
                     "neutralMinionsKilled": 12,
                     "visionScore": 20 + participant_id,
+                    "item0": 3001,
+                    "item1": 3002,
+                    "item2": 3003,
+                    "item3": 3004,
+                    "item4": 3005,
+                    "item5": 3006,
+                    "item6": 3364,
                 },
             }
         )
