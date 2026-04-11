@@ -198,17 +198,35 @@ async def _get_lobby_users_payload(
     guild_id: Optional[str],
     links_by_discord_id: dict[str, DiscordLolLink],
 ) -> list[dict]:
-    if not guild_id or not service.is_connected:
-        return []
+    """
+    Returns Discord users for the lobby table.
 
-    try:
-        users = await service.get_lobby_members(guild_id)
-    except Exception:
-        return []
+    Combines:
+    1. Voice channel members (hasAppOpen=True, inChannel=True) — those physically in the lobby voice channel.
+    2. Linked users not in voice (hasAppOpen=False, inChannel=False) — linked accounts not currently in the channel.
 
-    return [
-        {
-            "id": str(user.id),
+    This way, linked users always appear in the table regardless of whether they are
+    currently sitting in the voice channel.
+    """
+    voice_users_by_id: dict[str, Any] = {}
+
+    if guild_id and service.is_connected:
+        try:
+            voice_members = await service.get_lobby_members(guild_id)
+            for u in voice_members:
+                voice_users_by_id[str(u.id)] = u
+        except Exception:
+            pass
+
+    result: list[dict] = []
+    seen_ids: set[str] = set()
+
+    # 1. Voice channel members (definitely online / active)
+    for uid, user in voice_users_by_id.items():
+        seen_ids.add(uid)
+        linked = links_by_discord_id.get(uid)
+        result.append({
+            "id": uid,
             "username": user.username,
             "displayName": user.display_name,
             "avatarUrl": user.avatar_url,
@@ -216,16 +234,44 @@ async def _get_lobby_users_payload(
             "inChannel": True,
             "linkedNickname": (
                 {
-                    "gameName": cast(str, links_by_discord_id[str(user.id)].game_name),
-                    "tagLine": cast(str, links_by_discord_id[str(user.id)].tag_line),
+                    "gameName": cast(str, linked.game_name),
+                    "tagLine": cast(str, linked.tag_line),
                 }
-                if str(user.id) in links_by_discord_id
+                if linked is not None
                 else None
             ),
-            "hasAppOpen": str(user.id) in links_by_discord_id,
-        }
-        for user in users
-    ]
+            "hasAppOpen": True,  # in voice channel ⇒ app is definitely open
+        })
+
+    # 2. Linked users not currently in voice channel
+    #    Check their real online status via presences intent (requires Privileged Gateway Intent
+    #    "Presence Intent" enabled in Discord Developer Portal for the bot application).
+    non_voice_ids = [uid for uid in links_by_discord_id if uid not in seen_ids]
+    online_status: dict[str, bool] = {}
+    if non_voice_ids and guild_id and service.is_connected:
+        try:
+            online_status = await service.get_members_online_status(guild_id, non_voice_ids)
+        except Exception:
+            online_status = {uid: False for uid in non_voice_ids}
+
+    for uid in non_voice_ids:
+        link = links_by_discord_id[uid]
+        discord_username = cast(Optional[str], link.discord_username) or uid
+        result.append({
+            "id": uid,
+            "username": discord_username,
+            "displayName": discord_username,
+            "avatarUrl": None,
+            "discriminator": "0",
+            "inChannel": False,
+            "linkedNickname": {
+                "gameName": cast(str, link.game_name),
+                "tagLine": cast(str, link.tag_line),
+            },
+            "hasAppOpen": online_status.get(uid, False),
+        })
+
+    return result
 
 
 async def _resolve_guild_id(
@@ -453,8 +499,25 @@ async def get_discord_users(
     links = await link_repo.get_active_links()
 
     if not guild_id or not queue_channel_id:
+        # No channel configured — still show linked users from DB (no voice status)
+        linked_users_payload = [
+            {
+                "id": cast(str, link.discord_id),
+                "username": cast(Optional[str], link.discord_username) or cast(str, link.discord_id),
+                "displayName": cast(Optional[str], link.discord_username) or cast(str, link.discord_id),
+                "avatarUrl": None,
+                "discriminator": "0",
+                "inChannel": False,
+                "linkedNickname": {
+                    "gameName": cast(str, link.game_name),
+                    "tagLine": cast(str, link.tag_line),
+                },
+                "hasAppOpen": False,
+            }
+            for link in links
+        ]
         return {
-            "users": [],
+            "users": linked_users_payload,
             "linkedUsers": [_link_to_payload(link) for link in links],
             "isConnected": False,
             "reason": "config_not_found",

@@ -186,11 +186,15 @@ class DiscordService:
             
             try:
                 # Configurar intents
+                # NOTA: presences é um "Privileged Gateway Intent" — deve estar habilitado em
+                # Discord Developer Portal → Bot → Privileged Gateway Intents → Presence Intent.
+                # Sem ele, member.status aparece sempre como offline (não há erro, só status errado).
                 intents = discord.Intents.default()
                 intents.message_content = True
                 intents.voice_states = True
                 intents.guilds = True
                 intents.members = True
+                intents.presences = True
                 
                 # Criar bot
                 self._bot = commands.Bot(
@@ -1278,6 +1282,31 @@ class DiscordService:
 
         return online_users
 
+    async def get_members_online_status(self, guild_id: str, discord_ids: list[str]) -> dict[str, bool]:
+        """
+        Retorna {discord_id: is_online} para os IDs fornecidos.
+
+        Requer intents.presences=True no bot (Privileged Gateway Intent no Developer Portal).
+        Sem esse intent, todos aparecem como offline (status=offline mesmo estando online).
+        """
+        await asyncio.sleep(0)
+        if not self._bot or self._status != BotStatus.CONNECTED:
+            return {uid: False for uid in discord_ids}
+
+        bot = self._require_bot()
+        guild = bot.get_guild(int(guild_id))
+        if not guild:
+            return {uid: False for uid in discord_ids}
+
+        result: dict[str, bool] = {}
+        for uid in discord_ids:
+            member = guild.get_member(int(uid))
+            if member is None:
+                result[uid] = False
+            else:
+                result[uid] = member.status != discord.Status.offline
+        return result
+
 
 # ============================================================================
 # FACTORY / SINGLETON
@@ -1466,6 +1495,10 @@ class NullDiscordService:
 
     async def get_online_users(self, _guild_id: str) -> list[DiscordUser]:
         return await self._noop_list()
+
+    async def get_members_online_status(self, _guild_id: str, discord_ids: list[str]) -> dict[str, bool]:
+        await asyncio.sleep(0)
+        return {uid: False for uid in discord_ids}
 
 
 def get_null_discord_service() -> NullDiscordService:
