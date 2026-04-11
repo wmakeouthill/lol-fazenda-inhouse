@@ -1163,11 +1163,7 @@ export class ApiService {
         console.warn('⚠️ [API] Falha no endpoint /queue/add-bot:', err);
         return this.http.post(`${this.baseUrl}/admin/add-bot`, {}, {
           headers: this.getAuthenticatedHeaders()
-        }).pipe(
-          catchError(() => this.http.post(`${this.baseUrl}/debug/add-bot`, {}, {
-            headers: this.getAuthenticatedHeaders()
-          }).pipe(catchError(this.handleError)))
-        );
+        }).pipe(catchError(this.handleError));
       })
     );
   }
