@@ -642,6 +642,98 @@ async def get_voice_channels(
     ]
 
 
+@router.post("/auto-link")
+async def auto_link_discord_summoner(
+    discord_id: str,
+    discord_username: str,
+    summoner_name: str,
+    link_repo: SQLAlchemyDiscordLolLinkRepository = Depends(get_discord_link_repository),
+    config_repo: SQLAlchemyDiscordConfigRepository = Depends(get_discord_config_repository),
+):
+    """
+    Vincula automaticamente uma conta Discord a um summoner via IPC do cliente Discord.
+
+    Chamado pelo Electron quando detecta o usuário logado no Discord (via Discord IPC)
+    e o summoner logado no LoL (via LCU). Faz upsert — cria se não existe, atualiza se
+    o summoner mudou, não faz nada se já está correto.
+
+    Retorna:
+        action: "created" | "updated" | "unchanged"
+    """
+    game_name, tag_line, full_name = _summoner_name_parts(summoner_name)
+
+    existing = await link_repo.get_by_discord_id(discord_id)
+
+    if existing:
+        is_same = (
+            cast(str, existing.summoner_name).lower() == full_name.lower()
+            and cast(bool, existing.active)
+        )
+        if is_same:
+            return {
+                "action": "unchanged",
+                "discord_id": discord_id,
+                "summoner_name": full_name,
+            }
+
+        existing.discord_username = discord_username
+        existing.game_name = game_name
+        existing.tag_line = tag_line
+        existing.summoner_name = full_name
+        existing.active = True
+        await link_repo.update(existing)
+        await link_repo._session.commit()
+
+        # Sincroniza cache do bot Discord em memória
+        service = await _get_discord_runtime(config_repo)
+        service.add_link(
+            ExternalDiscordLolLink(
+                discord_id=discord_id,
+                summoner_name=full_name,
+                verified=cast(bool, existing.verified),
+            )
+        )
+        _invalidate_discord_users_cache()
+        logger.info("[Discord] Auto-link atualizado: %s → %s", discord_id, full_name)
+
+        return {
+            "action": "updated",
+            "discord_id": discord_id,
+            "summoner_name": full_name,
+        }
+
+    # Cria novo vínculo
+    link = DiscordLolLink(
+        discord_id=discord_id,
+        discord_username=discord_username,
+        game_name=game_name,
+        tag_line=tag_line,
+        summoner_name=full_name,
+        region="br1",
+        verified=False,  # Não verificou via Riot API — pode ser validado depois
+        active=True,
+    )
+    await link_repo.add(link)
+    await link_repo._session.commit()
+
+    service = await _get_discord_runtime(config_repo)
+    service.add_link(
+        ExternalDiscordLolLink(
+            discord_id=discord_id,
+            summoner_name=full_name,
+            verified=False,
+        )
+    )
+    _invalidate_discord_users_cache()
+    logger.info("[Discord] Auto-link criado: %s → %s", discord_id, full_name)
+
+    return {
+        "action": "created",
+        "discord_id": discord_id,
+        "summoner_name": full_name,
+    }
+
+
 @router.post("/move-to-teams")
 async def move_players_to_team_channels(
     match_id: int,
