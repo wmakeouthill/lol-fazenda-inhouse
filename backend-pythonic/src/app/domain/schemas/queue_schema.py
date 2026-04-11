@@ -98,7 +98,12 @@ class JoinQueueRequest(BaseModel):
         description="Lane secundária"
     )
     region: str = Field(default="br1", description="Região")
-    
+    custom_session_id: Optional[str] = Field(
+        default=None,
+        alias="customSessionId",
+        description="Sessao Electron/gRPC que entrou na fila",
+    )
+
     model_config = ConfigDict(
         populate_by_name=True,  # Aceitar tanto snake_case quanto camelCase
         json_schema_extra={
