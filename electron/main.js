@@ -1,7 +1,7 @@
 // ---------------------------------------------------------------------------
 // Carrega variáveis do .env local antes de tudo (sem dependências extras)
 // ---------------------------------------------------------------------------
-(function loadEnvFile() {
+(function loadRuntimeConfiguration() {
   const fs = require("fs");
   const path = require("path");
   const envPath = path.join(__dirname, ".env");
@@ -22,6 +22,32 @@
     }
   } catch (e) {
     console.warn("[electron] Falha ao carregar .env:", e.message);
+  }
+})();
+
+(function loadPackagedAppConfig() {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const candidateDirectories = [
+    __dirname,
+    process.resourcesPath,
+    process.execPath ? path.dirname(process.execPath) : null,
+  ].filter(Boolean);
+
+  for (const directoryPath of [...new Set(candidateDirectories)]) {
+    const configPath = path.join(directoryPath, "app-config.json");
+    if (!fs.existsSync(configPath)) continue;
+
+    try {
+      const config = JSON.parse(fs.readFileSync(configPath, "utf8"));
+      for (const [key, value] of Object.entries(config || {})) {
+        if (!(key in process.env) && value !== null && value !== undefined) {
+          process.env[key] = String(value).trim();
+        }
+      }
+    } catch (e) {
+      console.warn("[electron] Falha ao carregar app-config.json:", e.message);
+    }
   }
 })();
 
@@ -209,11 +235,22 @@ function normalizeFrontendUrl(raw) {
   return trimmed.replace(/\/+$/, "");
 }
 
+function getAppIconPath() {
+  const candidates = [
+    process.resourcesPath ? path.join(process.resourcesPath, "icon.ico") : null,
+    path.join(__dirname, "..", "build", "icon.ico"),
+    path.join(__dirname, "icon.ico"),
+  ];
+
+  return candidates.find((candidate) => candidate && fs.existsSync(candidate));
+}
+
 function createWindow(frontendUrl, isDev) {
   const preloadPath = path.join(__dirname, "preload.js");
   const window = new BrowserWindow({
     width: 1280,
     height: 720,
+    icon: getAppIconPath(),
     show: true,
     webPreferences: {
       preload: preloadPath,
@@ -1804,7 +1841,10 @@ void (async () => { // NOSONAR - Electron main process runs in CommonJS, top-lev
   try {
     await app.whenReady();
     console.log("[electron] ========== APP READY ==========");
-    const isDev = true;
+    const isDev =
+      process.env.ELECTRON_DEV === "1" ||
+      process.argv.includes("--dev") ||
+      !app.isPackaged;
     console.log("[electron] isDev:", isDev);
 
     // ✅ NOVO: Carregar configuração personalizada do League
