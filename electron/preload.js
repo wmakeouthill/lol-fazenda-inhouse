@@ -218,6 +218,12 @@ const electronAPI = {
     ipcRenderer.sendSync("session:get-context"),
   requestDraftState: (draftData) =>
     ipcRenderer.invoke("gateway:request-draft-state", draftData),
+  /**
+   * Tenta vincular automaticamente a conta Discord ao summoner do LCU.
+   * Requer DISCORD_CLIENT_ID configurado no ambiente do Electron.
+   * @returns {Promise<{success: boolean, action?: string, summoner?: string, discordUsername?: string, error?: string}>}
+   */
+  discordAutoLink: () => ipcRenderer.invoke("discord:auto-link"),
   lcu: {
     request: async (pathname, method, body) => {
       const info = readLockfile();

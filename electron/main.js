@@ -1,3 +1,30 @@
+// ---------------------------------------------------------------------------
+// Carrega variáveis do .env local antes de tudo (sem dependências extras)
+// ---------------------------------------------------------------------------
+(function loadEnvFile() {
+  const fs = require("fs");
+  const path = require("path");
+  const envPath = path.join(__dirname, ".env");
+  if (!fs.existsSync(envPath)) return;
+  try {
+    const lines = fs.readFileSync(envPath, "utf8").split(/\r?\n/);
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith("#")) continue;
+      const eqIndex = trimmed.indexOf("=");
+      if (eqIndex < 1) continue;
+      const key = trimmed.slice(0, eqIndex).trim();
+      const value = trimmed.slice(eqIndex + 1).trim();
+      // Não sobrescreve variáveis já definidas no ambiente do SO
+      if (!(key in process.env)) {
+        process.env[key] = value;
+      }
+    }
+  } catch (e) {
+    console.warn("[electron] Falha ao carregar .env:", e.message);
+  }
+})();
+
 const electron = require("electron");
 const { spawn } = require("node:child_process");
 const app = electron?.app || electron?.default?.app;
@@ -985,30 +1012,37 @@ let _discordIpcClient = null;
  *
  * @param {string} summonerName - Ex: "Faker#BR1"
  */
+/**
+ * @typedef {{ success: true, action: string, summoner: string, discordUsername: string }
+ *          | { success: false, error: string }} AutoLinkResult
+ */
+
+/**
+ * Tenta vincular o summoner ao Discord via IPC local.
+ * Retorna um objeto de resultado — não lança exceções.
+ * @param {string} summonerName
+ * @returns {Promise<AutoLinkResult>}
+ */
 async function tryAutoLinkDiscord(summonerName) {
   const clientId = process.env.DISCORD_CLIENT_ID;
   if (!clientId) {
-    safeLog(
-      "[discord-ipc] DISCORD_CLIENT_ID não configurado — auto-link desabilitado"
-    );
-    return;
+    safeLog("[discord-ipc] DISCORD_CLIENT_ID não configurado — auto-link desabilitado");
+    return { success: false, error: "DISCORD_CLIENT_ID não configurado" };
   }
 
   const backendBase = currentBackendBaseUrl;
   if (!backendBase) {
     safeLog("[discord-ipc] backendBaseUrl não disponível ainda — ignorando");
-    return;
+    return { success: false, error: "Backend não conectado" };
   }
 
   // Reutiliza cliente já conectado
   if (_discordIpcClient && _discordIpcClient.isConnected && _discordIpcClient.user) {
-    await _postAutoLink(backendBase, _discordIpcClient.user, summonerName);
-    return;
+    return _postAutoLink(backendBase, _discordIpcClient.user, summonerName);
   }
 
   // Cria novo cliente e conecta
   _discordIpcClient = new DiscordIpcClient(clientId);
-
   _discordIpcClient.on("disconnected", () => {
     safeLog("[discord-ipc] Conexão com Discord encerrada");
     _discordIpcClient = null;
@@ -1016,21 +1050,21 @@ async function tryAutoLinkDiscord(summonerName) {
 
   try {
     const user = await _discordIpcClient.connect();
-    safeLog(
-      `[discord-ipc] Usuário Discord detectado: ${user.username} (${user.id})`
-    );
-    await _postAutoLink(backendBase, user, summonerName);
+    safeLog(`[discord-ipc] Usuário Discord detectado: ${user.username} (${user.id})`);
+    return _postAutoLink(backendBase, user, summonerName);
   } catch (err) {
     safeLog("[discord-ipc] Não foi possível conectar ao Discord:", String(err));
     _discordIpcClient = null;
+    return { success: false, error: "Discord não encontrado — abra o Discord primeiro" };
   }
 }
 
 /**
- * Envia requisição de auto-link ao backend.
+ * Envia requisição de auto-link ao backend e retorna o resultado.
  * @param {string} backendBase
  * @param {{ id: string, username: string }} discordUser
  * @param {string} summonerName
+ * @returns {Promise<AutoLinkResult>}
  */
 async function _postAutoLink(backendBase, discordUser, summonerName) {
   const params = new URLSearchParams({
@@ -1058,25 +1092,43 @@ async function _postAutoLink(backendBase, discordUser, summonerName) {
         res.on("end", () => {
           try {
             const json = JSON.parse(body);
-            safeLog(
-              `[discord-ipc] Auto-link ${json.action}: ${discordUser.username} → ${summonerName}`
-            );
+            safeLog(`[discord-ipc] Auto-link ${json.action}: ${discordUser.username} → ${summonerName}`);
+            resolve({
+              success: true,
+              action: json.action,
+              summoner: summonerName,
+              discordUsername: discordUser.username,
+            });
           } catch (_) {
-            safeLog("[discord-ipc] Auto-link resposta:", body);
+            safeLog("[discord-ipc] Auto-link resposta inesperada:", body);
+            resolve({ success: false, error: "Resposta inesperada do backend" });
           }
-          resolve();
         });
       }
     );
 
     req.on("error", (err) => {
       safeLog("[discord-ipc] Erro na requisição auto-link:", String(err));
-      resolve();
+      resolve({ success: false, error: String(err) });
     });
 
     req.end();
   });
 }
+
+/**
+ * Handler IPC exposto ao renderer via preload.
+ * Permite que o botão "Vincular" na fila dispare o auto-link.
+ */
+ipcMain.handle("discord:auto-link", async () => {
+  if (!lastKnownSummoner) {
+    return {
+      success: false,
+      error: "League of Legends não detectado — abra o cliente primeiro",
+    };
+  }
+  return tryAutoLinkDiscord(lastKnownSummoner);
+});
 
 // ✅ Fase 7: Mapeamento de eventos gRPC → handlers (usado pelo stream)
 const GRPC_EVENT_MAPPING = {

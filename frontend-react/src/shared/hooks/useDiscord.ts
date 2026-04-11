@@ -91,9 +91,14 @@ export function useDiscord() {
         });
     }, [store.users]);
 
+    const refreshDiscordData = useCallback(async () => {
+        await store.fetchUsers();
+    }, [store.fetchUsers]);
+
     return {
         ...store,
         joinDiscordQueue,
-        checkPlayerOnDiscord
+        checkPlayerOnDiscord,
+        refreshDiscordData,
     };
 }

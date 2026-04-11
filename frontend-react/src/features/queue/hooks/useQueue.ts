@@ -24,6 +24,7 @@ export function useQueue() {
         users: discordUsers,
         checkPlayerOnDiscord,
         isDataStale,
+        refreshDiscordData,
     } = useDiscord();
 
     // Local state
@@ -225,10 +226,39 @@ export function useQueue() {
         }
     }, [isRefreshing]);
 
-    const inviteToLink = useCallback((user: any) => {
-        console.log('🔗 [Queue] Use !vincular no Discord:', user.username);
-        // Backend handles this
-    }, []);
+    const inviteToLink = useCallback(async (_user: any) => {
+        const electronAPI = (window as any).electronAPI;
+        if (!electronAPI?.discordAutoLink) {
+            // Fora do Electron (browser): instrui o usuário
+            alert('Use o comando /vincular no Discord para vincular sua conta.');
+            return;
+        }
+
+        const result = await electronAPI.discordAutoLink();
+
+        if (result?.success) {
+            if (result.action === 'unchanged') {
+                // Já estava vinculado — só atualiza a lista
+            }
+            // Recarrega os dados do Discord para refletir o novo vínculo
+            try {
+                await refreshDiscordData();
+            } catch (_) { /* não crítico */ }
+        } else {
+            const msg = result?.error || 'Erro desconhecido';
+            console.warn('[vincular] Auto-link falhou:', msg);
+            // Se Discord IPC não está disponível, orienta o usuário
+            if (msg.includes('DISCORD_CLIENT_ID')) {
+                alert('Configure DISCORD_CLIENT_ID no ambiente do Electron para vincular automaticamente.');
+            } else if (msg.includes('Discord não encontrado')) {
+                alert('Abra o Discord e tente novamente.');
+            } else if (msg.includes('League of Legends')) {
+                alert('Abra o League of Legends e tente novamente.');
+            } else {
+                alert(`Erro ao vincular: ${msg}`);
+            }
+        }
+    }, [refreshDiscordData]);
 
     // Handlers
     const handleJoinClick = useCallback(() => {
