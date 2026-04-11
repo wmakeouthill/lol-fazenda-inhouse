@@ -190,6 +190,7 @@ class MatchServicer(match_pb2_grpc.MatchServiceServicer):
                     match_id=match_id,
                     summoner_name=summoner_name,
                     lcu_game_id=game_id,
+                    custom_session_id=custom_session_id,
                 )
                 await session.commit()
 
