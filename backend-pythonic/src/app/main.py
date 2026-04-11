@@ -46,6 +46,7 @@ from app.infrastructure.tasks.matchmaking_orchestrator_task import MatchmakingOr
 from app.infrastructure.tasks.queue_broadcast_task import QueueBroadcastTask
 from app.application.services.database_seeder_service import DatabaseSeederService
 from app.interfaces.websocket.event_bridge import register_realtime_event_bridges
+from app.interfaces.discord.event_bridge import register_discord_event_bridges
 from app.interfaces.api.v1.routers import (
     admin_router,
     champion_router,
@@ -198,6 +199,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
     # Mantem browser mode do Angular funcional via WebSocket sem afetar o caminho gRPC do Electron.
     register_realtime_event_bridges()
+    register_discord_event_bridges()
 
     # task_manager.register(QueueBroadcastTask())
     if task_manager.get_task("matchmaking_orchestrator") is None:

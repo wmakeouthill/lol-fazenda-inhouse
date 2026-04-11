@@ -152,7 +152,10 @@ class DiscordService:
         self._event_handlers: list[DiscordEventHandler] = []
         self._lock = asyncio.Lock()
         self._ready_event = asyncio.Event()
-        
+
+        # Rastreia canais temporários por partida: match_id -> (blue_channel_id, red_channel_id)
+        self._match_channels: dict[int, tuple[str, str]] = {}
+
         # Callbacks para eventos customizados
         self._on_queue_join_callback: Callable[[str, str], Any] | None = None
         self._on_queue_leave_callback: Callable[[str], Any] | None = None
@@ -792,7 +795,161 @@ class DiscordService:
             raise DiscordError("Sem permissão para mover membros")
         except Exception as e:
             raise DiscordError(f"Erro ao mover membro: {e}") from e
-    
+
+    # ------------------------------------------------------------------------
+    # MATCH TEMPORARY CHANNELS
+    # ------------------------------------------------------------------------
+
+    async def create_match_channels(
+        self,
+        guild_id: str,
+        match_id: int,
+        category_id: str | None = None,
+    ) -> tuple[str, str]:
+        """Cria canais de voz temporários para a partida.
+
+        Retorna (blue_channel_id, red_channel_id).
+        """
+        if not self._bot or self._status != BotStatus.CONNECTED:
+            raise DiscordError(BOT_NOT_CONNECTED)
+
+        bot = self._require_bot()
+        guild = bot.get_guild(int(guild_id))
+        if not guild:
+            raise DiscordError(f"Guild {guild_id} não encontrada")
+
+        category = None
+        if category_id:
+            category = guild.get_channel(int(category_id))
+
+        try:
+            blue_channel = await guild.create_voice_channel(
+                f"🔵 Time Azul #{match_id}",
+                category=category,
+            )
+            red_channel = await guild.create_voice_channel(
+                f"🔴 Time Vermelho #{match_id}",
+                category=category,
+            )
+        except discord.Forbidden:
+            raise DiscordError("Sem permissão para criar canais de voz")
+        except Exception as e:
+            raise DiscordError(f"Erro ao criar canais temporários: {e}") from e
+
+        self._match_channels[match_id] = (str(blue_channel.id), str(red_channel.id))
+        logger.info(
+            "Canais temporários criados: match=%s blue=%s red=%s",
+            match_id,
+            blue_channel.id,
+            red_channel.id,
+        )
+        return str(blue_channel.id), str(red_channel.id)
+
+    async def move_match_players_to_channels(
+        self,
+        guild_id: str,
+        match_id: int,
+        blue_user_ids: list[str],
+        red_user_ids: list[str],
+    ) -> dict[str, bool]:
+        """Move os jogadores da partida para seus respectivos canais temporários.
+
+        Apenas move quem estiver em algum canal de voz no momento.
+        """
+        if not self._bot or self._status != BotStatus.CONNECTED:
+            raise DiscordError(BOT_NOT_CONNECTED)
+
+        channels = self._match_channels.get(match_id)
+        if not channels:
+            raise DiscordError(f"Canais da partida {match_id} não encontrados")
+
+        blue_channel_id, red_channel_id = channels
+        bot = self._require_bot()
+        guild = bot.get_guild(int(guild_id))
+        if not guild:
+            raise DiscordError(f"Guild {guild_id} não encontrada")
+
+        blue_channel = guild.get_channel(int(blue_channel_id))
+        red_channel = guild.get_channel(int(red_channel_id))
+
+        results: dict[str, bool] = {}
+
+        async def _try_move(user_id: str, target_channel: Any) -> bool:
+            member = guild.get_member(int(user_id))
+            if not member or not member.voice:
+                return False
+            try:
+                await member.move_to(target_channel)
+                logger.info("Movido %s para %s", member.display_name, target_channel.name)
+                return True
+            except Exception as exc:
+                logger.error("Erro ao mover %s: %s", user_id, exc)
+                return False
+
+        for user_id in blue_user_ids:
+            results[user_id] = await _try_move(user_id, blue_channel)
+
+        for user_id in red_user_ids:
+            results[user_id] = await _try_move(user_id, red_channel)
+
+        return results
+
+    async def cleanup_match_channels(self, guild_id: str, match_id: int) -> int:
+        """Move TODOS os membros dos canais temporários para o lobby e os deleta.
+
+        Retorna o número de membros movidos.
+        """
+        if not self._bot or self._status != BotStatus.CONNECTED:
+            raise DiscordError(BOT_NOT_CONNECTED)
+
+        channels = self._match_channels.get(match_id)
+        if not channels:
+            logger.debug("Canais da partida %s não encontrados para limpeza", match_id)
+            return 0
+
+        config = self._guild_configs.get(guild_id)
+        if not config or not config.lobby_voice_channel_id:
+            raise DiscordError(f"Canal de lobby não configurado para guild {guild_id}")
+
+        bot = self._require_bot()
+        guild = bot.get_guild(int(guild_id))
+        if not guild:
+            raise DiscordError(f"Guild {guild_id} não encontrada")
+
+        lobby_channel = guild.get_channel(int(config.lobby_voice_channel_id))
+        if not lobby_channel or not isinstance(lobby_channel, discord.VoiceChannel):
+            raise DiscordError("Canal de lobby inválido")
+
+        moved_count = 0
+        blue_channel_id, red_channel_id = channels
+
+        for channel_id in (blue_channel_id, red_channel_id):
+            channel = guild.get_channel(int(channel_id))
+            if not channel or not isinstance(channel, discord.VoiceChannel):
+                continue
+
+            for member in list(channel.members):
+                try:
+                    await member.move_to(lobby_channel)
+                    moved_count += 1
+                    logger.info("Movido %s para lobby após partida %s", member.display_name, match_id)
+                except Exception as exc:
+                    logger.error("Erro ao mover %s para lobby: %s", member.display_name, exc)
+
+            try:
+                await channel.delete(reason=f"Partida #{match_id} encerrada")
+                logger.info("Canal %s deletado (match=%s)", channel.name, match_id)
+            except Exception as exc:
+                logger.error("Erro ao deletar canal %s: %s", channel_id, exc)
+
+        del self._match_channels[match_id]
+        logger.info(
+            "Limpeza concluída: match=%s moved=%s",
+            match_id,
+            moved_count,
+        )
+        return moved_count
+
     # ------------------------------------------------------------------------
     # MESSAGING
     # ------------------------------------------------------------------------
@@ -1223,7 +1380,29 @@ class NullDiscordService:
 
     async def move_to_lobby(self, _guild_id: str, _user_id: str) -> bool:
         return await self._noop_bool(False)
-    
+
+    async def create_match_channels(
+        self,
+        _guild_id: str,
+        _match_id: int,
+        _category_id: str | None = None,
+    ) -> tuple[str, str]:
+        await asyncio.sleep(0)
+        return ("", "")
+
+    async def move_match_players_to_channels(
+        self,
+        _guild_id: str,
+        _match_id: int,
+        _blue_user_ids: list[str],
+        _red_user_ids: list[str],
+    ) -> dict[str, bool]:
+        return await self._noop_dict()
+
+    async def cleanup_match_channels(self, _guild_id: str, _match_id: int) -> int:
+        await asyncio.sleep(0)
+        return 0
+
     async def send_notification(self, _guild_id: str, _message: str, _embed: dict | None = None) -> bool:
         return await self._noop_bool(False)
     
