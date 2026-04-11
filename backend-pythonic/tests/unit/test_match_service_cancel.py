@@ -168,3 +168,19 @@ async def test_cancel_in_progress_stops_monitoring_and_publishes_game_cancelled(
     assert published_events[0][0] == "game.cancelled"
     assert published_events[0][1]["players"] == match.all_players
     assert published_events[0][1]["recipients"] == match.all_players
+
+
+@pytest.mark.asyncio
+async def test_get_by_id_preserves_lcu_match_data() -> None:
+    match = _build_match("in_progress")
+    match.detected_by_lcu = True
+    match.riot_game_id = "98765"
+    match.lcu_match_data = {
+        "gameId": 98765,
+        "platformId": "BR1",
+    }
+    service = MatchService(FakeMatchRepository(match), FakePlayerRepository())
+
+    response = await service.get_by_id(55)
+
+    assert response.lcu_match_data == match.lcu_match_data

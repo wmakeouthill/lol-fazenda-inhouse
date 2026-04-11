@@ -534,6 +534,7 @@ class MatchService:
             pick_ban_data=match.pick_ban_data,
             riot_game_id=match.riot_game_id,
             detected_by_lcu=match.detected_by_lcu,
+            lcu_match_data=match.lcu_match_data,
             actual_winner=match.actual_winner,
         )
 

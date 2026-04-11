@@ -67,6 +67,7 @@ async def test_simulate_from_lcu_match_creates_in_progress_match() -> None:
     assert result.match.status == MatchStatus.IN_PROGRESS.value
     assert result.match.actual_winner == 1
     assert result.match.winner_team == 1
+    assert result.match.lcu_match_data["gameId"] == 98765
     assert len(result.match.team1_players) == 5
     assert len(result.match.team2_players) == 5
     assert result.response_body["success"] is True
@@ -74,7 +75,9 @@ async def test_simulate_from_lcu_match_creates_in_progress_match() -> None:
     assert result.game_started_payload["matchId"] == 77
     assert result.game_started_payload["status"] == MatchStatus.IN_PROGRESS.value
     assert result.game_started_payload["gameData"]["status"] == MatchStatus.IN_PROGRESS.value
+    assert result.game_started_payload["gameData"]["originalMatchData"]["gameId"] == 98765
     assert result.game_started_payload["gameData"]["pickBanData"]["lcuGameId"] == 98765
+    assert result.game_started_payload["gameData"]["pickBanData"]["lcuMatchData"]["gameId"] == 98765
     assert result.match.pick_ban_data["currentIndex"] == 20
     assert len(result.match.pick_ban_data["actions"]) == 20
     assert result.match.pick_ban_data["teams"]["blue"]["allBans"] == [101, 102, 103, 104, 105]

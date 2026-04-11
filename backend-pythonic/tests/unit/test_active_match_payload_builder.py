@@ -57,6 +57,8 @@ def test_build_active_match_payload_normalizes_in_progress_contract() -> None:
     assert payload["sessionId"] == "match-42"
     assert payload["gameId"] == "987654321"
     assert payload["originalMatchId"] == 987654321
+    assert payload["originalMatchData"]["gameId"] == 987654321
+    assert payload["pickBanData"]["lcuMatchData"]["gameId"] == 987654321
     assert payload["riotId"] == "BR1_987654321"
     assert payload["actualWinner"] == 1
     assert payload["detectedByLCU"] is True

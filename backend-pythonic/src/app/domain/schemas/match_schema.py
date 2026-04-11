@@ -109,6 +109,7 @@ class MatchResponse(MatchSummary):
     # LCU
     riot_game_id: Optional[str] = None
     detected_by_lcu: bool = False
+    lcu_match_data: Optional[dict[str, Any]] = None
     actual_winner: Optional[int] = None
     
     model_config = {"from_attributes": True}
