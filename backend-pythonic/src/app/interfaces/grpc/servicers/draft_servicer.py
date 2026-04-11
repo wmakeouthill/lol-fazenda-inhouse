@@ -6,6 +6,7 @@ from app.infrastructure.external.champion_service import get_champion_service
 from app.application.services.draft_confirmation_service import DraftConfirmationService
 from app.application.services.idempotency_service import IdempotencyService
 from app.application.services.match_service import MatchService
+from app.application.services.session_ownership_service import is_custom_session_owner
 from app.infrastructure.repositories.idempotency_request_repository_impl import SQLAlchemyIdempotencyRequestRepository
 from app.infrastructure.repositories.match_repository_impl import SQLAlchemyMatchRepository
 from app.infrastructure.repositories.player_repository_impl import SQLAlchemyPlayerRepository
@@ -14,9 +15,11 @@ from app.domain.exceptions import (
     DraftNotFoundError,
     InvalidDraftActionError,
     MatchNotFoundError,
+    PlayerNotInMatchError,
 )
 from app.interfaces.grpc.generated.lol_fazenda.gateway.v1 import draft_pb2
 from app.interfaces.grpc.generated.lol_fazenda.gateway.v1 import draft_pb2_grpc
+from app.interfaces.grpc.session_metadata import get_custom_session_id
 
 logger = logging.getLogger(__name__)
 
@@ -33,6 +36,7 @@ class DraftServicer(draft_pb2_grpc.DraftServiceServicer):
         summoner_name = request.summoner_name
         match_id = request.match_id
         champion_id = request.champion_id
+        custom_session_id = get_custom_session_id(context)
 
         if not summoner_name:
             context.set_code(grpc.StatusCode.INVALID_ARGUMENT)
@@ -49,7 +53,17 @@ class DraftServicer(draft_pb2_grpc.DraftServiceServicer):
             context.set_details("ID do campeão não informado")
             return draft_pb2.PickChampionResponse(success=False, message="ID do campeão não informado")
 
+        if not custom_session_id:
+            context.set_code(grpc.StatusCode.INVALID_ARGUMENT)
+            context.set_details("custom_session_id required")
+            return draft_pb2.PickChampionResponse(success=False, message="custom_session_id required")
+
         try:
+            await self._ensure_player_session_owner(
+                match_id,
+                summoner_name,
+                custom_session_id,
+            )
             draft_service = get_draft_service()
             champion_service = get_champion_service()
             
@@ -76,6 +90,14 @@ class DraftServicer(draft_pb2_grpc.DraftServiceServicer):
             context.set_code(grpc.StatusCode.NOT_FOUND)
             context.set_details(f"Draft não encontrado para partida {match_id}")
             return draft_pb2.PickChampionResponse(success=False, message="Draft não encontrado")
+        except MatchNotFoundError:
+            context.set_code(grpc.StatusCode.NOT_FOUND)
+            context.set_details(f"Partida {match_id} nao encontrada")
+            return draft_pb2.PickChampionResponse(success=False, message="Partida nao encontrada")
+        except PlayerNotInMatchError:
+            context.set_code(grpc.StatusCode.PERMISSION_DENIED)
+            context.set_details("custom_session_id nao pertence ao jogador da partida")
+            return draft_pb2.PickChampionResponse(success=False, message="custom_session_id invalido")
         except InvalidDraftActionError as e:
             context.set_code(grpc.StatusCode.FAILED_PRECONDITION)
             context.set_details(str(e))
@@ -91,6 +113,7 @@ class DraftServicer(draft_pb2_grpc.DraftServiceServicer):
         summoner_name = request.summoner_name
         match_id = request.match_id
         champion_id = request.champion_id
+        custom_session_id = get_custom_session_id(context)
 
         if not summoner_name:
             context.set_code(grpc.StatusCode.INVALID_ARGUMENT)
@@ -107,7 +130,17 @@ class DraftServicer(draft_pb2_grpc.DraftServiceServicer):
             context.set_details("ID do campeão não informado")
             return draft_pb2.BanChampionResponse(success=False, message="ID do campeão não informado")
 
+        if not custom_session_id:
+            context.set_code(grpc.StatusCode.INVALID_ARGUMENT)
+            context.set_details("custom_session_id required")
+            return draft_pb2.BanChampionResponse(success=False, message="custom_session_id required")
+
         try:
+            await self._ensure_player_session_owner(
+                match_id,
+                summoner_name,
+                custom_session_id,
+            )
             draft_service = get_draft_service()
             champion_service = get_champion_service()
             
@@ -134,6 +167,14 @@ class DraftServicer(draft_pb2_grpc.DraftServiceServicer):
             context.set_code(grpc.StatusCode.NOT_FOUND)
             context.set_details(f"Draft não encontrado para partida {match_id}")
             return draft_pb2.BanChampionResponse(success=False, message="Draft não encontrado")
+        except MatchNotFoundError:
+            context.set_code(grpc.StatusCode.NOT_FOUND)
+            context.set_details(f"Partida {match_id} não encontrada")
+            return draft_pb2.BanChampionResponse(success=False, message="Partida não encontrada")
+        except PlayerNotInMatchError:
+            context.set_code(grpc.StatusCode.PERMISSION_DENIED)
+            context.set_details("custom_session_id não pertence ao jogador da partida")
+            return draft_pb2.BanChampionResponse(success=False, message="custom_session_id inválido")
         except InvalidDraftActionError as e:
             context.set_code(grpc.StatusCode.FAILED_PRECONDITION)
             context.set_details(str(e))
@@ -156,6 +197,7 @@ class DraftServicer(draft_pb2_grpc.DraftServiceServicer):
         """Confirma o draft final para um jogador."""
         summoner_name = request.summoner_name
         match_id = request.match_id
+        custom_session_id = get_custom_session_id(context)
 
         if not summoner_name:
             context.set_code(grpc.StatusCode.INVALID_ARGUMENT)
@@ -167,7 +209,17 @@ class DraftServicer(draft_pb2_grpc.DraftServiceServicer):
             context.set_details("ID da partida não informado")
             return draft_pb2.ConfirmDraftResponse(success=False)
 
+        if not custom_session_id:
+            context.set_code(grpc.StatusCode.INVALID_ARGUMENT)
+            context.set_details("custom_session_id required")
+            return draft_pb2.ConfirmDraftResponse(success=False)
+
         try:
+            await self._ensure_player_session_owner(
+                match_id,
+                summoner_name,
+                custom_session_id,
+            )
             # Cria serviços necessários diretamente
             async with AsyncSessionLocal() as session:
                 idempotency_repo = SQLAlchemyIdempotencyRequestRepository(session)
@@ -183,6 +235,7 @@ class DraftServicer(draft_pb2_grpc.DraftServiceServicer):
                 result = await confirmation_service.confirm(
                     match_id=match_id,
                     summoner_name=summoner_name,
+                    custom_session_id=custom_session_id,
                 )
 
             logger.info(f"[gRPC] {summoner_name} confirmou draft em match {match_id} ({result.confirmed_count}/{result.total_players})")
@@ -193,8 +246,26 @@ class DraftServicer(draft_pb2_grpc.DraftServiceServicer):
             context.set_code(grpc.StatusCode.NOT_FOUND)
             context.set_details(f"Partida {match_id} não encontrada")
             return draft_pb2.ConfirmDraftResponse(success=False)
+        except PlayerNotInMatchError:
+            context.set_code(grpc.StatusCode.PERMISSION_DENIED)
+            context.set_details("custom_session_id não pertence ao jogador da partida")
+            return draft_pb2.ConfirmDraftResponse(success=False)
         except Exception as e:
             logger.error(f"Erro ao confirmar draft: {e}", exc_info=True)
             context.set_code(grpc.StatusCode.INTERNAL)
             context.set_details(str(e))
             return draft_pb2.ConfirmDraftResponse(success=False)
+
+    async def _ensure_player_session_owner(
+        self,
+        match_id: int,
+        summoner_name: str,
+        custom_session_id: str,
+    ) -> None:
+        async with AsyncSessionLocal() as session:
+            match = await SQLAlchemyMatchRepository(session).get_by_id(match_id)
+            if not match:
+                raise MatchNotFoundError(match_id)
+
+        if not is_custom_session_owner(match, summoner_name, custom_session_id):
+            raise PlayerNotInMatchError(summoner_name, match_id)

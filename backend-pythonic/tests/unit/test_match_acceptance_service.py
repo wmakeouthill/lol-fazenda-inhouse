@@ -32,10 +32,17 @@ async def test_create_acceptance_uses_same_match_found_payload_for_all_channels(
     notified_payloads: list[dict] = []
     timer_calls: list[tuple[int, int]] = []
 
-    async def fake_build(*, match_id: int, player_names: list[str], timeout_seconds: int):
+    async def fake_build(
+        *,
+        match_id: int,
+        player_names: list[str],
+        timeout_seconds: int,
+        player_session_ids: dict[str, str] | None = None,
+    ):
         assert match_id == 401
         assert player_names == ["Blue1#BR1", "Red1#BR1"]
         assert timeout_seconds == 30
+        assert player_session_ids is None
         return payload
 
     async def fake_notify(players: list[str], notification_payload: dict) -> None:

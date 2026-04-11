@@ -24,8 +24,15 @@ from app.application.services.game_monitoring_service import (
 )
 from app.application.services.idempotency_service import IdempotencyService
 from app.application.services.match_service import MatchService
+from app.application.services.session_ownership_service import (
+    find_player_custom_session_id,
+)
 from app.domain.enums.match_status import MatchStatus
-from app.domain.exceptions import InvalidMatchStatusError, MatchNotFoundError
+from app.domain.exceptions import (
+    InvalidMatchStatusError,
+    MatchNotFoundError,
+    PlayerNotInMatchError,
+)
 from app.domain.schemas.match_schema import MatchResponse
 from app.infrastructure.cache.concurrency import DistributedLock, event_bus
 from app.infrastructure.database.session import AsyncSessionLocal
@@ -78,6 +85,7 @@ class DraftConfirmationService:
         self,
         match_id: int,
         summoner_name: str,
+        custom_session_id: Optional[str] = None,
     ) -> ConfirmationStatus:
         """
         Registra confirmacao de um jogador.
@@ -101,6 +109,13 @@ class DraftConfirmationService:
 
             if not pick_ban_data:
                 raise MatchNotFoundError(match_id)
+
+            self._ensure_confirmation_session_owner(
+                pick_ban_data,
+                match_id,
+                summoner_name,
+                custom_session_id,
+            )
 
             if not self._is_draft_ready_for_confirmation(pick_ban_data):
                 current_status = str(
@@ -146,6 +161,27 @@ class DraftConfirmationService:
             game_data = await self._transition_to_in_progress(match_id, pick_ban_data)
 
         return self._build_status_with_game_data(pick_ban_data, game_data)
+
+    def _ensure_confirmation_session_owner(
+        self,
+        pick_ban_data: dict[str, Any],
+        match_id: int,
+        summoner_name: str,
+        custom_session_id: Optional[str],
+    ) -> None:
+        expected_session_id = find_player_custom_session_id(
+            pick_ban_data,
+            summoner_name,
+        )
+        normalized_session_id = str(custom_session_id or "").strip()
+
+        if expected_session_id:
+            if expected_session_id != normalized_session_id:
+                raise PlayerNotInMatchError(summoner_name, match_id)
+            return
+
+        if not self._is_bot_player(summoner_name):
+            raise PlayerNotInMatchError(summoner_name, match_id)
 
     async def get_status(self, match_id: int) -> ConfirmationStatus:
         """Retorna o status atual de confirmacao."""

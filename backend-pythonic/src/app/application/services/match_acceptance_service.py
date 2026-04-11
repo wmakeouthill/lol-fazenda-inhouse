@@ -102,6 +102,7 @@ class MatchAcceptanceService:
         match_id: int,
         player_names: list[str],
         timeout_seconds: Optional[int] = None,
+        player_session_ids: Optional[dict[str, str]] = None,
     ) -> AcceptanceState:
         """
         Cria sessão de aceitação para uma partida.
@@ -121,12 +122,14 @@ class MatchAcceptanceService:
             match_id=match_id,
             player_names=player_names,
             timeout_seconds=timeout,
+            player_session_ids=player_session_ids,
         )
         
         match_found_payload = await self._build_match_found_payload(
             match_id=match_id,
             player_names=player_names,
             timeout_seconds=timeout,
+            player_session_ids=player_session_ids,
         )
 
         # CRÍTICO: dispara os dois caminhos ao mesmo tempo para todos os 10 jogadores.
@@ -219,6 +222,7 @@ class MatchAcceptanceService:
         self,
         match_id: int,
         summoner_name: str,
+        custom_session_id: Optional[str] = None,
     ) -> AcceptanceResult:
         """
         Registra aceitação de um jogador.
@@ -261,6 +265,12 @@ class MatchAcceptanceService:
             
             if summoner_name not in state.players:
                 raise PlayerNotInMatchError(summoner_name, match_id)
+            self._ensure_acceptance_session_owner(
+                state,
+                match_id,
+                summoner_name,
+                custom_session_id,
+            )
             
             if state.is_expired:
                 raise AcceptanceExpiredError(match_id)
@@ -332,6 +342,7 @@ class MatchAcceptanceService:
                 "accepted_count": accepted_count,
                 "total_count": total_count,
                 "all_accepted": state.all_accepted,
+                "customSessionId": custom_session_id,
             })
             
             logger.info(
@@ -352,6 +363,7 @@ class MatchAcceptanceService:
         self,
         match_id: int,
         summoner_name: str,
+        custom_session_id: Optional[str] = None,
     ) -> AcceptanceResult:
         """
         Registra recusa de um jogador.
@@ -372,6 +384,12 @@ class MatchAcceptanceService:
             
             if summoner_name not in state.players:
                 raise PlayerNotInMatchError(summoner_name, match_id)
+            self._ensure_acceptance_session_owner(
+                state,
+                match_id,
+                summoner_name,
+                custom_session_id,
+            )
             
             if state.is_expired:
                 raise AcceptanceExpiredError(match_id)
@@ -415,12 +433,31 @@ class MatchAcceptanceService:
             await event_bus.publish("match.player_declined", {
                 "match_id": match_id,
                 "summoner_name": summoner_name,
+                "customSessionId": custom_session_id,
             })
             
             # Recusa cancela a partida
             await self._complete_acceptance(match_id, success=False, declined_by=summoner_name)
             
             return result
+
+    def _ensure_acceptance_session_owner(
+        self,
+        state: AcceptanceState,
+        match_id: int,
+        summoner_name: str,
+        custom_session_id: Optional[str],
+    ) -> None:
+        expected_session_id = state.player_session_ids.get(summoner_name)
+        normalized_session_id = str(custom_session_id or "").strip()
+
+        if expected_session_id:
+            if expected_session_id != normalized_session_id:
+                raise PlayerNotInMatchError(summoner_name, match_id)
+            return
+
+        if not self._is_bot_player(summoner_name):
+            raise PlayerNotInMatchError(summoner_name, match_id)
     
     async def get_status(self, match_id: int) -> Optional[AcceptanceStatus]:
         """Retorna status atual da aceitação."""
@@ -829,6 +866,7 @@ class MatchAcceptanceService:
         match_id: int,
         player_names: list[str],
         timeout_seconds: int,
+        player_session_ids: Optional[dict[str, str]] = None,
     ) -> dict[str, Any]:
         """Monta payload completo de match_found reutilizado por gRPC e WebSocket."""
         from app.infrastructure.database.session import AsyncSessionLocal
@@ -849,6 +887,7 @@ class MatchAcceptanceService:
             "totalPlayers": len(player_names),
             "players": list(player_names),
             "recipients": list(player_names),
+            "customSessionIds": list((player_session_ids or {}).values()),
         }
 
         async with AsyncSessionLocal() as session:
@@ -907,6 +946,7 @@ class MatchAcceptanceService:
         payload.setdefault("totalPlayers", len(player_names))
         payload["players"] = list(player_names)
         payload["recipients"] = list(player_names)
+        payload["customSessionIds"] = list((player_session_ids or {}).values())
         return payload
 
     async def _notify_match_found(

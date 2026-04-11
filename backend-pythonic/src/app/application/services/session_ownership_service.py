@@ -1,0 +1,94 @@
+"""Helpers to validate Electron session ownership for player actions."""
+
+from typing import Any
+
+
+CUSTOM_SESSION_ID_KEYS = {
+    "customSessionId",
+    "custom_session_id",
+}
+PLAYER_NAME_KEYS = {
+    "summonerName",
+    "summoner_name",
+    "playerName",
+    "player_name",
+}
+
+
+def find_player_custom_session_id(source: Any, summoner_name: str) -> str:
+    """Return the custom session id bound to a player in match payload data."""
+    normalized_summoner = _normalize_identity(summoner_name)
+    if not normalized_summoner:
+        return ""
+
+    for node in _iter_dicts(source):
+        node_summoner = _extract_player_name(node)
+        if _normalize_identity(node_summoner) != normalized_summoner:
+            continue
+
+        session_id = _extract_custom_session_id(node)
+        if session_id:
+            return session_id
+
+    return ""
+
+
+def is_custom_session_owner(
+    source: Any,
+    summoner_name: str,
+    custom_session_id: str,
+) -> bool:
+    """Strictly checks if custom_session_id is the session bound to summoner_name."""
+    expected_session_id = find_player_custom_session_id(source, summoner_name)
+    return bool(
+        expected_session_id
+        and _normalize_session_id(expected_session_id)
+        == _normalize_session_id(custom_session_id)
+    )
+
+
+def _iter_dicts(source: Any):
+    if isinstance(source, dict):
+        yield source
+        for value in source.values():
+            yield from _iter_dicts(value)
+    elif isinstance(source, list):
+        for item in source:
+            yield from _iter_dicts(item)
+    else:
+        pick_ban_data = getattr(source, "pick_ban_data", None)
+        if pick_ban_data:
+            yield from _iter_dicts(pick_ban_data)
+
+        participants_data = getattr(source, "participants_data", None)
+        if participants_data:
+            yield from _iter_dicts(participants_data)
+
+
+def _extract_player_name(node: dict[str, Any]) -> str:
+    for key in PLAYER_NAME_KEYS:
+        value = node.get(key)
+        if value:
+            return str(value)
+    return ""
+
+
+def _extract_custom_session_id(node: dict[str, Any]) -> str:
+    for key in CUSTOM_SESSION_ID_KEYS:
+        session_id = _normalize_session_id(node.get(key))
+        if session_id:
+            return session_id
+
+    metadata = node.get("metadata")
+    if isinstance(metadata, dict):
+        return _extract_custom_session_id(metadata)
+
+    return ""
+
+
+def _normalize_identity(value: Any) -> str:
+    return str(value or "").strip().lower().replace(" ", "")
+
+
+def _normalize_session_id(value: Any) -> str:
+    return str(value or "").strip()

@@ -36,6 +36,7 @@ class CriticalEventAckRequest(BaseModel):
     matchId: int
     playerName: Optional[str] = None
     summonerName: Optional[str] = None
+    customSessionId: Optional[str] = None
 
 
 @router.get("/status")
@@ -152,16 +153,16 @@ async def acknowledge_critical_event(
             "acknowledged": False,
         }
 
-    summoner_name = body.summonerName or body.playerName
-    if not summoner_name:
+    custom_session_id = str(body.customSessionId or "").strip()
+    if not custom_session_id:
         return {
             "success": False,
-            "error": "missing summonerName",
+            "error": "missing customSessionId",
             "acknowledged": False,
         }
 
     acknowledged = await grpc_event_emitter.acknowledge_critical_event(
-        summoner_name=summoner_name,
+        custom_session_id=custom_session_id,
         event_type=normalized_event_type,
         match_id=body.matchId,
     )

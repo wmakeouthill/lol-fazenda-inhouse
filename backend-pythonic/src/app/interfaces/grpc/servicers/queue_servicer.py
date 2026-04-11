@@ -29,6 +29,7 @@ from app.infrastructure.repositories.queue_player_repository_impl import (
 )
 from app.interfaces.grpc.generated.lol_fazenda.gateway.v1 import queue_pb2
 from app.interfaces.grpc.generated.lol_fazenda.gateway.v1 import queue_pb2_grpc
+from app.interfaces.grpc.session_metadata import get_custom_session_id
 
 logger = logging.getLogger(__name__)
 
@@ -39,7 +40,15 @@ class QueueServicer(queue_pb2_grpc.QueueServiceServicer):
     async def JoinQueue(self, request, context):
         """Entra na fila."""
         summoner_name = request.summoner_name
+        custom_session_id = get_custom_session_id(context)
         require_discord = _require_discord_validation()
+        if not custom_session_id:
+            context.set_code(grpc.StatusCode.INVALID_ARGUMENT)
+            context.set_details("custom_session_id required")
+            return queue_pb2.JoinQueueResponse(
+                success=False,
+                message="custom_session_id required",
+            )
 
         try:
             async with AsyncSessionLocal() as session:
@@ -54,6 +63,7 @@ class QueueServicer(queue_pb2_grpc.QueueServiceServicer):
                         primaryLane=_parse_lane(request.primary_lane),
                         secondaryLane=_parse_lane(request.secondary_lane),
                         region=request.region or "br1",
+                        customSessionId=custom_session_id,
                     ),
                     require_discord=require_discord,
                 )
@@ -70,6 +80,7 @@ class QueueServicer(queue_pb2_grpc.QueueServiceServicer):
 
             await _publish_queue_events(
                 summoner_name=summoner_name,
+                custom_session_id=custom_session_id,
                 state=state,
                 player_left=False,
                 position=position,
@@ -108,6 +119,14 @@ class QueueServicer(queue_pb2_grpc.QueueServiceServicer):
     async def LeaveQueue(self, request, context):
         """Sai da fila."""
         summoner_name = request.summoner_name
+        custom_session_id = get_custom_session_id(context)
+        if not custom_session_id:
+            context.set_code(grpc.StatusCode.INVALID_ARGUMENT)
+            context.set_details("custom_session_id required")
+            return queue_pb2.LeaveQueueResponse(
+                success=False,
+                message="custom_session_id required",
+            )
 
         try:
             async with AsyncSessionLocal() as session:
@@ -116,12 +135,16 @@ class QueueServicer(queue_pb2_grpc.QueueServiceServicer):
                     SQLAlchemyQueuePlayerRepository(session),
                     SQLAlchemyDiscordLolLinkRepository(session),
                 )
-                await service.leave_queue(summoner_name)
+                await service.leave_queue(
+                    summoner_name,
+                    custom_session_id=custom_session_id,
+                )
                 state = await service.get_queue_state()
                 await session.commit()
 
             await _publish_queue_events(
                 summoner_name=summoner_name,
+                custom_session_id=custom_session_id,
                 state=state,
                 player_left=True,
             )
@@ -162,6 +185,7 @@ def _build_queue_players_payload(state: QueueStateResponse) -> list[dict]:
         players_data.append(
             {
                 "summonerName": player.summoner_name,
+                "customSessionId": player.custom_session_id,
                 "primaryLane": player.primary_lane.value,
                 "secondaryLane": player.secondary_lane.value,
                 "queuePosition": index,
@@ -176,6 +200,7 @@ def _build_queue_players_payload(state: QueueStateResponse) -> list[dict]:
 async def _publish_queue_events(
     *,
     summoner_name: str,
+    custom_session_id: str = "",
     state: QueueStateResponse,
     player_left: bool,
     position: int | None = None,
@@ -190,9 +215,17 @@ async def _publish_queue_events(
         "queueSize": state.total_players,
         "recipients": event_recipients,
     }
+    if custom_session_id:
+        event_payload["customSessionId"] = custom_session_id
+        event_payload["targetCustomSessionId"] = custom_session_id
     if position is not None:
         event_payload["position"] = position
 
+    custom_session_ids = [
+        player.custom_session_id
+        for player in state.players
+        if player.custom_session_id
+    ]
     await event_bus.publish(queue_event, event_payload)
     await event_bus.publish(
         "queue.queue_update",
@@ -205,5 +238,6 @@ async def _publish_queue_events(
             "data": players_payload,
             "isActive": True,
             "recipients": event_recipients,
+            "customSessionIds": custom_session_ids,
         },
     )

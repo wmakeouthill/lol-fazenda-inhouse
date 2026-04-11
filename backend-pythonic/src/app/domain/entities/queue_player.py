@@ -40,6 +40,13 @@ class QueuePlayer(Base):
     )
     region: Mapped[str] = mapped_column(String(10), default="br1", comment="Região")
     
+    custom_session_id: Mapped[Optional[str]] = mapped_column(
+        String(255),
+        nullable=True,
+        index=True,
+        comment="Sessao Electron/gRPC que entrou na fila",
+    )
+    
     # === Dados para Matchmaking ===
     custom_lp: Mapped[int] = mapped_column(Integer, default=0, comment="LP para ordenação")
     custom_mmr: Mapped[int] = mapped_column(Integer, default=1000, comment="MMR para balanceamento")
@@ -195,6 +202,7 @@ class QueuePlayer(Base):
         """Retorna dados para exibição na fila."""
         return {
             "summoner_name": self.summoner_name,
+            "custom_session_id": self.custom_session_id,
             "position": self.queue_position,
             "wait_time": self.wait_time_formatted,
             "custom_lp": self.custom_lp,

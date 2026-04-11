@@ -4,9 +4,11 @@ import grpc
 
 from app.application.services.game_monitoring_service import get_game_monitoring_service
 from app.application.services.match_completion_service import MatchCompletionService
+from app.application.services.session_ownership_service import is_custom_session_owner
 from app.domain.exceptions import (
     InvalidMatchStatusError,
     MatchNotFoundError,
+    PlayerNotInMatchError,
     ValidationError,
 )
 from app.infrastructure.database.session import AsyncSessionLocal
@@ -14,6 +16,7 @@ from app.infrastructure.repositories.match_repository_impl import SQLAlchemyMatc
 from app.infrastructure.repositories.player_repository_impl import SQLAlchemyPlayerRepository
 from app.interfaces.grpc.generated.lol_fazenda.gateway.v1 import game_pb2
 from app.interfaces.grpc.generated.lol_fazenda.gateway.v1 import game_pb2_grpc
+from app.interfaces.grpc.session_metadata import get_custom_session_id
 
 logger = logging.getLogger(__name__)
 
@@ -51,6 +54,7 @@ class GameServicer(game_pb2_grpc.GameServiceServicer):
         summoner_name = request.summoner_name
         match_id = request.match_id
         winner = request.winner
+        custom_session_id = get_custom_session_id(context)
 
         if not summoner_name:
             context.set_code(grpc.StatusCode.INVALID_ARGUMENT)
@@ -67,10 +71,22 @@ class GameServicer(game_pb2_grpc.GameServiceServicer):
             context.set_details("Vencedor invalido (use 'blue' ou 'red')")
             return response_type(success=False)
 
+        if not custom_session_id:
+            context.set_code(grpc.StatusCode.INVALID_ARGUMENT)
+            context.set_details("custom_session_id required")
+            return response_type(success=False)
+
         try:
             async with AsyncSessionLocal() as session:
+                match_repository = SQLAlchemyMatchRepository(session)
+                match = await match_repository.get_by_id(match_id)
+                if not match:
+                    raise MatchNotFoundError(match_id)
+                if not is_custom_session_owner(match, summoner_name, custom_session_id):
+                    raise PlayerNotInMatchError(summoner_name, match_id)
+
                 completion_service = MatchCompletionService(
-                    match_repository=SQLAlchemyMatchRepository(session),
+                    match_repository=match_repository,
                     player_repository=SQLAlchemyPlayerRepository(session),
                     monitoring_service=get_game_monitoring_service(),
                 )
@@ -93,6 +109,10 @@ class GameServicer(game_pb2_grpc.GameServiceServicer):
         except MatchNotFoundError:
             context.set_code(grpc.StatusCode.NOT_FOUND)
             context.set_details(f"Partida {match_id} nao encontrada")
+            return response_type(success=False)
+        except PlayerNotInMatchError:
+            context.set_code(grpc.StatusCode.PERMISSION_DENIED)
+            context.set_details("custom_session_id nao pertence ao jogador da partida")
             return response_type(success=False)
         except InvalidMatchStatusError as exc:
             context.set_code(grpc.StatusCode.FAILED_PRECONDITION)

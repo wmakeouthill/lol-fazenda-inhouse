@@ -19,6 +19,7 @@ except ImportError:
     pass
 
 from app.interfaces.grpc.event_emitter import grpc_event_emitter
+from app.interfaces.grpc.session_metadata import get_custom_session_id
 
 logger = logging.getLogger(__name__)
 
@@ -37,6 +38,9 @@ class SessionServicer(session_pb2_grpc.SessionServiceServicer):
         if not summoner_name:
             await context.abort(grpc.StatusCode.INVALID_ARGUMENT, "Summoner name required")
             return
+        if not custom_session_id:
+            await context.abort(grpc.StatusCode.INVALID_ARGUMENT, "Custom session id required")
+            return
 
         logger.info(f"OpenEventStream started for {summoner_name} (session: {custom_session_id})")
         
@@ -53,7 +57,13 @@ class SessionServicer(session_pb2_grpc.SessionServiceServicer):
                 event_type="CONNECTED",
                 timestamp_ms=int(time.time() * 1000),
                 message_id="init",
-                payload_json=f'{{"summonerName": "{summoner_name}"}}'
+                payload_json=json.dumps(
+                    {
+                        "summonerName": summoner_name,
+                        "customSessionId": custom_session_id,
+                        "targetCustomSessionId": custom_session_id,
+                    }
+                )
             )
             
             while True:
@@ -67,7 +77,11 @@ class SessionServicer(session_pb2_grpc.SessionServiceServicer):
             logger.error(f"Error in OpenEventStream for {summoner_name}: {e}")
             raise
         finally:
-            await grpc_event_emitter.unregister_listener(summoner_name, queue)
+            await grpc_event_emitter.unregister_listener(
+                summoner_name,
+                queue,
+                custom_session_id if custom_session_id else "",
+            )
 
     async def Heartbeat(
         self, 
@@ -92,6 +106,7 @@ class SessionServicer(session_pb2_grpc.SessionServiceServicer):
         """
         summoner_name = request.summoner_name
         token = request.token
+        custom_session_id = get_custom_session_id(context)
         
         if not summoner_name:
             context.set_code(grpc.StatusCode.INVALID_ARGUMENT)
@@ -99,6 +114,20 @@ class SessionServicer(session_pb2_grpc.SessionServiceServicer):
             return session_pb2.ConfirmIdentityResponse(
                 success=False,
                 message="Summoner name required"
+            )
+        if not custom_session_id:
+            context.set_code(grpc.StatusCode.INVALID_ARGUMENT)
+            context.set_details("Custom session id required")
+            return session_pb2.ConfirmIdentityResponse(
+                success=False,
+                message="Custom session id required",
+            )
+        if token and token != custom_session_id:
+            context.set_code(grpc.StatusCode.PERMISSION_DENIED)
+            context.set_details("Token does not match custom session id")
+            return session_pb2.ConfirmIdentityResponse(
+                success=False,
+                message="Token does not match custom session id",
             )
         
         try:

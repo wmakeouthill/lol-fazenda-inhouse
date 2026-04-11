@@ -83,6 +83,11 @@ class MatchmakingOrchestratorTask(BackgroundTask):
                     p.summoner_name 
                     for p in ready_players[:self.PLAYERS_NEEDED]
                 ]
+                player_session_ids = {
+                    p.summoner_name: p.custom_session_id
+                    for p in ready_players[:self.PLAYERS_NEEDED]
+                    if p.custom_session_id
+                }
                 
                 # 3. Remove da fila (IMPORTANTE!)
                 removed_count = await queue_service.remove_players_for_match(
@@ -118,6 +123,7 @@ class MatchmakingOrchestratorTask(BackgroundTask):
                     match_id=match.id,
                     player_names=summoner_names,
                     timeout_seconds=30,
+                    player_session_ids=player_session_ids,
                 )
                 
                 logger.info(
@@ -130,6 +136,7 @@ class MatchmakingOrchestratorTask(BackgroundTask):
                     "players": summoner_names,
                     "team1": match.team1_players,
                     "team2": match.team2_players,
+                    "customSessionIds": list(player_session_ids.values()),
                 })
                 
         except Exception as e:

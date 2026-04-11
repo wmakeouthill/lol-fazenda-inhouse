@@ -125,6 +125,11 @@ class GrpcManager {
   }
 
   startStream(summonerName, customSessionId, onData) {
+    if (!customSessionId) {
+      console.error('[GrpcManager] Cannot start stream: customSessionId required');
+      return;
+    }
+
     this.streamState = {
       summonerName,
       customSessionId,
@@ -146,6 +151,19 @@ class GrpcManager {
     }
 
     void this.restoreStream('manual-start');
+  }
+
+  buildSessionMetadata(customSessionId = null, required = false) {
+    const metadata = new grpc.Metadata();
+    const sessionId = customSessionId || this.streamState?.customSessionId;
+
+    if (!sessionId) {
+      if (required) throw new Error('customSessionId required');
+      return metadata;
+    }
+
+    metadata.add('x-custom-session-id', String(sessionId));
+    return metadata;
   }
 
   startHeartbeatLoop() {
@@ -194,9 +212,10 @@ class GrpcManager {
   confirmIdentity(summonerName, token) {
     return new Promise((resolve, reject) => {
       if (!this.client) return reject(new Error("Client not initialized"));
+      if (!token) return reject(new Error("customSessionId required"));
 
       const request = { summoner_name: summonerName, token: token };
-      this.client.ConfirmIdentity(request, (error, response) => {
+      this.client.ConfirmIdentity(request, this.buildSessionMetadata(token, true), (error, response) => {
         if (error) return reject(error);
         resolve(response);
       });
@@ -209,10 +228,15 @@ class GrpcManager {
       return;
     }
 
+    if (!customSessionId) {
+      onError(new Error("customSessionId required"));
+      return;
+    }
+
     console.log(`[GrpcManager] Opening event stream for ${summonerName}...`);
     const request = { summoner_name: summonerName, custom_session_id: customSessionId };
 
-    this.stream = this.client.OpenEventStream(request);
+    this.stream = this.client.OpenEventStream(request, this.buildSessionMetadata(customSessionId, true));
     const activeStream = this.stream;
 
     activeStream.on('data', (event) => {
@@ -274,9 +298,14 @@ class GrpcManager {
     this.clearStreamReconnectTimer();
 
     const { summonerName, customSessionId, onData } = this.streamState;
+    if (!customSessionId) {
+      console.error('[GrpcManager] Cannot restore stream: customSessionId required');
+      this.isRestoringStream = false;
+      return;
+    }
 
     try {
-      await this.confirmIdentity(summonerName, customSessionId || '');
+      await this.confirmIdentity(summonerName, customSessionId);
     } catch (error) {
       console.error('[GrpcManager] Failed to confirm identity before restoring stream:', error);
       this.isRestoringStream = false;
@@ -324,7 +353,7 @@ class GrpcManager {
         region: region
       };
 
-      this.queueClient.JoinQueue(request, (error, response) => {
+      this.queueClient.JoinQueue(request, this.buildSessionMetadata(null, true), (error, response) => {
         if (error) return reject(error);
         resolve(response);
       });
@@ -339,7 +368,7 @@ class GrpcManager {
         summoner_name: summonerName
       };
 
-      this.queueClient.LeaveQueue(request, (error, response) => {
+      this.queueClient.LeaveQueue(request, this.buildSessionMetadata(null, true), (error, response) => {
         if (error) return reject(error);
         resolve(response);
       });
@@ -355,7 +384,7 @@ class GrpcManager {
         summoner_name: summonerName
       };
 
-      this.matchClient.AcceptMatch(request, (error, response) => {
+      this.matchClient.AcceptMatch(request, this.buildSessionMetadata(null, true), (error, response) => {
         if (error) return reject(error);
         resolve(response);
       });
@@ -371,7 +400,7 @@ class GrpcManager {
         summoner_name: summonerName
       };
 
-      this.matchClient.DeclineMatch(request, (error, response) => {
+      this.matchClient.DeclineMatch(request, this.buildSessionMetadata(null, true), (error, response) => {
         if (error) return reject(error);
         resolve(response);
       });
@@ -388,7 +417,7 @@ class GrpcManager {
         reason: reason
       };
 
-      this.matchClient.CancelMatch(request, (error, response) => {
+      this.matchClient.CancelMatch(request, this.buildSessionMetadata(null, true), (error, response) => {
         if (error) return reject(error);
         resolve(response);
       });
@@ -405,7 +434,7 @@ class GrpcManager {
         game_id: gameId
       };
 
-      this.matchClient.VoteGameId(request, (error, response) => {
+      this.matchClient.VoteGameId(request, this.buildSessionMetadata(null, true), (error, response) => {
         if (error) return reject(error);
         resolve(response);
       });
@@ -424,7 +453,7 @@ class GrpcManager {
         champion_id: championId
       };
 
-      this.draftClient.PickChampion(request, (error, response) => {
+      this.draftClient.PickChampion(request, this.buildSessionMetadata(null, true), (error, response) => {
         if (error) return reject(error);
         resolve(response);
       });
@@ -441,7 +470,7 @@ class GrpcManager {
         champion_id: championId
       };
 
-      this.draftClient.BanChampion(request, (error, response) => {
+      this.draftClient.BanChampion(request, this.buildSessionMetadata(null, true), (error, response) => {
         if (error) return reject(error);
         resolve(response);
       });
@@ -457,7 +486,7 @@ class GrpcManager {
         match_id: matchId
       };
 
-      this.draftClient.ConfirmDraft(request, (error, response) => {
+      this.draftClient.ConfirmDraft(request, this.buildSessionMetadata(null, true), (error, response) => {
         if (error) return reject(error);
         resolve(response);
       });
@@ -476,7 +505,7 @@ class GrpcManager {
         winner: winner // "blue" ou "red"
       };
 
-      this.gameClient.VoteWinner(request, (error, response) => {
+      this.gameClient.VoteWinner(request, this.buildSessionMetadata(null, true), (error, response) => {
         if (error) return reject(error);
         resolve(response);
       });
@@ -493,7 +522,7 @@ class GrpcManager {
         winner: winner // "blue" ou "red"
       };
 
-      this.gameClient.ReportResult(request, (error, response) => {
+      this.gameClient.ReportResult(request, this.buildSessionMetadata(null, true), (error, response) => {
         if (error) return reject(error);
         resolve(response);
       });

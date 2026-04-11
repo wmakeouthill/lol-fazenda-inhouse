@@ -104,6 +104,7 @@ class QueueService:
             # Cria entrada na fila
             queue_player = QueuePlayer(
                 summoner_name=request.summoner_name,
+                custom_session_id=request.custom_session_id,
                 primary_lane=request.primary_lane.value,
                 secondary_lane=request.secondary_lane.value,
                 active=True,  # Garante que está ativo
@@ -125,6 +126,7 @@ class QueueService:
                 fill=saved.is_fill,
                 joined_at=saved.join_time,
                 wait_time_seconds=saved.wait_time_seconds,
+                custom_session_id=saved.custom_session_id,
             )
 
     async def _get_or_create_player(self, request: JoinQueueRequest) -> Player:
@@ -215,7 +217,11 @@ class QueueService:
         if not link or not link.active:
             raise DiscordLinkRequiredError(summoner_name)
     
-    async def leave_queue(self, summoner_name: str) -> bool:
+    async def leave_queue(
+        self,
+        summoner_name: str,
+        custom_session_id: str | None = None,
+    ) -> bool:
         """
         Remove jogador da fila.
         
@@ -242,6 +248,17 @@ class QueueService:
                 # Garante que o estado do jogador está correto
                 await self._player_repo.update_state(summoner_name, PlayerState.IDLE)
                 raise PlayerNotInQueueError(summoner_name)
+
+            queue_entry = await self._queue_repo.get_by_summoner_name(
+                summoner_name,
+                active_only=True,
+            )
+            if (
+                queue_entry
+                and queue_entry.custom_session_id
+                and queue_entry.custom_session_id != custom_session_id
+            ):
+                raise PlayerNotInQueueError(summoner_name)
             
             # Remove da fila (remove todos os registros, incluindo inativos para limpeza)
             await self._queue_repo.remove_by_summoner_name(summoner_name)
@@ -267,6 +284,7 @@ class QueueService:
                     fill=p.is_fill,
                     joined_at=p.join_time,
                     wait_time_seconds=p.wait_time_seconds,
+                    custom_session_id=p.custom_session_id,
                 )
                 for p in players
             ],
@@ -395,6 +413,7 @@ class QueueService:
             fill=queue_player.is_fill,
             joined_at=queue_player.join_time,
             wait_time_seconds=queue_player.wait_time_seconds,
+            custom_session_id=queue_player.custom_session_id,
         )
     
     async def cleanup_stale_entries(self) -> int:

@@ -58,6 +58,7 @@ class AcceptanceState:
     
     match_id: int
     players: dict[str, Optional[bool]]  # summoner_name -> accepted
+    player_session_ids: dict[str, str] = field(default_factory=dict)
     started_at: datetime = field(default_factory=_utcnow)
     timeout_seconds: int = 30
     
@@ -276,12 +277,14 @@ class StateManager:
         match_id: int,
         player_names: list[str],
         timeout_seconds: int = 30,
+        player_session_ids: Optional[dict[str, str]] = None,
     ) -> AcceptanceState:
         """Cria estado de aceitação para uma partida."""
         async with self._lock:
             state = AcceptanceState(
                 match_id=match_id,
                 players=dict.fromkeys(player_names, None),
+                player_session_ids=dict(player_session_ids or {}),
                 timeout_seconds=timeout_seconds,
             )
             self._acceptances[match_id] = state
@@ -289,6 +292,7 @@ class StateManager:
             await event_bus.publish_nowait("acceptance.created", {
                 "match_id": match_id,
                 "players": player_names,
+                "customSessionIds": list((player_session_ids or {}).values()),
             })
             
             return state

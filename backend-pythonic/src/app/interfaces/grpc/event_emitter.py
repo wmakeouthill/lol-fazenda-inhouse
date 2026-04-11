@@ -4,7 +4,7 @@ import logging
 import sys
 import time
 from pathlib import Path
-from typing import Dict, Optional, Set
+from typing import Dict, Set
 from uuid import uuid4
 
 from app.infrastructure.cache.concurrency import event_bus
@@ -48,6 +48,7 @@ class GrpcEventEmitter:
 
     def __init__(self):
         self._listeners: Dict[str, Set[asyncio.Queue]] = {}
+        self._summoner_sessions: Dict[str, Set[str]] = {}
         self._session_metadata: Dict[str, dict] = {}
         self._pending_critical_events: Dict[str, Dict[str, dict]] = {}
         self._lock = asyncio.Lock()
@@ -59,20 +60,27 @@ class GrpcEventEmitter:
         queue: asyncio.Queue,
         custom_session_id: str = "",
     ):
-        """Registra um novo listener (stream) para um summoner."""
+        """Registra um novo listener (stream) usando custom_session_id como chave."""
+        session_id = self._normalize_session_id(custom_session_id)
+        if not session_id:
+            raise ValueError("custom_session_id required for gRPC listener")
+
+        summoner_key = self._normalize_summoner_key(summoner_name)
         pending_events: list[object] = []
         async with self._lock:
-            if summoner_name not in self._listeners:
-                self._listeners[summoner_name] = set()
-            self._listeners[summoner_name].add(queue)
-            self._session_metadata[summoner_name] = {
+            if session_id not in self._listeners:
+                self._listeners[session_id] = set()
+            self._listeners[session_id].add(queue)
+            self._summoner_sessions.setdefault(summoner_key, set()).add(session_id)
+            self._session_metadata[session_id] = {
+                "summoner_name": summoner_name,
                 "custom_session_id": custom_session_id,
                 "connected_at_ms": int(time.time() * 1000),
                 "last_activity_ms": int(time.time() * 1000),
             }
             pending_events = [
                 entry["event"]
-                for entry in self._pending_critical_events.get(summoner_name, {}).values()
+                for entry in self._pending_critical_events.get(session_id, {}).values()
             ]
 
         for pending_event in pending_events:
@@ -81,17 +89,42 @@ class GrpcEventEmitter:
             except asyncio.QueueFull:
                 await queue.put(pending_event)
 
-        logger.info("gRPC Listener registered for %s", summoner_name)
+        logger.info(
+            "gRPC Listener registered for %s (session=%s)",
+            summoner_name,
+            custom_session_id,
+        )
 
-    async def unregister_listener(self, summoner_name: str, queue: asyncio.Queue):
+    async def unregister_listener(
+        self,
+        summoner_name: str,
+        queue: asyncio.Queue,
+        custom_session_id: str = "",
+    ):
         """Remove um listener."""
+        session_id = self._normalize_session_id(custom_session_id)
         async with self._lock:
-            if summoner_name in self._listeners:
-                self._listeners[summoner_name].discard(queue)
-                if not self._listeners[summoner_name]:
-                    del self._listeners[summoner_name]
+            if not session_id:
+                session_id = self._find_session_by_queue_locked(summoner_name, queue)
+            if session_id and session_id in self._listeners:
+                self._listeners[session_id].discard(queue)
+                if not self._listeners[session_id]:
+                    del self._listeners[session_id]
+                    metadata = self._session_metadata.pop(session_id, {})
+                    summoner_key = self._normalize_summoner_key(
+                        metadata.get("summoner_name") or summoner_name,
+                    )
+                    sessions = self._summoner_sessions.get(summoner_key)
+                    if sessions:
+                        sessions.discard(session_id)
+                        if not sessions:
+                            self._summoner_sessions.pop(summoner_key, None)
 
-        logger.info("gRPC Listener unregistered for %s", summoner_name)
+        logger.info(
+            "gRPC Listener unregistered for %s (session=%s)",
+            summoner_name,
+            custom_session_id,
+        )
 
     def subscribe_to_event_bus(self):
         """Inscreve nos eventos do event_bus (executado na inicializacao)."""
@@ -158,12 +191,17 @@ class GrpcEventEmitter:
             event_type,
             payload,
         )
-        recipients = self._resolve_recipients(normalized_payload)
+        session_recipients = self._resolve_session_recipients(normalized_payload)
         match_id = normalized_payload.get("match_id") or normalized_payload.get("matchId")
-        if not recipients:
+        if not session_recipients:
             if normalized_event_type in TERMINAL_EVENT_TYPES and match_id is not None:
                 async with self._lock:
                     self._clear_pending_critical_events_locked(int(match_id))
+            logger.debug(
+                "Dropping gRPC event without customSessionIds: %s match=%s",
+                normalized_event_type,
+                match_id,
+            )
             return
 
         now_ms = int(time.time() * 1000)
@@ -178,19 +216,19 @@ class GrpcEventEmitter:
         target_queues: list[asyncio.Queue] = []
         async with self._lock:
             self._track_pending_critical_event_locked(
-                recipients=recipients,
+                recipients=session_recipients,
                 event_type=normalized_event_type,
                 match_id=match_id,
                 gateway_event=gateway_event,
             )
-            for summoner in recipients:
-                if summoner not in self._listeners:
+            for session_id in session_recipients:
+                if session_id not in self._listeners:
                     continue
 
-                if summoner in self._session_metadata:
-                    self._session_metadata[summoner]["last_activity_ms"] = now_ms
+                if session_id in self._session_metadata:
+                    self._session_metadata[session_id]["last_activity_ms"] = now_ms
 
-                for queue in self._listeners[summoner]:
+                for queue in self._listeners[session_id]:
                     target_queues.append(queue)
 
         for queue in target_queues:
@@ -201,18 +239,18 @@ class GrpcEventEmitter:
 
     async def acknowledge_critical_event(
         self,
-        summoner_name: str,
+        custom_session_id: str,
         event_type: str,
         match_id: int,
     ) -> bool:
         """Confirma consumo do evento critico no cliente Electron."""
         pending_key = self._build_pending_match_key(match_id)
         async with self._lock:
-            matched_summoner = self._find_pending_summoner_locked(summoner_name)
-            if matched_summoner is None:
+            session_id = self._normalize_session_id(custom_session_id)
+            if not session_id:
                 return False
 
-            pending_events = self._pending_critical_events.get(matched_summoner)
+            pending_events = self._pending_critical_events.get(session_id)
             if not pending_events:
                 return False
 
@@ -222,7 +260,7 @@ class GrpcEventEmitter:
 
             pending_events.pop(pending_key, None)
             if not pending_events:
-                self._pending_critical_events.pop(matched_summoner, None)
+                self._pending_critical_events.pop(session_id, None)
 
             return True
 
@@ -230,11 +268,11 @@ class GrpcEventEmitter:
         """Retorna lista de sessoes ativas."""
         now_ms = int(time.time() * 1000)
         sessions = []
-        for summoner_name, metadata in self._session_metadata.items():
-            if summoner_name in self._listeners and self._listeners[summoner_name]:
+        for session_id, metadata in self._session_metadata.items():
+            if session_id in self._listeners and self._listeners[session_id]:
                 sessions.append(
                     {
-                        "summoner_name": summoner_name,
+                        "summoner_name": metadata.get("summoner_name") or "",
                         "custom_session_id": metadata.get("custom_session_id"),
                         "connected_at_ms": metadata.get("connected_at_ms", now_ms),
                         "last_activity_ms": metadata.get("last_activity_ms", now_ms),
@@ -274,6 +312,23 @@ class GrpcEventEmitter:
         elif event_type in {"match.all_accepted", "match.cancelled"}:
             normalized_payload = await self._attach_acceptance_recipients(normalized_payload)
         elif event_type in {"draft.cancelled", "game.cancelled"}:
+            normalized_payload = await self._attach_match_recipients(normalized_payload)
+        elif event_type in {
+            "match.started",
+            "match.vote_cast",
+            "match.vote_result",
+            "match_vote_progress",
+            "match_vote_update",
+            "match_linked",
+        }:
+            normalized_payload = await self._attach_match_recipients(normalized_payload)
+        elif event_type.startswith("draft.") or event_type in {
+            "game.started",
+            "game.ended",
+            "game.stats_update",
+            "game.lp_update",
+            "game.loading",
+        }:
             normalized_payload = await self._attach_match_recipients(normalized_payload)
 
         return event_type, normalized_payload
@@ -356,6 +411,10 @@ class GrpcEventEmitter:
         enriched_payload.setdefault("totalPlayers", len(final_recipients) or 10)
         enriched_payload["recipients"] = sorted(final_recipients)
         enriched_payload.setdefault("players", sorted(final_recipients))
+        enriched_payload.setdefault(
+            "customSessionIds",
+            sorted(self._extract_custom_session_ids(enriched_payload)),
+        )
         return enriched_payload
 
     async def _build_acceptance_progress_payload(
@@ -388,6 +447,7 @@ class GrpcEventEmitter:
             "totalPlayers": len(state.players),
             "allAccepted": state.all_accepted,
             "recipients": list(state.players.keys()),
+            "customSessionIds": list(state.player_session_ids.values()),
         }
         if source_event == "match.player_accepted" and summoner_name:
             progress_payload["lastAccepted"] = summoner_name
@@ -406,11 +466,13 @@ class GrpcEventEmitter:
             return payload
 
         recipients = list(state.players.keys())
+        custom_session_ids = list(state.player_session_ids.values())
         normalized_payload = dict(payload)
         normalized_payload.setdefault("match_id", match_id)
         normalized_payload.setdefault("matchId", match_id)
         normalized_payload.setdefault("players", recipients)
         normalized_payload.setdefault("recipients", recipients)
+        normalized_payload.setdefault("customSessionIds", custom_session_ids)
         normalized_payload.setdefault(
             "acceptedPlayers",
             [name for name, accepted in state.players.items() if accepted is True],
@@ -429,6 +491,9 @@ class GrpcEventEmitter:
 
     async def _attach_match_recipients(self, payload: dict) -> dict:
         """Enriquece eventos de match/draft/game com jogadores persistidos."""
+        if self._resolve_session_recipients(payload):
+            return payload
+
         match_id = payload.get("match_id") or payload.get("matchId")
         if match_id is None:
             return payload
@@ -452,9 +517,12 @@ class GrpcEventEmitter:
         normalized_payload.setdefault("recipients", recipients)
         normalized_payload.setdefault("team1", list(match.team1_players))
         normalized_payload.setdefault("team2", list(match.team2_players))
+        custom_session_ids = self._extract_custom_session_ids(match.participants_data)
         if isinstance(match.pick_ban_data, dict):
+            custom_session_ids.update(self._extract_custom_session_ids(match.pick_ban_data))
             normalized_payload.setdefault("teams", match.pick_ban_data.get("teams"))
             normalized_payload.setdefault("pickBanData", match.pick_ban_data)
+        normalized_payload.setdefault("customSessionIds", sorted(custom_session_ids))
         return normalized_payload
 
     def _resolve_recipients(self, payload: dict) -> set[str]:
@@ -472,6 +540,67 @@ class GrpcEventEmitter:
                 )
 
         return recipients
+
+    def _resolve_session_recipients(self, payload: dict) -> set[str]:
+        return {
+            self._normalize_session_id(session_id)
+            for session_id in self._extract_custom_session_ids(payload)
+            if self._normalize_session_id(session_id)
+        }
+
+    def _extract_custom_session_ids(self, value) -> set[str]:
+        session_ids: set[str] = set()
+
+        if isinstance(value, dict):
+            for key, nested_value in value.items():
+                if key in {
+                    "customSessionId",
+                    "custom_session_id",
+                    "targetCustomSessionId",
+                    "target_custom_session_id",
+                }:
+                    normalized = self._normalize_session_id(nested_value)
+                    if normalized:
+                        session_ids.add(normalized)
+                    continue
+
+                if key in {
+                    "customSessionIds",
+                    "custom_session_ids",
+                    "targetCustomSessionIds",
+                    "target_custom_session_ids",
+                } and isinstance(nested_value, list):
+                    for item in nested_value:
+                        normalized = self._normalize_session_id(item)
+                        if normalized:
+                            session_ids.add(normalized)
+                    continue
+
+                session_ids.update(self._extract_custom_session_ids(nested_value))
+        elif isinstance(value, list):
+            for item in value:
+                session_ids.update(self._extract_custom_session_ids(item))
+
+        return session_ids
+
+    def _find_session_by_queue_locked(
+        self,
+        summoner_name: str,
+        queue: asyncio.Queue,
+    ) -> str:
+        summoner_key = self._normalize_summoner_key(summoner_name)
+        for session_id in self._summoner_sessions.get(summoner_key, set()):
+            if queue in self._listeners.get(session_id, set()):
+                return session_id
+        return ""
+
+    @staticmethod
+    def _normalize_session_id(value) -> str:
+        return str(value or "").strip()
+
+    @staticmethod
+    def _normalize_summoner_key(value: str) -> str:
+        return str(value or "").strip().lower()
 
     def _track_pending_critical_event_locked(
         self,
@@ -516,17 +645,6 @@ class GrpcEventEmitter:
 
         for summoner_name in empty_summoners:
             self._pending_critical_events.pop(summoner_name, None)
-
-    def _find_pending_summoner_locked(self, summoner_name: str) -> Optional[str]:
-        normalized_target = str(summoner_name or "").strip().lower()
-        if not normalized_target:
-            return None
-
-        for candidate in self._pending_critical_events.keys():
-            if candidate.strip().lower() == normalized_target:
-                return candidate
-
-        return None
 
     def _build_pending_match_key(self, match_id: int) -> str:
         return f"match:{int(match_id)}"

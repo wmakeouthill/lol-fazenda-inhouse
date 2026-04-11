@@ -9,6 +9,7 @@ const http = require("node:http");
 const https = require("node:https");
 const fs = require("node:fs");
 const path = require("node:path");
+const { randomUUID } = require("node:crypto");
 const WebSocket = require("ws");
 const ipcMain = electron?.ipcMain || electron?.default?.ipcMain;
 const GrpcManager = require("./src/grpc/grpc_manager");
@@ -70,6 +71,9 @@ const IDENTIFICATION_COOLDOWN = 5000; // 5 segundos de cooldown
 // ✅ LOGS HABILITADOS - Salvar arquivos de log na raiz
 let LOG_FILE = path.join(__dirname, "..", "electron.log");
 let FRONTEND_LOG_FILE = path.join(__dirname, "..", "frontend.log");
+let cachedInstallationIdentity = null;
+let cachedProcessSessionId = null;
+const INSTALLATION_ID_FILE_NAME = "installation-id.json";
 
 function logInternalError(context, error) {
   console.warn(`[electron] ${context}`, error);
@@ -256,12 +260,93 @@ function normalizeSummonerName(value) {
   return String(value).toLowerCase().trim();
 }
 
+function normalizeIdentityComponent(value) {
+  if (!value) return "";
+  return String(value).replaceAll("#", "_").replaceAll(/\W/g, "_").toLowerCase();
+}
+
+function getInstallationIdentityFilePath() {
+  return path.join(app.getPath("userData"), INSTALLATION_ID_FILE_NAME);
+}
+
+function createInstallationIdentity() {
+  return {
+    installationId: `install_${normalizeIdentityComponent(randomUUID())}`,
+    createdAt: new Date().toISOString(),
+  };
+}
+
+function getProcessSessionId() {
+  if (!cachedProcessSessionId) {
+    cachedProcessSessionId = `session_${normalizeIdentityComponent(randomUUID())}`;
+  }
+
+  return cachedProcessSessionId;
+}
+
+function getInstallationIdentity() {
+  if (cachedInstallationIdentity?.installationId) {
+    return cachedInstallationIdentity;
+  }
+
+  const fallbackIdentity = createInstallationIdentity();
+
+  try {
+    const filePath = getInstallationIdentityFilePath();
+    const directoryPath = path.dirname(filePath);
+
+    if (!fs.existsSync(directoryPath)) {
+      fs.mkdirSync(directoryPath, { recursive: true });
+    }
+
+    if (fs.existsSync(filePath)) {
+      const storedContent = fs.readFileSync(filePath, "utf8");
+      const parsedIdentity = JSON.parse(storedContent);
+
+      if (
+        parsedIdentity &&
+        typeof parsedIdentity.installationId === "string" &&
+        parsedIdentity.installationId.trim() !== ""
+      ) {
+        cachedInstallationIdentity = {
+          installationId: parsedIdentity.installationId.trim(),
+          createdAt: parsedIdentity.createdAt || null,
+        };
+        return cachedInstallationIdentity;
+      }
+    }
+
+    cachedInstallationIdentity = fallbackIdentity;
+    fs.writeFileSync(
+      filePath,
+      JSON.stringify(cachedInstallationIdentity, null, 2),
+      "utf8"
+    );
+    safeLog(
+      "🔐 [Electron] Installation identity criada:",
+      cachedInstallationIdentity.installationId
+    );
+    return cachedInstallationIdentity;
+  } catch (error) {
+    logInternalError("installation identity load/create failed", error);
+    return null;
+  }
+}
+
 function buildCustomSessionId(fullName) {
   if (!fullName) return null;
-  return `player_${String(fullName)
-    .replaceAll("#", "_")
-    .replaceAll(/\W/g, "_")
-    .toLowerCase()}`;
+  const normalizedPlayer = normalizeIdentityComponent(fullName);
+  if (!normalizedPlayer) return null;
+
+  const installationIdentity = getInstallationIdentity();
+  const installationId = installationIdentity?.installationId;
+  const processSessionId = getProcessSessionId();
+
+  if (!installationId || !processSessionId) {
+    return null;
+  }
+
+  return `player_${normalizedPlayer}__${installationId}__${processSessionId}`;
 }
 
 function getPlayerName(player) {
@@ -964,9 +1049,17 @@ async function resolveValidatedSummonerName(fallbackSummoner) {
   throw new Error("Summoner atual nao disponivel no Electron/LCU");
 }
 
-async function postCriticalEventAckToBackend(ackType, matchId, summonerName) {
+async function postCriticalEventAckToBackend(
+  ackType,
+  matchId,
+  summonerName,
+  customSessionId
+) {
   if (!currentBackendBaseUrl) {
     throw new Error("Backend URL atual nao disponivel no Electron");
+  }
+  if (!customSessionId) {
+    throw new Error("customSessionId required for critical event ack");
   }
 
   const response = await fetch(
@@ -985,6 +1078,7 @@ async function postCriticalEventAckToBackend(ackType, matchId, summonerName) {
         type: ackType,
         matchId,
         summonerName,
+        customSessionId,
       }),
     }
   );
@@ -1144,7 +1238,7 @@ async function requestDraftStateFromBackend(matchId, reason = "manual") {
 
 function startGrpcStreamWhenReady(backendBase) {
   getPreGeneratedSessionInfo().then((sessionInfo) => {
-    if (!sessionInfo || !sessionInfo.summonerName) return;
+    if (!sessionInfo || !sessionInfo.summonerName || !sessionInfo.customSessionId) return;
     if (!GrpcManager.isConnected) {
       setTimeout(() => startGrpcStreamWhenReady(backendBase), 1000);
       return;
@@ -2925,7 +3019,7 @@ async function handleAcceptanceTimerEvent(json) {
     );
 
     // ✅ CRÍTICO: VALIDAR se este evento é para o jogador atual via LCU
-    // CustomSessionId é imutável e baseado em gameName#tagLine do LCU
+    // CustomSessionId identifica jogador + instalação + processo atual do Electron
     if (!currentSummoner) {
       safeLog(
         "⏰ [acceptance-timer] ❌ Current summoner não disponível - ignorando"
@@ -4264,7 +4358,8 @@ ipcMain.handle("gateway:ack-critical-event", async (_event, ackData) => {
     const backendResponse = await postCriticalEventAckToBackend(
       ackType,
       matchId,
-      summonerName
+      summonerName,
+      lastKnownCustomSessionId
     );
 
     safeLog("✅ [gateway-ack] Ack crítico confirmado", {
@@ -4570,9 +4665,13 @@ async function identifyPlayerToBackend(lockfileInfo) {
       return;
     }
 
-    // 2. Construir customSessionId
+    // 2. Construir customSessionId por jogador + instalação + processo atual
     const fullName = `${summoner.gameName}#${summoner.tagLine}`;
     const customSessionId = buildCustomSessionId(fullName);
+    if (!customSessionId) {
+      safeLog("CustomSessionId indisponivel - identificacao abortada");
+      return;
+    }
 
     // ✅ NOVO: Verificar se já identificamos recentemente COM MESMA SESSION
     const now = Date.now();
@@ -4676,7 +4775,7 @@ async function identifyPlayerToBackend(lockfileInfo) {
 
     // 4. ✅ ENVIAR ao backend via gRPC (Fase 7)
     try {
-      await GrpcManager.confirmIdentity(fullName, customSessionId || "");
+      await GrpcManager.confirmIdentity(fullName, customSessionId);
       safeLog(
         `✅ [Electron] Identificação enviada via gRPC: ${fullName} → ${customSessionId}`
       );
@@ -4739,6 +4838,10 @@ function startIdentityMonitor() {
 
         // ✅ NOVO: Criar novo sessionId customizado para o novo jogador
         const newCustomSessionId = buildCustomSessionId(lastKnownSummoner);
+        if (!newCustomSessionId) {
+          safeLog("CustomSessionId indisponivel apos troca de summoner");
+          return;
+        }
 
         lastKnownCustomSessionId = newCustomSessionId;
 
@@ -5078,6 +5181,9 @@ ipcMain.handle("lcu:identify", async (_evt, payload) => {
         payload?.playerData?.displayName
       );
       const token = payload.customSessionId || buildCustomSessionId(summonerName);
+      if (!token) {
+        return { success: false, error: "customSessionId required" };
+      }
       await GrpcManager.confirmIdentity(summonerName, token);
       if (!GrpcManager.stream) {
         GrpcManager.startStream(summonerName, token, (event) => {

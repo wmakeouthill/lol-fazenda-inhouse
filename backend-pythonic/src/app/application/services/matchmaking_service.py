@@ -385,6 +385,7 @@ class MatchmakingService:
             participants.append({
                 "summonerName": name,
                 "playerId": player.id if player else None,
+                "customSessionId": queue_player.custom_session_id if queue_player else None,
                 "mmr": mmr_by_name.get(name.lower(), 0),
                 "customLp": custom_lp_value,
                 "teamIndex": index,
@@ -398,6 +399,7 @@ class MatchmakingService:
                 "hasAccepted": False,
                 "metadata": {
                     "mmrPriority": mmr_priority.get(name.lower(), 0),
+                    "customSessionId": queue_player.custom_session_id if queue_player else None,
                 },
             })
 

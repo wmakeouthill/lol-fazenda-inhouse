@@ -37,6 +37,11 @@ class QueuePlayerInfo(BaseModel):
     primary_lane: str = Field(default="fill", alias="primaryLane", description="Lane preferencial")
     secondary_lane: str = Field(default="fill", alias="secondaryLane", description="Lane secundária")
     is_current_player: bool = Field(default=False, alias="isCurrentPlayer", description="Se é o jogador atual")
+    custom_session_id: Optional[str] = Field(
+        default=None,
+        alias="customSessionId",
+        description="Sessao Electron/gRPC que entrou na fila",
+    )
     
     model_config = ConfigDict(
         from_attributes=True,
@@ -133,6 +138,7 @@ class QueuePlayerResponse(BaseModel):
     fill: bool
     joined_at: Optional[datetime] = None
     wait_time_seconds: int = 0
+    custom_session_id: Optional[str] = None
 
     model_config = {"from_attributes": True}
 
