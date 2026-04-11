@@ -15,6 +15,7 @@ from sqlalchemy import cast, func, or_, select, String
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.application.services.match_service import MatchService
+from app.application.services.session_ownership_service import is_custom_session_owner
 from app.application.services.match_vote_flow_service import MatchVoteFlowService
 from app.application.services.match_vote_service import MatchVoteService
 from app.application.services.match_acceptance_service import (
@@ -155,13 +156,49 @@ async def update_match(
     return await service.update(match_id, match_data)
 
 
+async def _authorize_cancel_caller(
+    match_id: int,
+    summoner_name: Optional[str],
+    custom_session_id: Optional[str],
+    service: MatchService,
+) -> None:
+    """
+    Valida que quem chama cancel e dono da sessao Electron do jogador
+    correspondente na partida. Se summoner_name/session nao forem
+    informados, assume-se fluxo administrativo e a chamada e permitida
+    (o frontend de admin e protegido em outra camada).
+    """
+    normalized_name = (summoner_name or "").strip()
+    normalized_session = (custom_session_id or "").strip()
+    if not normalized_name or not normalized_session:
+        return
+
+    try:
+        match = await service.get_by_id(match_id)
+    except MatchNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
+        ) from exc
+
+    if not is_custom_session_owner(match, normalized_name, normalized_session):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="custom_session_id nao pertence ao jogador da partida",
+        )
+
+
 @router.post("/{match_id}/cancel")
 async def cancel_match(
     match_id: int,
     reason: Optional[str] = None,
+    x_summoner_name: Optional[str] = Header(None, alias="X-Summoner-Name"),
+    x_custom_session_id: Optional[str] = Header(None, alias="X-Custom-Session-Id"),
     service: MatchService = Depends(get_match_service),
 ):
     """Cancela uma partida."""
+    await _authorize_cancel_caller(
+        match_id, x_summoner_name, x_custom_session_id, service
+    )
     return await service.cancel(match_id, reason=reason)
 
 
@@ -169,9 +206,14 @@ async def cancel_match(
 async def cancel_match_delete(
     match_id: int,
     reason: Optional[str] = None,
+    x_summoner_name: Optional[str] = Header(None, alias="X-Summoner-Name"),
+    x_custom_session_id: Optional[str] = Header(None, alias="X-Custom-Session-Id"),
     service: MatchService = Depends(get_match_service),
 ):
     """Cancela uma partida (compatibilidade com DELETE)."""
+    await _authorize_cancel_caller(
+        match_id, x_summoner_name, x_custom_session_id, service
+    )
     return await service.cancel(match_id, reason=reason)
 
 
