@@ -112,6 +112,7 @@ async def join_queue(
     response: Response,
     x_summoner_name: str = Header(..., alias="X-Summoner-Name"),
     idempotency_key: str = Header(..., alias="Idempotency-Key"),
+    x_custom_session_id: Optional[str] = Header(None, alias="X-Custom-Session-Id"),
     require_discord: bool = Query(
         bool(settings.DISCORD_BOT_TOKEN or settings.DISCORD_GUILD_ID or settings.DISCORD_QUEUE_CHANNEL_ID),
         description="Validar vínculo Discord",
@@ -121,7 +122,7 @@ async def join_queue(
 ) -> dict:
     """
     Adiciona jogador à fila de matchmaking.
-    
+
     Validações:
     - Jogador não pode estar em outra partida
     - Jogador não pode já estar na fila
@@ -132,6 +133,19 @@ async def join_queue(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Nome do invocador não corresponde ao header",
+        )
+
+    # Header sempre prevalece sobre o body — a sessao Electron/gRPC e a fonte
+    # de verdade para roteamento de eventos (match_found, draft, etc.).
+    # Sem custom_session_id persistido em queue_players, o GrpcEventEmitter
+    # nao consegue rotear eventos para o cliente e os drop silencioso.
+    header_session_id = str(x_custom_session_id or "").strip()
+    if header_session_id:
+        request.custom_session_id = header_session_id
+    elif not request.custom_session_id:
+        logger.warning(
+            "[Queue] join sem X-Custom-Session-Id summoner=%s — eventos gRPC podem nao chegar",
+            request.summoner_name,
         )
     
     payload = {
