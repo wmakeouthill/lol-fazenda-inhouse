@@ -166,15 +166,18 @@
     minmax(200px, 1.35fr);
   background: rgba(0, 0, 0, 0.4);
   border-radius: 8px;
-  overflow: hidden;
+  overflow: visible;
   box-shadow: 0 4px 20px rgba(0, 0, 0, 0.3);
-  width: 100%;
-  min-width: 1170px;
+  width: max-content;
+  min-width: 100%;
 }
 
 .leaderboard-content {
+  width: 100%;
   overflow-x: auto;
+  overflow-y: hidden;
   padding-bottom: 6px;
+  scrollbar-gutter: stable both-edges;
 }
 
 .table-header {

@@ -383,6 +383,7 @@ $dark-panel: #1a1a2e;
   /* Ajustando altura para garantir scroll */
 
   .view-container {
+    width: 100%;
     max-width: 1200px;
     margin: 0 auto;
 
@@ -395,6 +396,10 @@ $dark-panel: #1a1a2e;
       align-items: center;
       gap: var(--spacing-sm);
     }
+  }
+
+  .view-container.leaderboard-view {
+    max-width: none;
   }
 
   .dashboard-cards {
