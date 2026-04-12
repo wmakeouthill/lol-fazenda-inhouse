@@ -58,11 +58,22 @@
         >
           <!-- Posição -->
           <div class="rank-col">
-            <div
-              class="rank-indicator"
-              [ngStyle]="{'color': getRankColor(player.rank)}"
-            >
-              <span class="rank-icon">{{ getRankIcon(player.rank) }}</span>
+            <div class="rank-cell">
+              <div
+                class="rank-indicator"
+                [ngStyle]="{'color': getRankColor(player.rank)}"
+              >
+                <span class="rank-icon">{{ getRankIcon(player.rank) }}</span>
+              </div>
+              <span
+                *ngIf="player.custom_rank_name"
+                class="rank-badge"
+                [ngClass]="'rank-badge--' + (player.custom_rank_badge_variant || 'neutral')"
+                [style.--rank-color]="player.custom_rank_color || '#cdbe91'"
+                [attr.title]="player.custom_rank_name"
+              >
+                {{ player.custom_rank_name }}
+              </span>
             </div>
           </div>
           <!-- Jogador -->
@@ -76,20 +87,9 @@
               />
               <div class="player-details">
                 <span class="summoner-name">{{ player.summoner_name }}</span>
-                <div class="player-meta">
-                  <span
-                    *ngIf="player.custom_rank_name"
-                    class="rank-badge"
-                    [ngClass]="'rank-badge--' + (player.custom_rank_badge_variant || 'neutral')"
-                    [style.--rank-color]="player.custom_rank_color || '#cdbe91'"
-                    [attr.title]="player.custom_rank_name"
-                  >
-                    {{ player.custom_rank_name }}
-                  </span>
-                  <span class="player-games"
-                    >{{ player.games_played }} partidas</span
-                  >
-                </div>
+                <span class="player-games"
+                  >{{ player.games_played }} partidas</span
+                >
               </div>
             </div>
           </div>
