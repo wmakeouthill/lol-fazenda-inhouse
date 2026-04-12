@@ -58,21 +58,34 @@ async def get_participants_leaderboard(
     data = []
     for player in players:
         game_name, tag_line = split_riot_id(player.summoner_name)
+
+        # favoriteChampionGames: pega do player_stats_draft (top 5 customs)
+        fav_games: int | None = None
+        if player.favorite_champion and player.player_stats_draft:
+            for entry in player.player_stats_draft:
+                if entry.get("championName") == player.favorite_champion:
+                    fav_games = entry.get("gamesPlayed")
+                    break
+
         data.append({
             "summonerName": player.summoner_name,
             "gameName": game_name,
             "tagLine": tag_line,
             "customLp": player.custom_lp,
             "customMmr": player.custom_mmr,
+            "customPeakMmr": player.custom_peak_mmr,
             "customWins": player.custom_wins,
             "customLosses": player.custom_losses,
             "customGamesPlayed": player.custom_games_played,
+            "customWinStreak": player.custom_win_streak,
+            "customLossStreak": player.custom_loss_streak,
             "avgKills": player.avg_kills,
             "avgDeaths": player.avg_deaths,
             "avgAssists": player.avg_assists,
             "kdaRatio": player.kda_ratio,
             "favoriteChampion": player.favorite_champion,
-            "favoriteChampionGames": None,
+            "favoriteChampionGames": fav_games,
+            "playerStatsDraft": player.player_stats_draft,
             "profileIconUrl": player.profile_icon_url,
         })
 

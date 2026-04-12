@@ -10,6 +10,7 @@ Espelha a lógica do Spring PlayerService.updateAllPlayersCustomStats():
 
 Estratégia de query: busca todas as partidas completadas de uma vez
 e constrói índice em memória por summoner_name, evitando N queries.
+Partidas são ordenadas por ID (cronológico) para streak atual correto.
 """
 
 from __future__ import annotations
@@ -34,7 +35,7 @@ class PlayerStatsService:
     async def update_all_players_custom_stats(self) -> int:
         """
         Relê todas as custom_matches completadas, recalcula LP acumulado,
-        W/L, KDA e campeão favorito de cada jogador e salva.
+        W/L, KDA, streaks e campeão favorito de cada jogador e salva.
 
         Returns:
             Quantidade de jogadores atualizados.
@@ -48,18 +49,21 @@ class PlayerStatsService:
         if not players:
             return 0
 
-        # 2. Buscar todas as partidas completadas de uma vez
+        # 2. Buscar todas as partidas completadas de uma vez, ordenadas por ID
+        #    (cronológico) para que os streaks finais reflitam o estado atual.
         # NOTE: Match.match_status é uma @property — não funciona em where().
         # Filtramos pela coluna mapeada Match.status com o valor string do enum.
         matches_result = await self._session.execute(
-            select(Match).where(
+            select(Match)
+            .where(
                 Match.status == MatchStatus.COMPLETED.value,
                 Match.winner_team.isnot(None),
             )
+            .order_by(Match.id.asc())
         )
         all_matches: list[Match] = list(matches_result.scalars().all())
 
-        # 3. Construir índice: summoner_name.lower() -> list[Match]
+        # 3. Construir índice: summoner_name.lower() -> list[Match] (já em ordem)
         index: dict[str, list[Match]] = {}
         for match in all_matches:
             for summoner in match.all_players:
@@ -93,6 +97,10 @@ class PlayerStatsService:
     # ------------------------------------------------------------------
 
     def _accumulate(self, summoner: str, matches: list[Match]) -> "_StatsAccumulator":
+        """
+        Processa partidas em ordem cronológica (matches já chegam ordenados por ID).
+        Calcula LP acumulado, W/L, streak atual, KDA e top 5 campeões.
+        """
         acc = _StatsAccumulator()
         lower = summoner.lower()
 
@@ -112,11 +120,12 @@ class PlayerStatsService:
 
             if won:
                 acc.wins += 1
-                acc.current_streak += 1
-                acc.max_streak = max(acc.max_streak, acc.current_streak)
+                acc.current_win_streak += 1
+                acc.current_loss_streak = 0
             else:
                 acc.losses += 1
-                acc.current_streak = 0
+                acc.current_loss_streak += 1
+                acc.current_win_streak = 0
 
             # LP: lê o valor já calculado em lp_changes — não refaz ELO
             lp_changes: dict[str, Any] = match.lp_changes or {}
@@ -139,7 +148,15 @@ class PlayerStatsService:
                     if champ_id:
                         champ = str(champ_id)
                 if champ:
-                    acc.champion_count[champ] = acc.champion_count.get(champ, 0) + 1
+                    entry = acc.champion_stats.setdefault(
+                        champ,
+                        {"championName": champ, "gamesPlayed": 0, "wins": 0, "losses": 0},
+                    )
+                    entry["gamesPlayed"] += 1
+                    if won:
+                        entry["wins"] += 1
+                    else:
+                        entry["losses"] += 1
                 break
 
         return acc
@@ -152,7 +169,8 @@ class PlayerStatsService:
         player.custom_games_played = acc.games_played
         player.custom_wins = acc.wins
         player.custom_losses = acc.losses
-        player.custom_win_streak = acc.max_streak
+        player.custom_win_streak = acc.current_win_streak
+        player.custom_loss_streak = acc.current_loss_streak
         # Espelha Spring: custom_mmr = current_mmr (Riot) + LP acumulado
         player.custom_mmr = (player.current_mmr or 1000) + acc.total_lp
 
@@ -167,11 +185,31 @@ class PlayerStatsService:
         else:
             _zero_kda(player)
 
-        if acc.champion_count:
-            fav = max(acc.champion_count, key=acc.champion_count.__getitem__)
-            player.favorite_champion = fav
+        # Campeão favorito = mais jogado; player_stats_draft = top 5
+        if acc.champion_stats:
+            sorted_champs = sorted(
+                acc.champion_stats.values(),
+                key=lambda c: c["gamesPlayed"],
+                reverse=True,
+            )
+            fav = sorted_champs[0]
+            player.favorite_champion = fav["championName"]
+
+            # Top 5 com winRate calculado — equivale ao Spring extractTop5CustomChampions()
+            top5 = []
+            for c in sorted_champs[:5]:
+                gp = c["gamesPlayed"]
+                top5.append({
+                    "championName": c["championName"],
+                    "gamesPlayed": gp,
+                    "wins": c["wins"],
+                    "losses": c["losses"],
+                    "winRate": round(c["wins"] / gp * 100, 1) if gp > 0 else 0.0,
+                })
+            player.player_stats_draft = top5
         else:
             player.favorite_champion = None
+            player.player_stats_draft = None
 
         if player.custom_mmr > (player.custom_peak_mmr or 0):
             player.custom_peak_mmr = player.custom_mmr
@@ -183,8 +221,10 @@ class PlayerStatsService:
         player.custom_wins = 0
         player.custom_losses = 0
         player.custom_win_streak = 0
+        player.custom_loss_streak = 0
         player.custom_mmr = player.current_mmr or 1000
         player.favorite_champion = None
+        player.player_stats_draft = None
         _zero_kda(player)
 
 
@@ -211,9 +251,9 @@ def _find_ci(d: dict[str, Any], key: str) -> Any:
 class _StatsAccumulator:
     __slots__ = (
         "total_lp", "games_played", "wins", "losses",
-        "current_streak", "max_streak",
+        "current_win_streak", "current_loss_streak",
         "total_kills", "total_deaths", "total_assists",
-        "champion_count",
+        "champion_stats",
     )
 
     def __init__(self) -> None:
@@ -221,9 +261,10 @@ class _StatsAccumulator:
         self.games_played = 0
         self.wins = 0
         self.losses = 0
-        self.current_streak = 0
-        self.max_streak = 0
+        self.current_win_streak = 0
+        self.current_loss_streak = 0
         self.total_kills = 0.0
         self.total_deaths = 0.0
         self.total_assists = 0.0
-        self.champion_count: dict[str, int] = {}
+        # champion_stats: { championName -> {championName, gamesPlayed, wins, losses} }
+        self.champion_stats: dict[str, dict[str, Any]] = {}

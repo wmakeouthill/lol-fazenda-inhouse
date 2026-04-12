@@ -86,7 +86,8 @@ class Player(Base):
     custom_games_played: Mapped[int] = mapped_column(Integer, default=0, comment="Partidas customizadas")
     custom_wins: Mapped[int] = mapped_column(Integer, default=0, comment="Vitórias customizadas")
     custom_losses: Mapped[int] = mapped_column(Integer, default=0, comment="Derrotas customizadas")
-    custom_win_streak: Mapped[int] = mapped_column(Integer, default=0, comment="Sequência de vitórias")
+    custom_win_streak: Mapped[int] = mapped_column(Integer, default=0, comment="Sequência atual de vitórias")
+    custom_loss_streak: Mapped[int] = mapped_column(Integer, default=0, comment="Sequência atual de derrotas")
     custom_lp: Mapped[int] = mapped_column(Integer, default=0, comment="LP no sistema customizado")
     
     # === KDA Stats ===
