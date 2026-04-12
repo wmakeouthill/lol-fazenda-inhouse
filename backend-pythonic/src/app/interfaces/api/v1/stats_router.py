@@ -15,6 +15,7 @@ from app.application.services.match_history_service import MatchHistoryService
 from app.application.services.player_stats_service import PlayerStatsService
 from app.interfaces.api.v1.dependencies.services import get_match_history_service
 from app.infrastructure.database.session import get_session
+from app.infrastructure.external.riot_api_service import get_riot_api_service
 from app.domain.entities.player import Player
 
 logger = logging.getLogger(__name__)
@@ -119,7 +120,7 @@ async def update_champion_stats(
     Atualiza estatísticas de campeões de todos os jogadores.
 
     Fase 1 (básico): recalcula LP, W/L, KDA e campeão favorito das custom_matches.
-    Fase 2 (champion): por enquanto espelha a fase 1 (Riot API não integrada aqui).
+    Fase 2 (champion): busca top 3 maestrias da Riot API e salva em mastery_champions.
 
     Equivalente ao Spring CompatibilityController.updateChampionStats().
     """
@@ -127,15 +128,52 @@ async def update_champion_stats(
         logger.info("🔄 Atualizando champion stats (forceUpdate=%s)...", forceUpdate)
         service = PlayerStatsService(session)
 
+        # Fase 1: stats básicas das custom_matches
         basic_updated = await service.update_all_players_custom_stats()
         await session.commit()
-
         logger.info("✅ basicStatsUpdated=%d", basic_updated)
+
+        # Fase 2: maestria via Riot API para jogadores com PUUID
+        result = await session.execute(
+            select(Player).where(
+                Player.deleted_at.is_(None),
+                Player.puuid.isnot(None),
+            )
+        )
+        players_with_puuid = list(result.scalars().all())
+
+        riot_service = get_riot_api_service()
+        champion_updated = 0
+
+        for player in players_with_puuid:
+            try:
+                mastery_list = await riot_service.get_champion_mastery_top(
+                    player.puuid,  # type: ignore[arg-type]
+                    count=3,
+                )
+                player.mastery_champions = mastery_list or None
+
+                # Se não há partidas custom, usa o campeão com mais maestria como favorito
+                if not player.custom_games_played and mastery_list:
+                    top_champ_id = mastery_list[0].get("championId")
+                    if top_champ_id and not player.favorite_champion:
+                        player.favorite_champion = str(top_champ_id)
+
+                champion_updated += 1
+            except Exception:
+                logger.warning(
+                    "[ChampionStats] Falha ao buscar maestria de %s — pulando",
+                    player.summoner_name,
+                )
+
+        await session.commit()
+        logger.info("✅ championStatsUpdated=%d", champion_updated)
+
         return {
             "success": True,
             "message": "Estatísticas de campeões atualizadas com sucesso",
             "basicStatsUpdated": basic_updated,
-            "championStatsUpdated": basic_updated,
+            "championStatsUpdated": champion_updated,
             "forceUpdate": forceUpdate,
         }
     except Exception as exc:

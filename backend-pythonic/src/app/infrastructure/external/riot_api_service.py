@@ -315,6 +315,39 @@ class RiotApiService:
         
         return await self._request(url, regional=True, params=params)
     
+    async def get_champion_mastery_top(
+        self,
+        puuid: str,
+        count: int = 3,
+    ) -> list[dict]:
+        """
+        Busca top N campeões de maestria do jogador.
+
+        Args:
+            puuid: PUUID do jogador
+            count: Quantidade de campeões (padrão 3)
+
+        Returns:
+            Lista de {championId, championLevel, championPoints, ...}
+        """
+        cache_key = f"riot:mastery:top:{puuid}:{count}"
+
+        cached = await memory_store.get(cache_key)
+        if cached:
+            return cached
+
+        url = f"/lol/champion-mastery/v4/champion-masteries/by-puuid/{puuid}/top"
+        params = {"count": count}
+
+        try:
+            data = await self._request(url, params=params)
+            await memory_store.set(cache_key, data, ttl=self.CACHE_TTL_SUMMONER)
+            return data
+        except RiotApiError as e:
+            if e.status_code == 404:
+                return []
+            raise
+
     async def get_match_details(self, match_id: str) -> Optional[dict]:
         """
         Busca detalhes de uma partida.
