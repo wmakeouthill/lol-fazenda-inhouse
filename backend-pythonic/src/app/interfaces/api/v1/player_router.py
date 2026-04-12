@@ -34,7 +34,60 @@ def _calculate_mmr(tier: str, rank: str, lp: int) -> int:
     bonus = _RANK_BONUS.get(rank.upper(), 0)
     return round(base + bonus + lp * 0.8)
 
+from pydantic import BaseModel  # noqa: E402 — import local para evitar circular
+
+
+class PlayerLoginData(BaseModel):
+    """Payload enviado pelo Electron após login no LCU."""
+    summoner_name: str
+    puuid: Optional[str] = None
+    summoner_id: Optional[str] = None
+    profile_icon_id: Optional[int] = None
+    summoner_level: Optional[int] = None
+    # Ranked solo queue
+    tier: Optional[str] = None       # "GOLD", "DIAMOND", etc.
+    division: Optional[str] = None   # "I", "II", "III", "IV"
+    lp: Optional[int] = None         # leaguePoints
+    region: str = "br1"
+
+
 router = APIRouter()
+
+
+@router.post("/player/save-on-login")
+async def save_player_on_login(
+    data: PlayerLoginData,
+    service: PlayerService = Depends(get_player_service),
+):
+    """
+    Chamado pelo Electron após login no LCU.
+    Recebe dados do summoner + ranked e persiste current_mmr no banco.
+    Equivalente ao Spring PlayerController.createOrUpdatePlayerOnLogin().
+    """
+    current_mmr = _calculate_mmr(
+        tier=data.tier or "UNRANKED",
+        rank=data.division or "",
+        lp=data.lp or 0,
+    ) if data.tier else 1200
+
+    logger.info(
+        "[SaveOnLogin] %s tier=%s %s lp=%s → current_mmr=%d",
+        data.summoner_name, data.tier, data.division, data.lp, current_mmr,
+    )
+
+    try:
+        player = await service.create_or_update_on_login(
+            summoner_name=data.summoner_name,
+            current_mmr=current_mmr,
+            summoner_id=data.summoner_id,
+            puuid=data.puuid,
+            profile_icon_id=data.profile_icon_id,
+            region=data.region,
+        )
+        return {"success": True, "player": player.model_dump(), "current_mmr": current_mmr}
+    except Exception:
+        logger.exception("[SaveOnLogin] Erro ao salvar %s", data.summoner_name)
+        return {"success": False, "error": "Falha ao salvar dados do jogador"}
 
 
 @router.get("/player/current-details")

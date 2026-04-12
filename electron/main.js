@@ -5062,6 +5062,35 @@ async function identifyPlayerToBackend(lockfileInfo) {
       lastKnownPuuid = summoner.puuid;
       lastKnownSummoner = fullName;
       lastKnownCustomSessionId = customSessionId;
+
+      // 4b. ✅ Salvar dados de login (ranked/MMR) no banco via HTTP
+      try {
+        const soloQueue = ranked?.queueMap?.RANKED_SOLO_5x5;
+        const loginPayload = {
+          summoner_name: fullName,
+          puuid: summoner.puuid || null,
+          summoner_id: summoner.summonerId ? String(summoner.summonerId) : null,
+          profile_icon_id: summoner.profileIconId || null,
+          summoner_level: summoner.summonerLevel || null,
+          tier: soloQueue?.tier || null,
+          division: soloQueue?.division || null,
+          lp: soloQueue?.leaguePoints ?? null,
+          region: "br1",
+        };
+        const backendUrl = currentBackendBaseUrl || "http://204.216.170.224";
+        const res = await fetch(`${backendUrl}/api/player/save-on-login`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(loginPayload),
+        });
+        const result = await res.json().catch(() => ({}));
+        safeLog(
+          `✅ [Electron] save-on-login: ${fullName} → current_mmr=${result.current_mmr}`,
+          result.success
+        );
+      } catch (httpErr) {
+        safeLog("⚠️ [Electron] save-on-login falhou (não crítico):", httpErr.message);
+      }
       if (!GrpcManager.stream && GrpcManager.isConnected) {
         GrpcManager.startStream(fullName, customSessionId, (event) => {
           dispatchGrpcGatewayEvent(event);
