@@ -5176,6 +5176,9 @@ export class App implements OnInit, OnDestroy {
   onGameCancel(): void {
     console.log('❌ [App] onGameCancel() chamado - usuário cancelou o jogo');
     this.clearActiveStates();
+    this._isInQueueSignal.set(false);
+    this.hasRecentBackendQueueStatus = true;
+    this.currentView = 'queue';
     this.cdr.detectChanges();
   }
 
