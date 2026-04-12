@@ -47,8 +47,7 @@
         <div class="games-col">Partidas</div>
         <div class="winrate-col">Taxa de Vitória</div>
         <div class="kda-col">KDA Médio</div>
-        <div class="gold-col">Gold Médio</div>
-        <div class="joined-col">Extras</div>
+        <div class="stats-col">Stats</div>
       </div>
 
       <div class="table-body">
@@ -180,24 +179,21 @@
               </div>
             </div>
           </div>
-          <!-- Gold Médio -->
-          <div class="gold-col">
-            <div class="gold-value">{{ formatGold(player.avg_gold) }}</div>
-          </div>
-
-          <!-- Estatísticas Extras -->
-          <div class="joined-col">
+          <!-- Stats -->
+          <div class="stats-col">
             <div class="extra-stats">
-              <div class="stat-item">
-                <span class="stat-label">Damage:</span>
-                <span class="stat-value"
-                  >{{ formatDamage(player.avg_damage) }}</span
-                >
-              </div>
-              <div class="stat-item">
-                <span class="stat-label">CS:</span>
+              <span class="stat-item">
+                <span class="stat-label">Gold</span>
+                <span class="stat-value">{{ formatGold(player.avg_gold) }}</span>
+              </span>
+              <span class="stat-item">
+                <span class="stat-label">DMG</span>
+                <span class="stat-value">{{ formatDamage(player.avg_damage) }}</span>
+              </span>
+              <span class="stat-item">
+                <span class="stat-label">CS</span>
                 <span class="stat-value">{{ player.avg_cs }}</span>
-              </div>
+              </span>
             </div>
           </div>
         </div>
