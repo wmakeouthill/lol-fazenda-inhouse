@@ -688,12 +688,16 @@ class UnifiedMatchDataMapper:
                     player["assists"] = stats.get("assists", 0)
                     player["totalDamageDealt"] = stats.get("totalDamageDealt", 0)
                     player["totalDamageDealtToChampions"] = stats.get("totalDamageDealtToChampions", 0)
+                    player["totalDamageTaken"] = stats.get("totalDamageTaken", 0)
                     player["goldEarned"] = stats.get("goldEarned", 0)
                     player["totalMinionsKilled"] = stats.get("totalMinionsKilled", 0)
                     player["neutralMinionsKilled"] = stats.get("neutralMinionsKilled", 0)
                     player["cs"] = player["totalMinionsKilled"] + player["neutralMinionsKilled"]
                     player["visionScore"] = stats.get("visionScore", 0)
                     player["champLevel"] = stats.get("champLevel") or stats.get("championLevel", 0)
+                    player["championLevel"] = player["champLevel"]
+                    player["wardsPlaced"] = stats.get("wardsPlaced", 0)
+                    player["wardsKilled"] = stats.get("wardsKilled", 0)
                     player["firstBloodKill"] = bool(stats.get("firstBloodKill"))
                     player["spell1Id"] = participant.get("spell1Id")
                     player["spell2Id"] = participant.get("spell2Id")

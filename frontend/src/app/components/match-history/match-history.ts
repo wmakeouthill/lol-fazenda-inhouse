@@ -556,12 +556,16 @@ export class MatchHistoryComponent implements OnInit, OnDestroy {
             kills: p.kills || 0,
             deaths: p.deaths || 0,
             assists: p.assists || 0,
-            champLevel: p.champLevel || 18,
+            champLevel: p.champLevel ?? p.championLevel ?? 18,
             goldEarned: p.goldEarned || 0,
+            totalDamageDealt: p.totalDamageDealt ?? p.totalDamageDealtToChampions ?? 0,
             totalMinionsKilled: p.totalMinionsKilled || 0,
             neutralMinionsKilled: p.neutralMinionsKilled || 0,
             totalDamageDealtToChampions: p.totalDamageDealtToChampions || 0,
+            totalDamageTaken: p.totalDamageTaken ?? 0,
             visionScore: p.visionScore || 0,
+            wardsPlaced: p.wardsPlaced ?? 0,
+            wardsKilled: p.wardsKilled ?? 0,
             firstBloodKill: p.firstBloodKill || false,
             item0: p.item0 || 0,
             item1: p.item1 || 0,
@@ -589,12 +593,16 @@ export class MatchHistoryComponent implements OnInit, OnDestroy {
             kills: p.kills || 0,
             deaths: p.deaths || 0,
             assists: p.assists || 0,
-            champLevel: p.champLevel || 18,
+            champLevel: p.champLevel ?? p.championLevel ?? 18,
             goldEarned: p.goldEarned || 0,
+            totalDamageDealt: p.totalDamageDealt ?? p.totalDamageDealtToChampions ?? 0,
             totalMinionsKilled: p.totalMinionsKilled || 0,
             neutralMinionsKilled: p.neutralMinionsKilled || 0,
             totalDamageDealtToChampions: p.totalDamageDealtToChampions || 0,
+            totalDamageTaken: p.totalDamageTaken ?? 0,
             visionScore: p.visionScore || 0,
+            wardsPlaced: p.wardsPlaced ?? 0,
+            wardsKilled: p.wardsKilled ?? 0,
             firstBloodKill: p.firstBloodKill || false,
             item0: p.item0 || 0,
             item1: p.item1 || 0,
@@ -631,7 +639,7 @@ export class MatchHistoryComponent implements OnInit, OnDestroy {
           isWin: playerWon,
           mmrChange: 0,
           lpChange: playerLpChange, // ✅ LP do jogador extraído de lp_changes
-          championLevel: playerData.champLevel || 18,
+          championLevel: playerData.champLevel ?? playerData.championLevel ?? 18,
           firstBloodKill: playerData.firstBloodKill || false,
           doubleKills: 0,
           tripleKills: 0,
@@ -646,13 +654,13 @@ export class MatchHistoryComponent implements OnInit, OnDestroy {
             playerData.item5 || 0
           ],
           goldEarned: playerData.goldEarned || 0,
-          totalDamageDealt: 0,
-          totalDamageDealtToChampions: playerData.totalDamageDealtToChampions || 0,
-          totalDamageTaken: 0,
+          totalDamageDealt: playerData.totalDamageDealt ?? playerData.totalDamageDealtToChampions ?? 0,
+          totalDamageDealtToChampions: playerData.totalDamageDealtToChampions ?? playerData.totalDamageDealt ?? 0,
+          totalDamageTaken: playerData.totalDamageTaken ?? 0,
           totalMinionsKilled: playerData.totalMinionsKilled || 0,
           neutralMinionsKilled: playerData.neutralMinionsKilled || 0,
-          wardsPlaced: 0,
-          wardsKilled: 0,
+          wardsPlaced: playerData.wardsPlaced ?? 0,
+          wardsKilled: playerData.wardsKilled ?? 0,
           visionScore: playerData.visionScore || 0,
           spell1Id: playerData.spell1Id || 0,
           spell2Id: playerData.spell2Id || 0,
@@ -740,6 +748,7 @@ export class MatchHistoryComponent implements OnInit, OnDestroy {
     );
     const teamId = rawTeamId === '100' ? 100 : rawTeamId === '200' ? 200 : rawTeamId;
     const items = this.normalizeParticipantItems(participant);
+    const endGameStats = participant.endGameStats || participant.stats || {};
 
     return {
       ...participant,
@@ -754,9 +763,32 @@ export class MatchHistoryComponent implements OnInit, OnDestroy {
       item4: items[4],
       item5: items[5],
       totalMinionsKilled: participant.totalMinionsKilled ?? participant.cs ?? 0,
+      totalDamageDealt:
+        participant.totalDamageDealt ??
+        participant.totalDamageDealtToChampions ??
+        endGameStats.totalDamageDealt ??
+        0,
       totalDamageDealtToChampions:
-        participant.totalDamageDealtToChampions ?? participant.totalDamageDealt ?? 0,
-      champLevel: participant.champLevel ?? participant.championLevel ?? 18,
+        participant.totalDamageDealtToChampions ??
+        participant.totalDamageDealt ??
+        endGameStats.totalDamageDealtToChampions ??
+        0,
+      totalDamageTaken: participant.totalDamageTaken ?? endGameStats.totalDamageTaken ?? 0,
+      visionScore: participant.visionScore ?? endGameStats.visionScore ?? 0,
+      wardsPlaced: participant.wardsPlaced ?? endGameStats.wardsPlaced ?? 0,
+      wardsKilled: participant.wardsKilled ?? endGameStats.wardsKilled ?? 0,
+      championLevel:
+        participant.championLevel ??
+        participant.champLevel ??
+        endGameStats.championLevel ??
+        endGameStats.champLevel ??
+        18,
+      champLevel:
+        participant.champLevel ??
+        participant.championLevel ??
+        endGameStats.champLevel ??
+        endGameStats.championLevel ??
+        18,
     };
   }
 
@@ -819,9 +851,18 @@ export class MatchHistoryComponent implements OnInit, OnDestroy {
       totalDamageDealt: participant.totalDamageDealt ?? lcuStats.totalDamageDealt,
       totalDamageDealtToChampions:
         participant.totalDamageDealtToChampions ?? lcuStats.totalDamageDealtToChampions,
+      totalDamageTaken: participant.totalDamageTaken ?? lcuStats.totalDamageTaken,
       totalMinionsKilled: participant.totalMinionsKilled ?? lcuStats.totalMinionsKilled,
       neutralMinionsKilled: participant.neutralMinionsKilled ?? lcuStats.neutralMinionsKilled,
-      champLevel: participant.champLevel ?? lcuStats.champLevel ?? lcuStats.championLevel,
+      visionScore: participant.visionScore ?? lcuStats.visionScore,
+      wardsPlaced: participant.wardsPlaced ?? lcuStats.wardsPlaced,
+      wardsKilled: participant.wardsKilled ?? lcuStats.wardsKilled,
+      championLevel: participant.championLevel ?? lcuStats.championLevel ?? lcuStats.champLevel,
+      champLevel:
+        participant.champLevel ??
+        participant.championLevel ??
+        lcuStats.champLevel ??
+        lcuStats.championLevel,
       firstBloodKill: participant.firstBloodKill ?? lcuStats.firstBloodKill,
     };
   }
@@ -1942,7 +1983,7 @@ export class MatchHistoryComponent implements OnInit, OnDestroy {
       kills: participant.kills || 0,
       deaths: participant.deaths || 0,
       assists: participant.assists || 0,
-      champLevel: participant.champLevel || 18,
+      champLevel: participant.champLevel ?? participant.championLevel ?? 18,
       goldEarned: participant.goldEarned || 0,
       totalMinionsKilled: participant.totalMinionsKilled || 0,
       neutralMinionsKilled: participant.neutralMinionsKilled || 0,

@@ -34,6 +34,7 @@ from app.domain.exceptions import (
 )
 from app.domain.repositories.match_repository import MatchRepository
 from app.domain.repositories.player_repository import PlayerRepository
+from app.domain.schemas.unified_match_data_mapper import UnifiedMatchDataMapper
 from app.infrastructure.cache.concurrency import event_bus
 
 logger = logging.getLogger(__name__)
@@ -299,9 +300,14 @@ class MatchCompletionService:
         lcu_game_id: Optional[int],
         winner_team: int,
     ) -> None:
-        if lcu_match_data:
+        if isinstance(lcu_match_data, dict):
             match.lcu_match_data = lcu_match_data
             match.detected_by_lcu = True
+            match.pick_ban_data = self._merge_pick_ban_data_with_lcu(match.pick_ban_data, lcu_match_data)
+            match.participants_data = self._merge_participants_with_pick_ban(
+                match.participants_data,
+                match.pick_ban_data,
+            )
 
         resolved_game_id = lcu_game_id
         if resolved_game_id is None and isinstance(lcu_match_data, dict):
@@ -323,6 +329,98 @@ class MatchCompletionService:
 
         if match.actual_winner is None:
             match.actual_winner = winner_team
+
+    def _merge_pick_ban_data_with_lcu(
+        self,
+        pick_ban_data: Optional[dict[str, Any]],
+        lcu_match_data: dict[str, Any],
+    ) -> dict[str, Any]:
+        merged_pick_ban_data = UnifiedMatchDataMapper.merge_lcu_data(
+            pick_ban_data=dict(pick_ban_data or {}),
+            lcu_match_data=lcu_match_data,
+        )
+        if "gameId" in lcu_match_data:
+            merged_pick_ban_data["riotGameId"] = str(lcu_match_data.get("gameId", ""))
+        UnifiedMatchDataMapper._add_legacy_team_arrays(merged_pick_ban_data)
+        return merged_pick_ban_data
+
+    def _merge_participants_with_pick_ban(
+        self,
+        participants_data: Optional[list[dict[str, Any]]],
+        pick_ban_data: Optional[dict[str, Any]],
+    ) -> Optional[list[dict[str, Any]]]:
+        if not participants_data:
+            return participants_data
+
+        player_stats = self._index_pick_ban_players(pick_ban_data)
+        if not player_stats:
+            return participants_data
+
+        merged: list[dict[str, Any]] = []
+        for participant in participants_data:
+            name = participant.get("summonerName")
+            stats = player_stats.get(str(name).lower()) if name else None
+            if not stats:
+                merged.append(participant)
+                continue
+
+            enriched = dict(participant)
+            enriched.update(stats)
+            merged.append(enriched)
+
+        return merged
+
+    @staticmethod
+    def _index_pick_ban_players(
+        pick_ban_data: Optional[dict[str, Any]],
+    ) -> dict[str, dict[str, Any]]:
+        if not pick_ban_data:
+            return {}
+
+        teams = pick_ban_data.get("teams", {})
+        indexed: dict[str, dict[str, Any]] = {}
+        for side in ("blue", "red"):
+            players = teams.get(side, {}).get("players", [])
+            for player in players:
+                name = player.get("summonerName")
+                if not name:
+                    continue
+                indexed[str(name).lower()] = {
+                    key: value
+                    for key, value in player.items()
+                    if key in {
+                        "championId",
+                        "championName",
+                        "kills",
+                        "deaths",
+                        "assists",
+                        "totalDamageDealt",
+                        "totalDamageDealtToChampions",
+                        "totalDamageTaken",
+                        "goldEarned",
+                        "totalMinionsKilled",
+                        "neutralMinionsKilled",
+                        "cs",
+                        "visionScore",
+                        "champLevel",
+                        "championLevel",
+                        "wardsPlaced",
+                        "wardsKilled",
+                        "firstBloodKill",
+                        "spell1Id",
+                        "spell2Id",
+                        "items",
+                        "item0",
+                        "item1",
+                        "item2",
+                        "item3",
+                        "item4",
+                        "item5",
+                        "item6",
+                        "endGameStats",
+                    }
+                }
+        return indexed
 
     def _mark_completion_metadata(
         self,

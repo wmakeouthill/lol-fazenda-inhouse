@@ -207,12 +207,16 @@ async def test_consensus_links_match_and_emits_match_linked(monkeypatch) -> None
                         "kills": 5,
                         "deaths": 1,
                         "assists": 8,
+                        "champLevel": 16,
                         "totalDamageDealt": 50000,
                         "totalDamageDealtToChampions": 10000,
+                        "totalDamageTaken": 14000,
                         "goldEarned": 12000,
                         "totalMinionsKilled": 180,
                         "neutralMinionsKilled": 20,
                         "visionScore": 25,
+                        "wardsPlaced": 12,
+                        "wardsKilled": 7,
                         "item0": 3001,
                         "item1": 3002,
                         "item2": 3003,
@@ -263,8 +267,13 @@ async def test_consensus_links_match_and_emits_match_linked(monkeypatch) -> None
     assert match.actual_winner == 1
     assert match.pick_ban_data["winningTeam"] == "blue"
     assert match.participants_data[0]["championId"] == 11
+    assert match.participants_data[0]["champLevel"] == 16
+    assert match.participants_data[0]["championLevel"] == 16
     assert match.participants_data[0]["item0"] == 3001
     assert match.participants_data[0]["items"] == [3001, 3002, 3003, 3004, 3005, 3006]
+    assert match.participants_data[0]["totalDamageTaken"] == 14000
+    assert match.participants_data[0]["wardsPlaced"] == 12
+    assert match.participants_data[0]["wardsKilled"] == 7
     assert monitoring_service.linked_games == [(77, 555)]
     assert completion_service.calls == [
         {

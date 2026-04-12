@@ -116,6 +116,23 @@ def _build_match() -> Match:
     return match
 
 
+def _build_pick_ban_data() -> dict:
+    blue_players = [
+        {"summonerName": f"Player{i}#BR1", "championId": 10 + i}
+        for i in range(1, 6)
+    ]
+    red_players = [
+        {"summonerName": f"Player{i}#BR1", "championId": 10 + i}
+        for i in range(6, 11)
+    ]
+    return {
+        "teams": {
+            "blue": {"players": blue_players},
+            "red": {"players": red_players},
+        }
+    }
+
+
 @pytest.mark.asyncio
 async def test_complete_match_updates_match_players_and_events(monkeypatch) -> None:
     match = _build_match()
@@ -245,3 +262,83 @@ async def test_complete_match_preserves_lcu_duration_over_monitoring_duration(mo
 
     assert result.completed is True
     assert match.duration == 2222
+
+
+@pytest.mark.asyncio
+async def test_complete_match_persists_lcu_participant_stats(monkeypatch) -> None:
+    match = _build_match()
+    match.pick_ban_data = _build_pick_ban_data()
+    players = _build_players()
+    match_repo = FakeMatchRepository(match)
+    player_repo = FakePlayerRepository(players)
+
+    async def fake_publish(event_type: str, payload: dict) -> None:
+        return None
+
+    monkeypatch.setattr(
+        "app.application.services.match_completion_service.event_bus.publish",
+        fake_publish,
+    )
+
+    service = MatchCompletionService(
+        match_repository=match_repo,
+        player_repository=player_repo,
+        monitoring_service=FakeMonitoringService(),
+    )
+
+    result = await service.complete_match(
+        match_id=77,
+        winner="blue",
+        reported_by="Player1#BR1",
+        source="game_monitoring_service",
+        lcu_match_data={
+            "gameId": 555,
+            "gameDuration": 2100,
+            "teams": [
+                {"teamId": 100, "win": "Win"},
+                {"teamId": 200, "win": "Fail"},
+            ],
+            "participants": [
+                {
+                    "teamId": 100,
+                    "championId": 11,
+                    "spell1Id": 4,
+                    "spell2Id": 14,
+                    "stats": {
+                        "kills": 9,
+                        "deaths": 3,
+                        "assists": 12,
+                        "champLevel": 17,
+                        "totalDamageDealt": 60000,
+                        "totalDamageDealtToChampions": 18000,
+                        "totalDamageTaken": 22000,
+                        "goldEarned": 15000,
+                        "totalMinionsKilled": 210,
+                        "neutralMinionsKilled": 18,
+                        "visionScore": 34,
+                        "wardsPlaced": 14,
+                        "wardsKilled": 9,
+                        "item0": 3001,
+                        "item1": 3002,
+                        "item2": 3003,
+                        "item3": 3004,
+                        "item4": 3005,
+                        "item5": 3006,
+                        "item6": 3364,
+                    },
+                }
+            ],
+        },
+    )
+
+    assert result.completed is True
+    participant = next(
+        p for p in (match.participants_data or [])
+        if p.get("summonerName") == "Player1#BR1"
+    )
+    assert participant["champLevel"] == 17
+    assert participant["championLevel"] == 17
+    assert participant["totalDamageTaken"] == 22000
+    assert participant["wardsPlaced"] == 14
+    assert participant["wardsKilled"] == 9
+    assert match.pick_ban_data["teams"]["blue"]["players"][0]["totalDamageTaken"] == 22000
