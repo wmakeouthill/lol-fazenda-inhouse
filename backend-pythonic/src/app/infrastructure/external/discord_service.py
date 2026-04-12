@@ -906,11 +906,6 @@ class DiscordService:
         if not self._bot or self._status != BotStatus.CONNECTED:
             raise DiscordError(BOT_NOT_CONNECTED)
 
-        channels = self._match_channels.get(match_id)
-        if not channels:
-            logger.debug("Canais da partida %s não encontrados para limpeza", match_id)
-            return 0
-
         config = self._guild_configs.get(guild_id)
         if not config or not config.lobby_voice_channel_id:
             raise DiscordError(f"Canal de lobby não configurado para guild {guild_id}")
@@ -923,6 +918,25 @@ class DiscordService:
         lobby_channel = guild.get_channel(int(config.lobby_voice_channel_id))
         if not lobby_channel or not isinstance(lobby_channel, discord.VoiceChannel):
             raise DiscordError("Canal de lobby inválido")
+
+        # Tenta obter IDs do dict em memória; se não encontrar (ex: restart do servidor),
+        # busca os canais pelo nome padronizado na guild.
+        channels = self._match_channels.get(match_id)
+        if not channels:
+            blue_name = f"🔵 Time Azul #{match_id}"
+            red_name = f"🔴 Time Vermelho #{match_id}"
+            found = [
+                str(ch.id)
+                for ch in guild.voice_channels
+                if ch.name in (blue_name, red_name)
+            ]
+            if not found:
+                logger.debug("Canais da partida %s não encontrados para limpeza", match_id)
+                return 0
+            # Garante que temos exatamente os dois canais na ordem certa
+            blue_id = next((str(ch.id) for ch in guild.voice_channels if ch.name == blue_name), found[0])
+            red_id = next((str(ch.id) for ch in guild.voice_channels if ch.name == red_name), found[-1])
+            channels = (blue_id, red_id)
 
         moved_count = 0
         blue_channel_id, red_channel_id = channels
