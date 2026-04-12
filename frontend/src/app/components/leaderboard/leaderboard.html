@@ -66,22 +66,27 @@
               </div>
               <div class="rank-tier">
                 <img
-                  *ngIf="hasTierImage(player.custom_rank_key)"
+                  *ngIf="hasTierImage(player.custom_rank_key); else rankTierFallback"
                   class="rank-tier-image"
                   [src]="getTierImageUrl(player.custom_rank_key)"
                   [alt]="player.custom_rank_name || 'Tier'"
-                  [attr.title]="player.custom_rank_name"
                   (error)="onTierImageError($event)"
                 />
-                <span
-                  *ngIf="player.custom_rank_short_name || player.custom_rank_name"
-                  class="rank-badge"
-                  [ngClass]="'rank-badge--' + (player.custom_rank_badge_variant || 'neutral')"
-                  [style.--rank-color]="player.custom_rank_color || '#cdbe91'"
-                  [attr.title]="player.custom_rank_name"
-                >
-                  {{ player.custom_rank_short_name || player.custom_rank_name }}
-                </span>
+                <ng-template #rankTierFallback>
+                  <div class="rank-tier-fallback">
+                    {{ player.custom_rank_short_name || player.custom_rank_name || 'Tier' }}
+                  </div>
+                </ng-template>
+                <div class="rank-tooltip" *ngIf="player.custom_rank_name">
+                  <img
+                    *ngIf="hasTierImage(player.custom_rank_key)"
+                    class="rank-tooltip-image"
+                    [src]="getTierImageUrl(player.custom_rank_key)"
+                    [alt]="player.custom_rank_name"
+                    (error)="onTierImageError($event)"
+                  />
+                  <span class="rank-tooltip-title">{{ player.custom_rank_name }}</span>
+                </div>
               </div>
             </div>
           </div>
