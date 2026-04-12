@@ -4,6 +4,7 @@ Stats Router
 Endpoints para estatísticas gerais.
 """
 
+import logging
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Query
@@ -11,9 +12,12 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.application.services.match_history_service import MatchHistoryService
+from app.application.services.player_stats_service import PlayerStatsService
 from app.interfaces.api.v1.dependencies.services import get_match_history_service
 from app.infrastructure.database.session import get_session
 from app.domain.entities.player import Player
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
@@ -76,3 +80,65 @@ async def get_participants_leaderboard(
         "data": data,
         "total": len(data),
     }
+
+
+@router.post("/stats/update-leaderboard")
+async def update_leaderboard(
+    session: AsyncSession = Depends(get_session),
+):
+    """
+    Recalcula todas as estatísticas de todos os jogadores baseado nas
+    custom_matches completadas (LP acumulado, W/L, KDA, campeão favorito).
+
+    Equivalente ao Spring PlayerService.updateAllPlayersCustomStats().
+    Não refaz ELO do zero — lê lp_changes já salvos por partida.
+    """
+    try:
+        logger.info("🔄 Recalculando stats de todos os jogadores...")
+        service = PlayerStatsService(session)
+        updated = await service.update_all_players_custom_stats()
+        await session.commit()
+        logger.info("✅ %d jogadores atualizados", updated)
+        return {
+            "success": True,
+            "message": "Estatísticas recalculadas com sucesso",
+            "updatedPlayers": updated,
+        }
+    except Exception as exc:
+        logger.exception("❌ Erro ao recalcular estatísticas do leaderboard")
+        await session.rollback()
+        return {"success": False, "error": str(exc)}
+
+
+@router.post("/stats/update-champion-stats")
+async def update_champion_stats(
+    forceUpdate: bool = Query(default=False),
+    session: AsyncSession = Depends(get_session),
+):
+    """
+    Atualiza estatísticas de campeões de todos os jogadores.
+
+    Fase 1 (básico): recalcula LP, W/L, KDA e campeão favorito das custom_matches.
+    Fase 2 (champion): por enquanto espelha a fase 1 (Riot API não integrada aqui).
+
+    Equivalente ao Spring CompatibilityController.updateChampionStats().
+    """
+    try:
+        logger.info("🔄 Atualizando champion stats (forceUpdate=%s)...", forceUpdate)
+        service = PlayerStatsService(session)
+
+        basic_updated = await service.update_all_players_custom_stats()
+        await session.commit()
+
+        logger.info("✅ basicStatsUpdated=%d", basic_updated)
+        return {
+            "success": True,
+            "message": "Estatísticas de campeões atualizadas com sucesso",
+            "basicStatsUpdated": basic_updated,
+            "championStatsUpdated": basic_updated,
+            "forceUpdate": forceUpdate,
+        }
+    except Exception as exc:
+        logger.exception("❌ Erro ao atualizar champion stats")
+        await session.rollback()
+        return {"success": False, "error": str(exc)}
