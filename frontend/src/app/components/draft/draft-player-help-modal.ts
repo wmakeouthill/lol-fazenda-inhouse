@@ -86,9 +86,13 @@ export class DraftPlayerHelpModalComponent implements OnInit, OnChanges {
     this.playerData = null;
 
     try {
+      // Garantir que o cache do Data Dragon está carregado antes de normalizar nomes/fotos
+      if (!this.championService.isLoaded()) {
+        await firstValueFrom(this.championService.preloadChampions());
+      }
+
       console.log('📡 [PlayerHelpModal] Loading stats from database for:', this.playerSummonerName);
 
-      // ✅ NOVO: Endpoint que busca direto do banco
       const baseUrl = this.apiService.getBaseUrl();
       const response: any = await firstValueFrom(
         this.http.get(`${baseUrl}/player/stats/${encodeURIComponent(this.playerSummonerName)}`, {
@@ -152,32 +156,25 @@ export class DraftPlayerHelpModalComponent implements OnInit, OnChanges {
   }
 
   /**
-   * ✅ NOVO: Normaliza nomes de campeões usando ChampionService
-   * Substitui "Champion 20" pelo nome real do campeão
+   * Normaliza nomes e garante que todos os campeões têm o nome de exibição correto
+   * do Data Dragon (igual ao que os outros componentes fazem).
+   * O preload do cache deve ter ocorrido antes desta chamada.
    */
   private normalizeChampionNames(): void {
     if (!this.playerData) return;
 
-    // Normalizar Draft Stats
-    this.playerData.draftStats.forEach(champ => {
-      if (champ.championName.startsWith('Champion ')) {
-        champ.championName = this.championService.getChampionName(champ.championId);
+    const resolve = (champ: { championId: number; championName: string }) => {
+      if (champ.championId) {
+        const resolved = this.championService.getChampionName(champ.championId);
+        if (!resolved.startsWith('Champion ')) {
+          champ.championName = resolved;
+        }
       }
-    });
+    };
 
-    // Normalizar Mastery Champions
-    this.playerData.masteryChampions.forEach(champ => {
-      if (champ.championName.startsWith('Champion ')) {
-        champ.championName = this.championService.getChampionName(champ.championId);
-      }
-    });
-
-    // Normalizar Ranked Champions
-    this.playerData.rankedChampions.forEach(champ => {
-      if (champ.championName.startsWith('Champion ')) {
-        champ.championName = this.championService.getChampionName(champ.championId);
-      }
-    });
+    this.playerData.draftStats.forEach(resolve);
+    this.playerData.masteryChampions.forEach(resolve);
+    this.playerData.rankedChampions.forEach(resolve);
   }
 
   close(): void {
