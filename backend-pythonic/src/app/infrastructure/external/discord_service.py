@@ -769,6 +769,18 @@ class DiscordService:
         
         return results
 
+    def _resolve_lobby_channel(self, guild: Any, lobby_id: str) -> Any | None:
+        """Resolve canal de lobby por ID numérico ou por nome."""
+        try:
+            ch = guild.get_channel(int(lobby_id))
+        except (ValueError, TypeError):
+            ch = next((c for c in guild.voice_channels if c.name == lobby_id), None)
+            if ch:
+                logger.info("[DiscordService] Canal de lobby encontrado pelo nome '%s'", lobby_id)
+            else:
+                logger.warning("[DiscordService] Canal de lobby '%s' não encontrado por ID nem por nome", lobby_id)
+        return ch if isinstance(ch, discord.VoiceChannel) else None
+
     async def move_to_lobby(self, guild_id: str, user_id: str) -> bool:
         """Move usuário para o canal de lobby configurado."""
         if not self._bot or self._status != BotStatus.CONNECTED:
@@ -787,8 +799,8 @@ class DiscordService:
         if not member:
             raise DiscordError(f"Membro {user_id} não encontrado")
 
-        channel = guild.get_channel(int(config.lobby_voice_channel_id))
-        if not channel or not isinstance(channel, discord.VoiceChannel):
+        channel = self._resolve_lobby_channel(guild, config.lobby_voice_channel_id)
+        if not channel:
             raise DiscordError("Canal de lobby inválido")
 
         try:
@@ -915,23 +927,8 @@ class DiscordService:
 
         lobby_channel = None
         if config and config.lobby_voice_channel_id:
-            lobby_id = config.lobby_voice_channel_id
-            # Pode estar salvo como ID numérico ou como nome do canal
-            try:
-                ch = guild.get_channel(int(lobby_id))
-            except (ValueError, TypeError):
-                # Não é um inteiro — tenta buscar pelo nome
-                ch = next(
-                    (c for c in guild.voice_channels if c.name == lobby_id),
-                    None,
-                )
-                if ch:
-                    logger.info("[DiscordService] Canal de lobby encontrado pelo nome '%s' (match=%s)", lobby_id, match_id)
-                else:
-                    logger.warning("[DiscordService] Canal de lobby '%s' não encontrado por ID nem por nome (match=%s)", lobby_id, match_id)
-            if isinstance(ch, discord.VoiceChannel):
-                lobby_channel = ch
-            elif ch is None:
+            lobby_channel = self._resolve_lobby_channel(guild, config.lobby_voice_channel_id)
+            if not lobby_channel:
                 logger.warning("[DiscordService] Canal de lobby não encontrado — membros não serão movidos (match=%s)", match_id)
 
         # Tenta obter IDs do dict em memória; se não encontrar (ex: restart do servidor),
