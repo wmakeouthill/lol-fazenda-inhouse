@@ -2,7 +2,6 @@
   <div class="leaderboard-header">
     <h2>🏆 Leaderboard - Partidas Customizadas</h2>
     <div class="header-actions">
-      <!-- Indicador de progresso -->
       <div class="loading-progress" *ngIf="isAnyLoading()">
         <div class="progress-text">{{ getLoadingStatus() }}</div>
         <div class="progress-bar" *ngIf="getLoadingProgress() > 0">
@@ -37,26 +36,27 @@
   </div>
 
   <div class="leaderboard-content" *ngIf="!isLoading && !error">
-    <div class="leaderboard-table">
-      <div class="table-header">
-        <div class="rank-col">Rank</div>
-        <div class="player-col">Jogador</div>
-        <div class="champion-col">Campeão Favorito</div>
-        <div class="lp-col">Custom LP</div>
-        <div class="mmr-col">Custom MMR</div>
-        <div class="games-col">Partidas</div>
-        <div class="winrate-col">Taxa de Vitória</div>
-        <div class="kda-col">KDA Médio</div>
-        <div class="stats-col">Stats</div>
-      </div>
+    <table class="leaderboard-table">
+      <thead class="table-header">
+        <tr>
+          <th class="rank-col" scope="col">Rank</th>
+          <th class="player-col" scope="col">Jogador</th>
+          <th class="champion-col" scope="col">Campeão Favorito</th>
+          <th class="lp-col" scope="col">Custom LP</th>
+          <th class="mmr-col" scope="col">Custom MMR</th>
+          <th class="games-col" scope="col">Partidas</th>
+          <th class="winrate-col" scope="col">Taxa de Vitória</th>
+          <th class="kda-col" scope="col">KDA Médio</th>
+          <th class="stats-col" scope="col">Stats</th>
+        </tr>
+      </thead>
 
-      <div class="table-body">
-        <div
+      <tbody class="table-body">
+        <tr
           class="player-row"
           *ngFor="let player of leaderboardData; trackBy: trackByPlayerId"
         >
-          <!-- Posição -->
-          <div class="rank-col">
+          <td class="rank-col">
             <div class="rank-cell">
               <div
                 class="rank-indicator"
@@ -89,9 +89,9 @@
                 </div>
               </div>
             </div>
-          </div>
-          <!-- Jogador -->
-          <div class="player-col">
+          </td>
+
+          <td class="player-col">
             <div class="player-info">
               <img
                 [src]="player.profileIconUrl$ | async"
@@ -101,14 +101,12 @@
               />
               <div class="player-details">
                 <span class="summoner-name">{{ player.summoner_name }}</span>
-                <span class="player-games"
-                  >{{ player.games_played }} partidas</span
-                >
+                <span class="player-games">{{ player.games_played }} partidas</span>
               </div>
             </div>
-          </div>
-          <!-- Campeão Favorito -->
-          <div class="champion-col">
+          </td>
+
+          <td class="champion-col">
             <div
               class="champion-info"
               *ngIf="player.favorite_champion; else noChampion"
@@ -120,12 +118,8 @@
                 (error)="onImageError($event, 'assets/images/champion-placeholder.svg')"
               />
               <div class="champion-details">
-                <span class="champion-name"
-                  >{{ player.favorite_champion.displayName }}</span
-                >
-                <span class="champion-games"
-                  >{{ player.favorite_champion.games }} partidas</span
-                >
+                <span class="champion-name">{{ player.favorite_champion.displayName }}</span>
+                <span class="champion-games">{{ player.favorite_champion.games }} partidas</span>
               </div>
             </div>
             <ng-template #noChampion>
@@ -138,53 +132,45 @@
                 <span>Nenhum</span>
               </div>
             </ng-template>
-          </div>
+          </td>
 
-          <!-- Custom LP -->
-          <div
+          <td
             class="lp-col"
             [ngStyle]="{'color': player.lp > 0 ? '#3fc380' : (player.lp < 0 ? '#e74c3c' : '#cdbe91'), 'font-weight': 'bold'}"
           >
             {{ player.lp > 0 ? '+' : '' }}{{ player.lp }} LP
-          </div>
+          </td>
 
-          <!-- Custom MMR -->
-          <div
+          <td
             class="mmr-col"
             [ngStyle]="{'color': player.custom_mmr >= 1200 ? '#3fc380' : (player.custom_mmr <= 800 ? '#e74c3c' : '#cdbe91'), 'font-weight': 'bold'}"
           >
             {{ player.custom_mmr }} MMR
-          </div>
+          </td>
 
-          <!-- Partidas -->
-          <div class="games-col">
+          <td class="games-col">
             <div class="games-stats">
               <div class="games-total">{{ player.games_played }} jogos</div>
               <div class="games-breakdown">
                 <span class="wins">{{ player.wins }}V</span>
-                <span class="losses"
-                  >{{ player.games_played - player.wins }}D</span
-                >
+                <span class="losses">{{ player.games_played - player.wins }}D</span>
               </div>
             </div>
-          </div>
+          </td>
 
-          <!-- Taxa de Vitória -->
-          <div class="winrate-col">
+          <td class="winrate-col">
             <div
               class="winrate-value"
               [ngStyle]="{'color': getWinRateColor(player.win_rate)}"
             >
               {{ player.win_rate }}%
             </div>
-          </div>
+          </td>
 
-          <!-- KDA -->
-          <div class="kda-col">
+          <td class="kda-col">
             <div class="kda-stats">
               <div class="kda-values">
-                {{ formatKDANew(player.avg_kills, player.avg_deaths,
-                player.avg_assists) }}
+                {{ formatKDANew(player.avg_kills, player.avg_deaths, player.avg_assists) }}
               </div>
               <div
                 class="kda-ratio"
@@ -193,9 +179,9 @@
                 {{ formatKDARatio(player.kda_ratio) }} KDA
               </div>
             </div>
-          </div>
-          <!-- Stats -->
-          <div class="stats-col">
+          </td>
+
+          <td class="stats-col">
             <div class="extra-stats">
               <span class="stat-item">
                 <span class="stat-label">Gold</span>
@@ -210,19 +196,17 @@
                 <span class="stat-value">{{ player.avg_cs }}</span>
               </span>
             </div>
-          </div>
-        </div>
-      </div>
-    </div>
+          </td>
+        </tr>
+      </tbody>
+    </table>
   </div>
 
-  <!-- Estado de carregamento -->
   <div class="loading-state" *ngIf="isLoading">
     <div class="loader"></div>
     <p>Carregando leaderboard...</p>
   </div>
 
-  <!-- Estado de erro -->
   <div class="error-state" *ngIf="error && !isLoading">
     <div class="error-icon">⚠️</div>
     <h3>Erro ao carregar leaderboard</h3>
@@ -230,7 +214,6 @@
     <button class="retry-btn" (click)="refresh()">Tentar novamente</button>
   </div>
 
-  <!-- Estado vazio -->
   <div
     class="empty-state"
     *ngIf="!isLoading && !error && leaderboardData.length === 0"

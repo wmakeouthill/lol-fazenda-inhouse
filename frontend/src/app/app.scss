@@ -378,7 +378,7 @@ $dark-panel: #1a1a2e;
   flex: 1;
   padding: var(--spacing-xl);
   overflow-y: auto;
-  overflow-x: hidden;
+  overflow-x: auto;
   max-height: calc(100vh - 120px);
   /* Ajustando altura para garantir scroll */
 
@@ -400,6 +400,8 @@ $dark-panel: #1a1a2e;
 
   .view-container.leaderboard-view {
     max-width: none;
+    width: max-content;
+    min-width: 100%;
   }
 
   .dashboard-cards {
