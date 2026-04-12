@@ -165,7 +165,7 @@ class PlayerStatsService:
 
     @staticmethod
     def _apply_stats(player: Player, acc: "_StatsAccumulator") -> None:
-        player.custom_lp = max(0, acc.total_lp)
+        player.custom_lp = acc.total_lp  # pode ser negativo (Spring não clampava)
         player.custom_games_played = acc.games_played
         player.custom_wins = acc.wins
         player.custom_losses = acc.losses
