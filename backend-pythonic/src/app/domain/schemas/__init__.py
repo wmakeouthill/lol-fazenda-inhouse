@@ -5,6 +5,12 @@ DTOs Pydantic para validação e serialização.
 """
 
 from .player_schema import PlayerCreate, PlayerResponse, PlayerUpdate
+from .custom_rank import (
+    CustomRankInfo,
+    resolve_custom_rank,
+    resolve_custom_rank_fields,
+    resolve_custom_rank_camel_case_fields,
+)
 from .queue_schema import (
     JoinQueueRequest,
     QueueJoinRequest,
@@ -38,6 +44,10 @@ __all__ = [
     "PlayerCreate",
     "PlayerResponse",
     "PlayerUpdate",
+    "CustomRankInfo",
+    "resolve_custom_rank",
+    "resolve_custom_rank_fields",
+    "resolve_custom_rank_camel_case_fields",
     # Queue
     "JoinQueueRequest",
     "QueueJoinRequest",

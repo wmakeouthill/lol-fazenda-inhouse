@@ -30,6 +30,12 @@ interface LeaderboardPlayer {
   calculated_mmr: number;
   custom_mmr: number;
   lp: number;
+  custom_rank_key?: string;
+  custom_rank_name?: string;
+  custom_rank_short_name?: string;
+  custom_rank_color?: string;
+  custom_rank_order?: number;
+  custom_rank_badge_variant?: string;
   favorite_champion: {
     name: string;
     displayName: string;  // Nome processado para exibição
@@ -173,6 +179,12 @@ export class LeaderboardComponent implements OnInit, OnDestroy {
           calculated_mmr: player.customLp ?? 0,
           custom_mmr: player.customMmr ?? 0,
           lp: player.customLp ?? 0,
+          custom_rank_key: player.customRankKey ?? undefined,
+          custom_rank_name: player.customRankName ?? undefined,
+          custom_rank_short_name: player.customRankShortName ?? undefined,
+          custom_rank_color: player.customRankColor ?? '#cdbe91',
+          custom_rank_order: player.customRankOrder ?? undefined,
+          custom_rank_badge_variant: player.customRankBadgeVariant ?? 'neutral',
           win_rate: player.customGamesPlayed > 0 ? ((player.customWins / player.customGamesPlayed) * 100).toFixed(1) : 0,
           // KDA e estatísticas de campeão
           avg_kills: player.avgKills ?? 0,

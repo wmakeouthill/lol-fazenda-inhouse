@@ -240,15 +240,25 @@
 
     .player-details {
       display: flex;
-      flex-direction: column;      .summoner-name {
+      flex-direction: column;
+      gap: 4px;
+
+      .summoner-name {
         font-weight: 600;
         color: #cdbe91;
         font-size: 14px;
       }
 
-      .player-games {
-        font-size: 12px;
-        color: #a09b8c;
+      .player-meta {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+
+        .player-games {
+          font-size: 12px;
+          color: #a09b8c;
+        }
       }
 
       .player-id {
@@ -257,6 +267,55 @@
       }
     }
   }
+}
+
+.rank-badge {
+  display: inline-flex;
+  align-items: center;
+  max-width: 150px;
+  padding: 2px 8px;
+  border: 1px solid var(--rank-color, #cdbe91);
+  border-radius: 999px;
+  background: rgba(12, 18, 24, 0.85);
+  color: var(--rank-color, #cdbe91);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.3px;
+  line-height: 1.3;
+  text-transform: uppercase;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rank-badge--neutral {
+  background: rgba(12, 18, 24, 0.85);
+}
+
+.rank-badge--low {
+  background: rgba(71, 85, 105, 0.22);
+}
+
+.rank-badge--warm {
+  background: rgba(146, 64, 14, 0.22);
+}
+
+.rank-badge--field {
+  background: rgba(21, 128, 61, 0.2);
+}
+
+.rank-badge--high {
+  background: rgba(161, 98, 7, 0.24);
+}
+
+.rank-badge--elite {
+  background: rgba(180, 83, 9, 0.28);
+  box-shadow: 0 0 10px rgba(212, 175, 55, 0.12);
+}
+
+.rank-badge--legend {
+  background: linear-gradient(135deg, rgba(32, 25, 12, 0.96), rgba(95, 60, 16, 0.85));
+  box-shadow: 0 0 14px rgba(243, 210, 122, 0.16);
 }
 
 .champion-col {

@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.application.services.match_history_service import MatchHistoryService
 from app.application.services.player_stats_service import PlayerStatsService
+from app.domain.schemas.custom_rank import resolve_custom_rank_camel_case_fields
 from app.interfaces.api.v1.dependencies.services import get_match_history_service
 from app.infrastructure.database.session import get_session, AsyncSessionLocal
 from app.infrastructure.external.riot_api_service import get_riot_api_service
@@ -89,6 +90,7 @@ async def get_participants_leaderboard(
             "favoriteChampionGames": fav_games,
             "playerStatsDraft": player.player_stats_draft,
             "profileIconUrl": player.profile_icon_url,
+            **resolve_custom_rank_camel_case_fields(player.custom_mmr),
         })
 
     return {
@@ -183,10 +185,19 @@ async def _fetch_riot_stats_background(force_update: bool) -> None:
                 continue
 
         try:
+            # Mastery top 3
             mastery_list = await riot_service.get_champion_mastery_top(puuid, count=3)
 
+            # Ranked champions das últimas 5 partidas solo ranked
+            ranked_champs: list[dict] = []
+            try:
+                ranked_champs = await riot_service.get_ranked_champions_from_matches(puuid, count=5)
+            except RiotApiError as re:
+                logger.warning("[BgTask] ranked_champions falhou para %s: %s", summoner, re.status_code)
+            except Exception:
+                logger.warning("[BgTask] ranked_champions erro inesperado para %s", summoner)
+
             async with AsyncSessionLocal() as session:
-                # Recarrega o player nesta sessão para evitar detach
                 result = await session.execute(
                     select(Player).where(Player.id == player.id)
                 )
@@ -195,6 +206,7 @@ async def _fetch_riot_stats_background(force_update: bool) -> None:
                     continue
 
                 db_player.mastery_champions = mastery_list or None
+                db_player.ranked_champions = ranked_champs or None
 
                 # Se jogador não tem partidas custom, usa maestria como favorito
                 if not db_player.custom_games_played and mastery_list:
@@ -205,7 +217,8 @@ async def _fetch_riot_stats_background(force_update: bool) -> None:
                 await session.commit()
 
             champion_updated += 1
-            logger.debug("[BgTask] mastery atualizada: %s", summoner)
+            logger.info("[BgTask] %s: mastery=%d ranked_champs=%d",
+                        summoner, len(mastery_list or []), len(ranked_champs))
 
         except RiotApiError as e:
             if e.status_code == 404:
@@ -217,9 +230,8 @@ async def _fetch_riot_stats_background(force_update: bool) -> None:
             logger.exception("[BgTask] Erro inesperado ao processar %s", summoner)
             errors += 1
 
-        # ~1 req/s — conservador para não estourar rate limit de 20 req/s
-        # (evita acumular 429 quando há muitos jogadores)
-        await asyncio.sleep(1.0)
+        # Pausa entre jogadores para não estourar rate limit da janela de 2 min
+        await asyncio.sleep(1.5)
 
     logger.info(
         "[BgTask] Concluído: %d atualizados, %d erros de %d total",

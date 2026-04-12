@@ -63,6 +63,12 @@ class PlayerResponse(PlayerBase):
     custom_wins: int = 0
     custom_losses: int = 0
     custom_lp: int = 0
+    custom_rank_key: str = "peao_do_curral"
+    custom_rank_name: str = "Peao do Curral"
+    custom_rank_short_name: str = "Peao"
+    custom_rank_color: str = "#A06A3B"
+    custom_rank_order: int = 2
+    custom_rank_badge_variant: str = "warm"
     
     # KDA
     avg_kills: float = 0.0
@@ -96,6 +102,12 @@ class PlayerLeaderboardEntry(BaseModel):
     win_rate: float
     kda_ratio: float
     favorite_champion: Optional[str] = None
+    custom_rank_key: str = "peao_do_curral"
+    custom_rank_name: str = "Peao do Curral"
+    custom_rank_short_name: str = "Peao"
+    custom_rank_color: str = "#A06A3B"
+    custom_rank_order: int = 2
+    custom_rank_badge_variant: str = "warm"
     
     model_config = {"from_attributes": True}
 

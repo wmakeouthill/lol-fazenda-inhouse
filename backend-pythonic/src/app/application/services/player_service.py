@@ -13,6 +13,7 @@ from app.domain.exceptions import (
     PlayerNotFoundError,
 )
 from app.domain.repositories.player_repository import PlayerRepository
+from app.domain.schemas.custom_rank import resolve_custom_rank_fields
 from app.domain.schemas.player_schema import (
     PlayerCreate,
     PlayerLeaderboardEntry,
@@ -247,6 +248,7 @@ class PlayerService:
                 win_rate=p.win_rate,
                 kda_ratio=p.kda_ratio,
                 favorite_champion=p.favorite_champion,
+                **resolve_custom_rank_fields(p.custom_mmr),
             )
             for index, p in enumerate(players)
         ]
@@ -334,4 +336,5 @@ class PlayerService:
             win_rate=player.win_rate,
             created_at=player.created_at,
             updated_at=player.updated_at,
+            **resolve_custom_rank_fields(player.custom_mmr),
         )

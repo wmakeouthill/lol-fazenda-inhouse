@@ -76,9 +76,20 @@
               />
               <div class="player-details">
                 <span class="summoner-name">{{ player.summoner_name }}</span>
-                <span class="player-games"
-                  >{{ player.games_played }} partidas</span
-                >
+                <div class="player-meta">
+                  <span
+                    *ngIf="player.custom_rank_name"
+                    class="rank-badge"
+                    [ngClass]="'rank-badge--' + (player.custom_rank_badge_variant || 'neutral')"
+                    [style.--rank-color]="player.custom_rank_color || '#cdbe91'"
+                    [attr.title]="player.custom_rank_name"
+                  >
+                    {{ player.custom_rank_name }}
+                  </span>
+                  <span class="player-games"
+                    >{{ player.games_played }} partidas</span
+                  >
+                </div>
               </div>
             </div>
           </div>

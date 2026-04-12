@@ -53,9 +53,10 @@ class SQLAlchemyPlayerRepository(PlayerRepository):
     
     async def update(self, entity: Player) -> Player:
         """Atualiza jogador."""
-        await self._session.merge(entity)
+        merged = await self._session.merge(entity)
         await self._session.flush()
-        return entity
+        await self._session.refresh(merged)
+        return merged
     
     async def delete(self, id: int) -> bool:
         """Remove jogador (hard delete)."""

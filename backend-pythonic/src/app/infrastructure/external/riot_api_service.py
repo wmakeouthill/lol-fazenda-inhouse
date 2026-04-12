@@ -348,6 +348,71 @@ class RiotApiService:
                 return []
             raise
 
+    async def get_ranked_champions_from_matches(
+        self,
+        puuid: str,
+        count: int = 5,
+    ) -> list[dict]:
+        """
+        Busca as últimas `count` partidas ranqueadas solo e agrega estatísticas
+        de campeões para retornar lista de {championName, gamesPlayed, wins, losses, winRate}.
+
+        Usa Match V5 (regional). Retorna [] em caso de erro ou sem partidas.
+        """
+        try:
+            match_ids: list[str] = await self._request(
+                f"/lol/match/v5/matches/by-puuid/{puuid}/ids",
+                regional=True,
+                params={"queue": 420, "count": count},
+            )
+        except RiotApiError as e:
+            if e.status_code == 404:
+                return []
+            raise
+
+        if not match_ids:
+            return []
+
+        champ_stats: dict[str, dict] = {}
+
+        for match_id in match_ids:
+            try:
+                match_data = await self.get_match_details(match_id)
+                if not match_data:
+                    continue
+
+                participants = match_data.get("info", {}).get("participants", [])
+                for p in participants:
+                    if p.get("puuid") != puuid:
+                        continue
+                    champ = p.get("championName") or str(p.get("championId", ""))
+                    if not champ:
+                        continue
+                    won = p.get("win", False)
+                    entry = champ_stats.setdefault(
+                        champ,
+                        {"championName": champ, "gamesPlayed": 0, "wins": 0, "losses": 0},
+                    )
+                    entry["gamesPlayed"] += 1
+                    if won:
+                        entry["wins"] += 1
+                    else:
+                        entry["losses"] += 1
+                    break
+            except RiotApiError:
+                continue  # partida individual falhou — continua as demais
+
+        sorted_champs = sorted(
+            champ_stats.values(), key=lambda c: c["gamesPlayed"], reverse=True
+        )
+        return [
+            {
+                **c,
+                "winRate": round(c["wins"] / c["gamesPlayed"] * 100, 1) if c["gamesPlayed"] else 0.0,
+            }
+            for c in sorted_champs[:5]
+        ]
+
     async def get_match_details(self, match_id: str) -> Optional[dict]:
         """
         Busca detalhes de uma partida.
@@ -382,35 +447,51 @@ class RiotApiService:
         endpoint: str,
         regional: bool = False,
         params: Optional[dict] = None,
+        _max_retries: int = 8,
     ) -> Any:
-        """Faz requisição à API."""
-        # Rate limiting básico
-        await self._check_rate_limit()
-        
+        """
+        Faz requisição à API com retry iterativo em 429.
+
+        Nunca usa recursão — usa loop com backoff determinado pelo
+        header Retry-After (ou mínimo de 1s). Tenta até _max_retries vezes.
+        """
         if regional:
             base_url = self.REGIONAL_URL_TEMPLATE.format(route=self._route.value)
         else:
             base_url = self.BASE_URL_TEMPLATE.format(region=self._region.value)
-        
+
         url = f"{base_url}{endpoint}"
         headers = {"X-Riot-Token": self._api_key}
-        
-        async with httpx.AsyncClient(timeout=30.0) as client:
-            response = await client.get(url, headers=headers, params=params)
-            
+
+        for attempt in range(_max_retries):
+            await self._check_rate_limit()
+
+            async with httpx.AsyncClient(timeout=30.0) as client:
+                response = await client.get(url, headers=headers, params=params)
+
             if response.status_code == 200:
                 return response.json()
-            
+
             if response.status_code == 429:
-                # Rate limited - espera e tenta novamente
-                retry_after = int(response.headers.get("Retry-After", 1))
+                retry_after = int(response.headers.get("Retry-After", 60))
+                retry_after = max(retry_after, 1)
+                import logging as _log
+                _log.getLogger(__name__).warning(
+                    "Riot API 429 em %s — aguardando %ds (tentativa %d/%d)",
+                    endpoint, retry_after, attempt + 1, _max_retries,
+                )
                 await asyncio.sleep(retry_after)
-                return await self._request(endpoint, regional, params)
-            
+                continue  # tenta novamente
+
             raise RiotApiError(
                 f"Riot API error: {response.status_code} - {response.text}",
                 status_code=response.status_code,
             )
+
+        raise RiotApiError(
+            f"Riot API: limite de retries ({_max_retries}) atingido para {endpoint}",
+            status_code=429,
+        )
     
     async def _check_rate_limit(self) -> None:
         """Verifica e aplica rate limiting."""
