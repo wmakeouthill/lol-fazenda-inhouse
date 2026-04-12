@@ -159,8 +159,13 @@ class PlayerService:
 
         if player:
             player.current_mmr = current_mmr
+            # Atualiza PUUID se o novo for válido (>= 50 chars = real da Riot)
+            # OU se o atual for inválido/ausente e qualquer um for fornecido.
+            # Nunca substitui um PUUID real (>= 50 chars) por um fake/curto.
             if puuid:
-                player.puuid = puuid
+                current_puuid = player.puuid or ""
+                if len(puuid) >= 50 or len(current_puuid) < 50:
+                    player.puuid = puuid
             if profile_icon_url:
                 player.profile_icon_url = profile_icon_url
             # Recalcula custom_mmr mantendo LP acumulado

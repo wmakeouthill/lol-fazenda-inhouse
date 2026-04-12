@@ -197,8 +197,12 @@ class MatchSimulationService:
                 player = await self._player_repository.add(player)
             else:
                 changed = False
-                if participant.get("puuid") and not player.puuid:
-                    player.puuid = str(participant["puuid"])
+                incoming_puuid = str(participant["puuid"]) if participant.get("puuid") else None
+                current_puuid = player.puuid or ""
+                # Só atualiza PUUID via simulação se o jogador ainda não tem um PUUID real
+                # (>= 50 chars = PUUID real da Riot). Nunca sobrescreve PUUID real com fake.
+                if incoming_puuid and len(current_puuid) < 50:
+                    player.puuid = incoming_puuid
                     changed = True
                 participant_summoner_id = self._stringify_identifier(
                     participant.get("summonerId") or participant.get("accountId")
