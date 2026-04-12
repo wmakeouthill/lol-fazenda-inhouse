@@ -156,11 +156,18 @@
   border-radius: 8px;
   overflow: hidden;
   box-shadow: 0 4px 20px rgba(0, 0, 0, 0.3);
+  width: max-content;
+  min-width: 1480px;
+}
+
+.leaderboard-content {
+  overflow-x: auto;
+  padding-bottom: 6px;
 }
 
 .table-header {
   display: grid;
-  grid-template-columns: 220px 170px 180px 100px 100px 120px 100px 140px 100px 120px;
+  grid-template-columns: 180px 170px 180px 100px 100px 120px 100px 140px 100px 120px;
   gap: 15px;
   padding: 15px 20px;
   background: rgba(200, 155, 60, 0.2);
@@ -186,7 +193,7 @@
 .table-body {
   .player-row {
     display: grid;
-    grid-template-columns: 220px 170px 180px 100px 100px 120px 100px 140px 100px 120px;
+    grid-template-columns: 180px 170px 180px 100px 100px 120px 100px 140px 100px 120px;
     gap: 15px;
     padding: 15px 20px;
     border-bottom: 1px solid rgba(200, 155, 60, 0.1);
@@ -619,6 +626,10 @@
     gap: 10px;
   }
 
+  .leaderboard-table {
+    min-width: 1370px;
+  }
+
   .rank-badge {
     max-width: 120px;
   }
@@ -628,6 +639,10 @@
   .table-header, .player-row {
     grid-template-columns: 160px 120px 140px 80px 80px 100px 80px 100px;
     gap: 8px;
+  }
+
+  .leaderboard-table {
+    min-width: 980px;
   }
 
   .gold-col, .joined-col {
@@ -659,6 +674,10 @@
     grid-template-columns: 140px 110px 80px 70px 80px;
     gap: 5px;
     font-size: 12px;
+  }
+
+  .leaderboard-table {
+    min-width: 520px;
   }
 
   .champion-col, .kda-col, .games-col, .lp-col {
