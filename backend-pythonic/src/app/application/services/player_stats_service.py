@@ -94,6 +94,60 @@ class PlayerStatsService:
         logger.info("[PlayerStats] %d jogadores atualizados", updated)
         return updated
 
+    async def build_match_resource_averages(
+        self,
+        summoner_names: list[str],
+    ) -> dict[str, dict[str, float]]:
+        """
+        Calcula médias de gold/damage/cs diretamente das custom_matches
+        completadas, usando os stats persistidos do LCU em participants_data
+        e, como fallback, os players do pick_ban_data.
+        """
+        normalized_names = {
+            str(name).strip().lower() for name in summoner_names if str(name).strip()
+        }
+        if not normalized_names:
+            return {}
+
+        matches_result = await self._session.execute(
+            select(Match)
+            .where(
+                Match.status == MatchStatus.COMPLETED.value,
+                Match.winner_team.isnot(None),
+            )
+            .order_by(Match.id.asc())
+        )
+        all_matches: list[Match] = list(matches_result.scalars().all())
+
+        stats_by_player: dict[str, _ResourceAccumulator] = {}
+        for match in all_matches:
+            for participant in _iter_stat_participants(match):
+                summoner_name = str(participant.get("summonerName", "")).strip().lower()
+                if not summoner_name or summoner_name not in normalized_names:
+                    continue
+
+                acc = stats_by_player.setdefault(summoner_name, _ResourceAccumulator())
+
+                gold = _coerce_float(participant.get("goldEarned"))
+                if gold is not None:
+                    acc.total_gold += gold
+                    acc.gold_samples += 1
+
+                damage = _coerce_float(participant.get("totalDamageDealtToChampions"))
+                if damage is not None:
+                    acc.total_damage += damage
+                    acc.damage_samples += 1
+
+                cs = _extract_cs(participant)
+                if cs is not None:
+                    acc.total_cs += cs
+                    acc.cs_samples += 1
+
+        return {
+            summoner_name: acc.to_dict()
+            for summoner_name, acc in stats_by_player.items()
+        }
+
     # ------------------------------------------------------------------
 
     def _accumulate(self, summoner: str, matches: list[Match]) -> "_StatsAccumulator":
@@ -248,6 +302,41 @@ def _find_ci(d: dict[str, Any], key: str) -> Any:
     return None
 
 
+def _iter_stat_participants(match: Match) -> list[dict[str, Any]]:
+    participants = match.participants_data or []
+    if participants:
+        return [p for p in participants if isinstance(p, dict)]
+
+    pick_ban_data = match.pick_ban_data or {}
+    teams = pick_ban_data.get("teams", {})
+    fallback_players: list[dict[str, Any]] = []
+    for side in ("blue", "red"):
+        players = teams.get(side, {}).get("players", [])
+        fallback_players.extend(p for p in players if isinstance(p, dict))
+    return fallback_players
+
+
+def _coerce_float(value: Any) -> float | None:
+    if value is None or value == "":
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _extract_cs(participant: dict[str, Any]) -> float | None:
+    direct_cs = _coerce_float(participant.get("cs"))
+    if direct_cs is not None:
+        return direct_cs
+
+    lane_cs = _coerce_float(participant.get("totalMinionsKilled"))
+    jungle_cs = _coerce_float(participant.get("neutralMinionsKilled"))
+    if lane_cs is None and jungle_cs is None:
+        return None
+    return (lane_cs or 0.0) + (jungle_cs or 0.0)
+
+
 class _StatsAccumulator:
     __slots__ = (
         "total_lp", "games_played", "wins", "losses",
@@ -268,3 +357,32 @@ class _StatsAccumulator:
         self.total_assists = 0.0
         # champion_stats: { championName -> {championName, gamesPlayed, wins, losses} }
         self.champion_stats: dict[str, dict[str, Any]] = {}
+
+
+class _ResourceAccumulator:
+    __slots__ = (
+        "total_gold",
+        "gold_samples",
+        "total_damage",
+        "damage_samples",
+        "total_cs",
+        "cs_samples",
+    )
+
+    def __init__(self) -> None:
+        self.total_gold = 0.0
+        self.gold_samples = 0
+        self.total_damage = 0.0
+        self.damage_samples = 0
+        self.total_cs = 0.0
+        self.cs_samples = 0
+
+    def to_dict(self) -> dict[str, float]:
+        avg_gold = round(self.total_gold / self.gold_samples, 2) if self.gold_samples else 0.0
+        avg_damage = round(self.total_damage / self.damage_samples, 2) if self.damage_samples else 0.0
+        avg_cs = round(self.total_cs / self.cs_samples, 2) if self.cs_samples else 0.0
+        return {
+            "avg_gold": avg_gold,
+            "avg_damage": avg_damage,
+            "avg_cs": avg_cs,
+        }

@@ -49,6 +49,10 @@ async def get_participants_leaderboard(
         .limit(limit)
     )
     players = list(result.scalars().all())
+    stats_service = PlayerStatsService(session)
+    resource_stats = await stats_service.build_match_resource_averages(
+        [player.summoner_name for player in players]
+    )
 
     def split_riot_id(value: str | None) -> tuple[Optional[str], Optional[str]]:
         if not value:
@@ -61,6 +65,7 @@ async def get_participants_leaderboard(
     data = []
     for player in players:
         game_name, tag_line = split_riot_id(player.summoner_name)
+        resource_entry = resource_stats.get(player.summoner_name.lower(), {})
 
         # favoriteChampionGames: pega do player_stats_draft (top 5 customs)
         fav_games: int | None = None
@@ -86,6 +91,12 @@ async def get_participants_leaderboard(
             "avgDeaths": player.avg_deaths,
             "avgAssists": player.avg_assists,
             "kdaRatio": player.kda_ratio,
+            "avgGold": resource_entry.get("avg_gold", 0.0),
+            "avgDamage": resource_entry.get("avg_damage", 0.0),
+            "avgCs": resource_entry.get("avg_cs", 0.0),
+            "avg_gold": resource_entry.get("avg_gold", 0.0),
+            "avg_damage": resource_entry.get("avg_damage", 0.0),
+            "avg_cs": resource_entry.get("avg_cs", 0.0),
             "favoriteChampion": player.favorite_champion,
             "favoriteChampionGames": fav_games,
             "playerStatsDraft": player.player_stats_draft,
