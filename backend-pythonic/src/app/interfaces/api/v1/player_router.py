@@ -10,6 +10,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, Header, Query
 
 from app.application.services.player_service import PlayerService
+from app.infrastructure.external.riot_api_service import get_riot_api_service
 from app.domain.schemas.player_schema import (
     PlayerCreate,
     PlayerResponse,
