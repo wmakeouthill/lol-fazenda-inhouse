@@ -1,0 +1,7 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(grep -r \"stats\\\\|mastery\\\\|ranked\" /d/lol-fazenda-inhouse/backend-pythonic/src/app/interfaces/api/v1/*.py --include=\"*.py\")"
+    ]
+  }
+}

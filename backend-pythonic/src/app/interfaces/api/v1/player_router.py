@@ -17,6 +17,7 @@ from app.domain.schemas.player_schema import (
     PlayerStatsResponse,
     PlayerUpdate,
 )
+from app.infrastructure.external.champion_service import ChampionService, get_champion_service
 from app.infrastructure.external.lcu_service import LcuService, get_lcu_service
 from app.interfaces.api.v1.dependencies.services import get_player_service
 
@@ -272,10 +273,12 @@ async def get_player_stats(
 async def get_player_stats_for_draft(
     summoner_name: str,
     service: PlayerService = Depends(get_player_service),
+    champion_svc: ChampionService = Depends(get_champion_service),
 ):
     """
     Retorna dados do jogador para o modal de draft (player stats).
-    Lê player_stats_draft, mastery_champions e ranked_champions direto do banco.
+    Lê player_stats_draft, mastery_champions e ranked_champions direto do banco
+    e enriquece com championId/championName/tier que o frontend precisa.
     """
     try:
         # Usar sessão do service para buscar o player direto
@@ -291,12 +294,56 @@ async def get_player_stats_for_draft(
         if not player:
             return {"success": False, "error": f"Jogador '{summoner_name}' não encontrado"}
 
+        # --- Enriquecer player_stats_draft com championId ---
+        # Banco armazena {championName, gamesPlayed, wins, losses, winRate}
+        # Frontend precisa de championId para exibir imagens
+        enriched_draft = []
+        for item in (player.player_stats_draft or []):
+            item_copy = dict(item)
+            if not item_copy.get("championId"):
+                champ_name = item_copy.get("championName", "")
+                champ = await champion_svc.get_by_key(champ_name)
+                if champ is None:
+                    champ = await champion_svc.get_by_name(champ_name)
+                item_copy["championId"] = champ.id if champ else 0
+            enriched_draft.append(item_copy)
+
+        # --- Enriquecer mastery_champions com championName ---
+        # Riot API retorna {championId, championLevel, championPoints, ...} sem nome
+        enriched_mastery = []
+        for item in (player.mastery_champions or []):
+            item_copy = dict(item)
+            if not item_copy.get("championName"):
+                champ_id = item_copy.get("championId")
+                if champ_id:
+                    champ = await champion_svc.get_by_id(int(champ_id))
+                    item_copy["championName"] = champ.name if champ else f"Champion {champ_id}"
+                else:
+                    item_copy["championName"] = "Desconhecido"
+            enriched_mastery.append(item_copy)
+
+        # --- Enriquecer ranked_champions com championId e tier ---
+        # Banco armazena {championName, gamesPlayed, wins, losses, winRate}
+        # A fila usada é sempre RANKED_SOLO (queue 420)
+        enriched_ranked = []
+        for item in (player.ranked_champions or []):
+            item_copy = dict(item)
+            if not item_copy.get("championId"):
+                champ_name = item_copy.get("championName", "")
+                champ = await champion_svc.get_by_key(champ_name)
+                if champ is None:
+                    champ = await champion_svc.get_by_name(champ_name)
+                item_copy["championId"] = champ.id if champ else 0
+            if not item_copy.get("tier"):
+                item_copy["tier"] = "RANKED_SOLO_5x5"
+            enriched_ranked.append(item_copy)
+
         return {
             "success": True,
             "summonerName": player.summoner_name,
-            "playerStatsDraft": player.player_stats_draft or [],
-            "masteryChampions": player.mastery_champions or [],
-            "rankedChampions": player.ranked_champions or [],
+            "playerStatsDraft": enriched_draft,
+            "masteryChampions": enriched_mastery,
+            "rankedChampions": enriched_ranked,
             "customGamesPlayed": player.custom_games_played,
             "customWins": player.custom_wins,
             "customLosses": player.custom_losses,

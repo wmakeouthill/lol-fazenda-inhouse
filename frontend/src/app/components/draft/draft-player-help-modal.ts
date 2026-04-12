@@ -56,6 +56,7 @@ export class DraftPlayerHelpModalComponent implements OnInit, OnChanges {
   loading: boolean = false;
   errorMessage: string = '';
   activeTab: 'draft' | 'mastery' | 'ranked' = 'draft';
+  Math = Math;
 
   constructor(
     private readonly http: HttpClient,
