@@ -46,7 +46,7 @@ async def test_player_service_exposes_custom_rank_in_response_and_leaderboard() 
     response = await service.get_by_summoner_name("Cowboy#BR1")
     rankings = await service.get_rankings(limit=1)
 
-    assert response.custom_rank_key == "rei_do_gado"
-    assert response.custom_rank_name == "Rei do Gado"
-    assert rankings[0].custom_rank_key == "rei_do_gado"
-    assert rankings[0].custom_rank_badge_variant == "elite"
+    assert response.custom_rank_key == "fazendeiro_medio"
+    assert response.custom_rank_name == "Fazendeiro Medio"
+    assert rankings[0].custom_rank_key == "fazendeiro_medio"
+    assert rankings[0].custom_rank_badge_variant == "warm"

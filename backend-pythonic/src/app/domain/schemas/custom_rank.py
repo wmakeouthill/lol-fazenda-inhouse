@@ -58,7 +58,7 @@ class _CustomRankTier:
 _CUSTOM_RANK_TIERS: Final[tuple[_CustomRankTier, ...]] = (
     _CustomRankTier(
         min_mmr=0,
-        max_mmr=899,
+        max_mmr=2099,
         info=CustomRankInfo(
             key="fazendeiro_bagre",
             name="Fazendeiro Bagre",
@@ -69,8 +69,8 @@ _CUSTOM_RANK_TIERS: Final[tuple[_CustomRankTier, ...]] = (
         ),
     ),
     _CustomRankTier(
-        min_mmr=900,
-        max_mmr=1199,
+        min_mmr=2100,
+        max_mmr=2399,
         info=CustomRankInfo(
             key="peao_do_curral",
             name="Peao do Curral",
@@ -81,8 +81,8 @@ _CUSTOM_RANK_TIERS: Final[tuple[_CustomRankTier, ...]] = (
         ),
     ),
     _CustomRankTier(
-        min_mmr=1200,
-        max_mmr=1499,
+        min_mmr=2400,
+        max_mmr=2699,
         info=CustomRankInfo(
             key="fazendeiro_medio",
             name="Fazendeiro Medio",
@@ -93,8 +93,8 @@ _CUSTOM_RANK_TIERS: Final[tuple[_CustomRankTier, ...]] = (
         ),
     ),
     _CustomRankTier(
-        min_mmr=1500,
-        max_mmr=1799,
+        min_mmr=2700,
+        max_mmr=2999,
         info=CustomRankInfo(
             key="capataz_do_pasto",
             name="Capataz do Pasto",
@@ -105,8 +105,8 @@ _CUSTOM_RANK_TIERS: Final[tuple[_CustomRankTier, ...]] = (
         ),
     ),
     _CustomRankTier(
-        min_mmr=1800,
-        max_mmr=2099,
+        min_mmr=3000,
+        max_mmr=3299,
         info=CustomRankInfo(
             key="barao_da_roca",
             name="Barao da Roca",
@@ -117,8 +117,8 @@ _CUSTOM_RANK_TIERS: Final[tuple[_CustomRankTier, ...]] = (
         ),
     ),
     _CustomRankTier(
-        min_mmr=2100,
-        max_mmr=2399,
+        min_mmr=3300,
+        max_mmr=3599,
         info=CustomRankInfo(
             key="coronel_do_curral",
             name="Coronel do Curral",
@@ -129,8 +129,8 @@ _CUSTOM_RANK_TIERS: Final[tuple[_CustomRankTier, ...]] = (
         ),
     ),
     _CustomRankTier(
-        min_mmr=2400,
-        max_mmr=2699,
+        min_mmr=3600,
+        max_mmr=3899,
         info=CustomRankInfo(
             key="rei_do_gado",
             name="Rei do Gado",
@@ -141,8 +141,8 @@ _CUSTOM_RANK_TIERS: Final[tuple[_CustomRankTier, ...]] = (
         ),
     ),
     _CustomRankTier(
-        min_mmr=2700,
-        max_mmr=2999,
+        min_mmr=3900,
+        max_mmr=4199,
         info=CustomRankInfo(
             key="fazendeiro_leao",
             name="Fazendeiro Leao",
@@ -153,7 +153,7 @@ _CUSTOM_RANK_TIERS: Final[tuple[_CustomRankTier, ...]] = (
         ),
     ),
     _CustomRankTier(
-        min_mmr=3000,
+        min_mmr=4200,
         max_mmr=None,
         info=CustomRankInfo(
             key="lenda_da_fazenda",
