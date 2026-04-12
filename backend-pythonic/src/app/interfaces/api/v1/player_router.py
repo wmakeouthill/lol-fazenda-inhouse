@@ -243,6 +243,46 @@ async def get_player_stats(
     return await service.get_stats(summoner_name)
 
 
+@router.get("/player/stats/{summoner_name}")
+async def get_player_stats_for_draft(
+    summoner_name: str,
+    service: PlayerService = Depends(get_player_service),
+):
+    """
+    Retorna dados do jogador para o modal de draft (player stats).
+    Lê player_stats_draft, mastery_champions e ranked_champions direto do banco.
+    """
+    try:
+        # Usar sessão do service para buscar o player direto
+        player = await service._player_repo.get_by_summoner_name(summoner_name)
+        if not player:
+            # Tenta busca case-insensitive via search
+            results = await service.search(summoner_name, limit=1)
+            if not results:
+                return {"success": False, "error": f"Jogador '{summoner_name}' não encontrado"}
+            # Rebuscar via nome exato do resultado
+            player = await service._player_repo.get_by_summoner_name(results[0].summoner_name)
+
+        if not player:
+            return {"success": False, "error": f"Jogador '{summoner_name}' não encontrado"}
+
+        return {
+            "success": True,
+            "summonerName": player.summoner_name,
+            "playerStatsDraft": player.player_stats_draft or [],
+            "masteryChampions": player.mastery_champions or [],
+            "rankedChampions": player.ranked_champions or [],
+            "customGamesPlayed": player.custom_games_played,
+            "customWins": player.custom_wins,
+            "customLosses": player.custom_losses,
+            "kdaRatio": player.kda_ratio,
+            "favoriteChampion": player.favorite_champion,
+        }
+    except Exception:
+        logger.exception("[DraftStats] Erro ao buscar stats de %s", summoner_name)
+        return {"success": False, "error": "Erro interno ao buscar estatísticas"}
+
+
 @router.post("/{summoner_name}/reset-stats")
 async def reset_player_stats(
     summoner_name: str,

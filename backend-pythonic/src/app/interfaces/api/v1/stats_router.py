@@ -4,19 +4,21 @@ Stats Router
 Endpoints para estatísticas gerais.
 """
 
+import asyncio
 import logging
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, Query
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.application.services.match_history_service import MatchHistoryService
 from app.application.services.player_stats_service import PlayerStatsService
 from app.interfaces.api.v1.dependencies.services import get_match_history_service
-from app.infrastructure.database.session import get_session
+from app.infrastructure.database.session import get_session, AsyncSessionLocal
 from app.infrastructure.external.riot_api_service import get_riot_api_service
 from app.domain.entities.player import Player
+from app.domain.exceptions import RiotApiError
 
 logger = logging.getLogger(__name__)
 
@@ -108,88 +110,130 @@ async def update_leaderboard(
     Não refaz ELO do zero — lê lp_changes já salvos por partida.
     """
     try:
-        logger.info("🔄 Recalculando stats de todos os jogadores...")
+        logger.info("[Leaderboard] Recalculando stats de todos os jogadores...")
         service = PlayerStatsService(session)
         updated = await service.update_all_players_custom_stats()
         await session.commit()
-        logger.info("✅ %d jogadores atualizados", updated)
+        logger.info("[Leaderboard] %d jogadores atualizados", updated)
         return {
             "success": True,
             "message": "Estatísticas recalculadas com sucesso",
             "updatedPlayers": updated,
         }
     except Exception as exc:
-        logger.exception("❌ Erro ao recalcular estatísticas do leaderboard")
+        logger.exception("[Leaderboard] Erro ao recalcular estatísticas")
         await session.rollback()
         return {"success": False, "error": str(exc)}
 
 
-@router.post("/stats/update-champion-stats")
-async def update_champion_stats(
-    forceUpdate: bool = Query(default=False),
-    session: AsyncSession = Depends(get_session),
-):
+# ---------------------------------------------------------------------------
+# Background task: busca mastery da Riot API com retry e rate limiting
+# ---------------------------------------------------------------------------
+
+async def _fetch_riot_stats_background(force_update: bool) -> None:
     """
-    Atualiza estatísticas de campeões de todos os jogadores.
+    Roda em background após update-champion-stats ser chamado.
 
-    Fase 1 (básico): recalcula LP, W/L, KDA e campeão favorito das custom_matches.
-    Fase 2 (champion): busca top 3 maestrias da Riot API e salva em mastery_champions.
-
-    Equivalente ao Spring CompatibilityController.updateChampionStats().
+    - Abre sua própria sessão DB (não reutiliza a sessão HTTP)
+    - Para cada jogador com PUUID: busca top 3 maestrias via Riot API
+    - Respeita rate limit: ~1 req/s entre jogadores para não estourar cota
+    - Retry automático em 429 já está no RiotApiService._request()
     """
-    try:
-        logger.info("🔄 Atualizando champion stats (forceUpdate=%s)...", forceUpdate)
-        service = PlayerStatsService(session)
+    logger.info("[BgTask] Iniciando busca de stats Riot para todos os jogadores...")
+    riot_service = get_riot_api_service()
 
-        # Fase 1: stats básicas das custom_matches
-        basic_updated = await service.update_all_players_custom_stats()
-        await session.commit()
-        logger.info("✅ basicStatsUpdated=%d", basic_updated)
-
-        # Fase 2: maestria via Riot API para jogadores com PUUID
+    async with AsyncSessionLocal() as session:
         result = await session.execute(
             select(Player).where(
                 Player.deleted_at.is_(None),
                 Player.puuid.isnot(None),
             )
         )
-        players_with_puuid = list(result.scalars().all())
+        players = list(result.scalars().all())
 
-        riot_service = get_riot_api_service()
-        champion_updated = 0
+    logger.info("[BgTask] %d jogadores com PUUID para atualizar", len(players))
+    champion_updated = 0
+    errors = 0
 
-        for player in players_with_puuid:
-            try:
-                mastery_list = await riot_service.get_champion_mastery_top(
-                    player.puuid,  # type: ignore[arg-type]
-                    count=3,
+    for player in players:
+        puuid = player.puuid
+        summoner = player.summoner_name
+        try:
+            mastery_list = await riot_service.get_champion_mastery_top(puuid, count=3)  # type: ignore[arg-type]
+
+            async with AsyncSessionLocal() as session:
+                # Recarrega o player nesta sessão para evitar detach
+                result = await session.execute(
+                    select(Player).where(Player.id == player.id)
                 )
-                player.mastery_champions = mastery_list or None
+                db_player = result.scalar_one_or_none()
+                if db_player is None:
+                    continue
 
-                # Se não há partidas custom, usa o campeão com mais maestria como favorito
-                if not player.custom_games_played and mastery_list:
+                db_player.mastery_champions = mastery_list or None
+
+                # Se jogador não tem partidas custom, usa maestria como favorito
+                if not db_player.custom_games_played and mastery_list:
                     top_champ_id = mastery_list[0].get("championId")
-                    if top_champ_id and not player.favorite_champion:
-                        player.favorite_champion = str(top_champ_id)
+                    if top_champ_id and not db_player.favorite_champion:
+                        db_player.favorite_champion = str(top_champ_id)
 
-                champion_updated += 1
-            except Exception:
-                logger.warning(
-                    "[ChampionStats] Falha ao buscar maestria de %s — pulando",
-                    player.summoner_name,
-                )
+                await session.commit()
 
+            champion_updated += 1
+            logger.debug("[BgTask] mastery atualizada: %s", summoner)
+
+        except RiotApiError as e:
+            if e.status_code == 404:
+                logger.debug("[BgTask] PUUID não encontrado na Riot: %s", summoner)
+            else:
+                logger.warning("[BgTask] Riot API error %s para %s", e.status_code, summoner)
+                errors += 1
+        except Exception:
+            logger.exception("[BgTask] Erro inesperado ao processar %s", summoner)
+            errors += 1
+
+        # ~1 req/s — conservador para não estourar rate limit de 20 req/s
+        # (evita acumular 429 quando há muitos jogadores)
+        await asyncio.sleep(1.0)
+
+    logger.info(
+        "[BgTask] Concluído: %d atualizados, %d erros de %d total",
+        champion_updated, errors, len(players),
+    )
+
+
+@router.post("/stats/update-champion-stats")
+async def update_champion_stats(
+    background_tasks: BackgroundTasks,
+    forceUpdate: bool = Query(default=False),
+    session: AsyncSession = Depends(get_session),
+):
+    """
+    Fase 1 (síncrona): recalcula LP, W/L, KDA e campeão favorito das custom_matches.
+    Fase 2 (background): busca top 3 maestrias da Riot API com rate limiting e retry.
+
+    Retorna imediatamente após a Fase 1. A Fase 2 roda em background.
+    Equivalente ao Spring CompatibilityController.updateChampionStats().
+    """
+    try:
+        logger.info("[ChampionStats] Fase 1: stats das custom_matches...")
+        stats_service = PlayerStatsService(session)
+        basic_updated = await stats_service.update_all_players_custom_stats()
         await session.commit()
-        logger.info("✅ championStatsUpdated=%d", champion_updated)
-
-        return {
-            "success": True,
-            "message": "Estatísticas de campeões atualizadas com sucesso",
-            "basicStatsUpdated": basic_updated,
-            "championStatsUpdated": champion_updated,
-            "forceUpdate": forceUpdate,
-        }
+        logger.info("[ChampionStats] basicStatsUpdated=%d", basic_updated)
     except Exception as exc:
-        logger.exception("❌ Erro ao atualizar champion stats")
+        logger.exception("[ChampionStats] Erro na Fase 1")
         await session.rollback()
         return {"success": False, "error": str(exc)}
+
+    # Fase 2 em background — não bloqueia a resposta HTTP
+    background_tasks.add_task(_fetch_riot_stats_background, forceUpdate)
+
+    return {
+        "success": True,
+        "message": "Fase 1 concluída. Maestrias Riot sendo atualizadas em background.",
+        "basicStatsUpdated": basic_updated,
+        "riotUpdateStatus": "running_in_background",
+        "forceUpdate": forceUpdate,
+    }
