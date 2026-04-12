@@ -83,6 +83,16 @@ export class LeaderboardComponent implements OnInit, OnDestroy {
   retryCount = 0;
   maxRetries = 3;
   private baseUrl: string;
+  private readonly tierImageUrls: Record<string, string> = {
+    fazendeiro_bagre: 'tiers/fazendeiro_bagre.png',
+    peao_do_curral: 'tiers/peao_do_curral.png',
+    fazendeiro_medio: 'tiers/fazendeiro_medio.png',
+    capataz_do_pasto: 'tiers/capataz_do_pasto.png',
+    barao_da_roca: 'tiers/barao_da_roca.png',
+    coronel_do_curral: 'tiers/coronel_do_curral.png',
+    rei_do_gado: 'tiers/rei_do_gado.png',
+    lenda_da_fazenda: 'tiers/lenda_da_fazenda.png'
+  };
 
   constructor(
     private readonly http: HttpClient,
@@ -469,6 +479,22 @@ export class LeaderboardComponent implements OnInit, OnDestroy {
       case 3: return '🥉';
       default: return `#${safeRank}`;
     }
+  }
+
+  hasTierImage(rankKey?: string): boolean {
+    return Boolean(rankKey && this.tierImageUrls[rankKey]);
+  }
+
+  getTierImageUrl(rankKey?: string): string {
+    return this.tierImageUrls[rankKey ?? ''] ?? '';
+  }
+
+  onTierImageError(event: Event): void {
+    const target = event.target as HTMLImageElement | null;
+    if (!target) {
+      return;
+    }
+    target.style.display = 'none';
   }
 
   formatGold(gold: number): string {
