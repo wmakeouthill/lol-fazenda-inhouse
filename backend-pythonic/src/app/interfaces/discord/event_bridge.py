@@ -52,6 +52,7 @@ def register_discord_event_bridges() -> None:
     event_bus.subscribe("match.cancelled", _handle_match_cancelled)
     event_bus.subscribe("draft.cancelled", _handle_match_cancelled)
     event_bus.subscribe("game.cancelled", _handle_match_cancelled)
+    event_bus.subscribe("game.timeout", _handle_match_cancelled)
 
     _BRIDGES_REGISTERED = True
     logger.info("[DiscordBridge] Bridges de eventos Discord registrados")
