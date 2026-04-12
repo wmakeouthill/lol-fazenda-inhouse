@@ -915,11 +915,24 @@ class DiscordService:
 
         lobby_channel = None
         if config and config.lobby_voice_channel_id:
-            ch = guild.get_channel(int(config.lobby_voice_channel_id))
+            lobby_id = config.lobby_voice_channel_id
+            # Pode estar salvo como ID numérico ou como nome do canal
+            try:
+                ch = guild.get_channel(int(lobby_id))
+            except (ValueError, TypeError):
+                # Não é um inteiro — tenta buscar pelo nome
+                ch = next(
+                    (c for c in guild.voice_channels if c.name == lobby_id),
+                    None,
+                )
+                if ch:
+                    logger.info("[DiscordService] Canal de lobby encontrado pelo nome '%s' (match=%s)", lobby_id, match_id)
+                else:
+                    logger.warning("[DiscordService] Canal de lobby '%s' não encontrado por ID nem por nome (match=%s)", lobby_id, match_id)
             if isinstance(ch, discord.VoiceChannel):
                 lobby_channel = ch
-            else:
-                logger.warning("[DiscordService] Canal de lobby inválido — membros não serão movidos (match=%s)", match_id)
+            elif ch is None:
+                logger.warning("[DiscordService] Canal de lobby não encontrado — membros não serão movidos (match=%s)", match_id)
 
         # Tenta obter IDs do dict em memória; se não encontrar (ex: restart do servidor),
         # busca os canais pelo nome padronizado na guild.
