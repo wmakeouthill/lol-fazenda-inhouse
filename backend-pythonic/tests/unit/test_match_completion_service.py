@@ -308,6 +308,10 @@ async def test_complete_match_persists_lcu_participant_stats(monkeypatch) -> Non
                         "kills": 9,
                         "deaths": 3,
                         "assists": 12,
+                        "doubleKills": 3,
+                        "tripleKills": 1,
+                        "quadraKills": 0,
+                        "pentaKills": 0,
                         "champLevel": 17,
                         "totalDamageDealt": 60000,
                         "totalDamageDealtToChampions": 18000,
@@ -338,6 +342,8 @@ async def test_complete_match_persists_lcu_participant_stats(monkeypatch) -> Non
     )
     assert participant["champLevel"] == 17
     assert participant["championLevel"] == 17
+    assert participant["doubleKills"] == 3
+    assert participant["tripleKills"] == 1
     assert participant["totalDamageTaken"] == 22000
     assert participant["wardsPlaced"] == 14
     assert participant["wardsKilled"] == 9

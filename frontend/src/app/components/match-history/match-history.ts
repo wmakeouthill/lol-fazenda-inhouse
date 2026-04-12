@@ -448,6 +448,14 @@ export class MatchHistoryComponent implements OnInit, OnDestroy {
       const matchId = match.matchId ?? match.id;
       const createdAt = match.createdAt ?? match.created_at;
       const gameMode = match.gameMode ?? match.game_mode ?? 'CUSTOM';
+      const pickBanData = this.parseJsonObject(match.pickBanData ?? match.pick_ban_data);
+      const lcuMatchData = this.parseJsonObject(
+        match.lcuMatchData ??
+        match.lcu_match_data ??
+        pickBanData?.lcuMatchData ??
+        pickBanData?.lcu_match_data
+      );
+      const gameVersion = match.gameVersion ?? match.game_version ?? lcuMatchData?.gameVersion;
       const winnerTeam = this.getWinnerTeamNumber(match.winnerTeam ?? match.winner_team);
       const lpChangesSource = match.lpChanges ?? match.lp_changes;
       const participantsData = this.extractCustomMatchParticipants(match);
@@ -541,6 +549,7 @@ export class MatchHistoryComponent implements OnInit, OnDestroy {
         createdAt: new Date(createdAt),
         duration: match.duration || 1500,
         gameMode,
+        gameVersion,
 
         // Mapear team1 (teamId 100)
         team1: team1Participants.map((p: any) => {
@@ -641,10 +650,10 @@ export class MatchHistoryComponent implements OnInit, OnDestroy {
           lpChange: playerLpChange, // ✅ LP do jogador extraído de lp_changes
           championLevel: playerData.champLevel ?? playerData.championLevel ?? 18,
           firstBloodKill: playerData.firstBloodKill || false,
-          doubleKills: 0,
-          tripleKills: 0,
-          quadraKills: 0,
-          pentaKills: 0,
+          doubleKills: playerData.doubleKills ?? playerData.stats?.doubleKills ?? playerData.endGameStats?.doubleKills ?? 0,
+          tripleKills: playerData.tripleKills ?? playerData.stats?.tripleKills ?? playerData.endGameStats?.tripleKills ?? 0,
+          quadraKills: playerData.quadraKills ?? playerData.stats?.quadraKills ?? playerData.endGameStats?.quadraKills ?? 0,
+          pentaKills: playerData.pentaKills ?? playerData.stats?.pentaKills ?? playerData.endGameStats?.pentaKills ?? 0,
           items: [
             playerData.item0 || 0,
             playerData.item1 || 0,
@@ -777,6 +786,10 @@ export class MatchHistoryComponent implements OnInit, OnDestroy {
       visionScore: participant.visionScore ?? endGameStats.visionScore ?? 0,
       wardsPlaced: participant.wardsPlaced ?? endGameStats.wardsPlaced ?? 0,
       wardsKilled: participant.wardsKilled ?? endGameStats.wardsKilled ?? 0,
+      doubleKills: participant.doubleKills ?? endGameStats.doubleKills ?? 0,
+      tripleKills: participant.tripleKills ?? endGameStats.tripleKills ?? 0,
+      quadraKills: participant.quadraKills ?? endGameStats.quadraKills ?? 0,
+      pentaKills: participant.pentaKills ?? endGameStats.pentaKills ?? 0,
       championLevel:
         participant.championLevel ??
         participant.champLevel ??
@@ -857,6 +870,10 @@ export class MatchHistoryComponent implements OnInit, OnDestroy {
       visionScore: participant.visionScore ?? lcuStats.visionScore,
       wardsPlaced: participant.wardsPlaced ?? lcuStats.wardsPlaced,
       wardsKilled: participant.wardsKilled ?? lcuStats.wardsKilled,
+      doubleKills: participant.doubleKills ?? lcuStats.doubleKills,
+      tripleKills: participant.tripleKills ?? lcuStats.tripleKills,
+      quadraKills: participant.quadraKills ?? lcuStats.quadraKills,
+      pentaKills: participant.pentaKills ?? lcuStats.pentaKills,
       championLevel: participant.championLevel ?? lcuStats.championLevel ?? lcuStats.champLevel,
       champLevel:
         participant.champLevel ??
