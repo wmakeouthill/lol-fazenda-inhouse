@@ -199,6 +199,7 @@ async def _handle_game_ended(data: dict) -> None:
 async def _handle_match_cancelled(data: dict) -> None:
     """Quando a partida é cancelada: move todos dos canais para lobby e deleta os canais."""
     match_id = data.get("match_id") or data.get("matchId")
+    logger.info("[DiscordBridge] _handle_match_cancelled chamado: match_id=%s reason=%s", match_id, data.get("reason"))
     if match_id is None:
         return
     await _cleanup_match_channels(match_id)
