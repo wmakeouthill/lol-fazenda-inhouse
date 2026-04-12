@@ -134,6 +134,55 @@ class PlayerService:
         
         return self._to_response(updated)
     
+    async def create_or_update_on_login(
+        self,
+        summoner_name: str,
+        current_mmr: int,
+        summoner_id: Optional[str] = None,
+        puuid: Optional[str] = None,
+        profile_icon_id: Optional[int] = None,
+        region: str = "br1",
+    ) -> PlayerResponse:
+        """
+        Cria ou atualiza jogador ao fazer login via LCU.
+
+        Equivalente ao Spring PlayerService.createOrUpdatePlayerOnLogin().
+        Atualiza current_mmr, puuid, profile_icon e recalcula custom_mmr.
+        """
+        player = await self._player_repo.get_by_summoner_name(summoner_name)
+
+        profile_icon_url = (
+            f"https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/profile-icons/{profile_icon_id}.jpg"
+            if profile_icon_id is not None
+            else None
+        )
+
+        if player:
+            player.current_mmr = current_mmr
+            if puuid:
+                player.puuid = puuid
+            if profile_icon_url:
+                player.profile_icon_url = profile_icon_url
+            # Recalcula custom_mmr mantendo LP acumulado
+            custom_lp = player.custom_lp or 0
+            player.custom_mmr = current_mmr + custom_lp
+            updated = await self._player_repo.update(player)
+            return self._to_response(updated)
+
+        # Cria novo jogador
+        new_player = Player(
+            summoner_name=summoner_name,
+            summoner_id=summoner_id,
+            puuid=puuid,
+            region=region,
+            profile_icon_url=profile_icon_url,
+            state=PlayerState.IDLE.value,
+        )
+        new_player.current_mmr = current_mmr
+        new_player.custom_mmr = current_mmr
+        saved = await self._player_repo.add(new_player)
+        return self._to_response(saved)
+
     async def get_stats(self, summoner_name: str) -> PlayerStatsResponse:
         """
         Retorna estatísticas detalhadas do jogador.

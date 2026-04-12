@@ -4,20 +4,128 @@ Player Router
 Endpoints para gerenciamento de jogadores.
 """
 
+import logging
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Header, Query
 
 from app.application.services.player_service import PlayerService
 from app.domain.schemas.player_schema import (
     PlayerCreate,
     PlayerResponse,
-    PlayerStats,
+    PlayerStatsResponse,
     PlayerUpdate,
 )
+from app.infrastructure.external.lcu_service import LcuService, get_lcu_service
 from app.interfaces.api.v1.dependencies.services import get_player_service
 
+logger = logging.getLogger(__name__)
+
+_TIER_BASE = {
+    "IRON": 800, "BRONZE": 1000, "SILVER": 1200, "GOLD": 1400,
+    "PLATINUM": 1700, "EMERALD": 2000, "DIAMOND": 2300,
+    "MASTER": 2600, "GRANDMASTER": 2900, "CHALLENGER": 3200,
+}
+_RANK_BONUS = {"IV": 0, "III": 50, "II": 100, "I": 150}
+
+
+def _calculate_mmr(tier: str, rank: str, lp: int) -> int:
+    base = _TIER_BASE.get(tier.upper(), 1200)
+    bonus = _RANK_BONUS.get(rank.upper(), 0)
+    return round(base + bonus + lp * 0.8)
+
 router = APIRouter()
+
+
+@router.get("/player/current-details")
+async def get_current_player_details(
+    x_summoner_name: Optional[str] = Header(None, alias="X-Summoner-Name"),
+    lcu_service: LcuService = Depends(get_lcu_service),
+    service: PlayerService = Depends(get_player_service),
+):
+    """
+    Retorna detalhes do jogador atual via LCU e salva/atualiza no banco.
+
+    Equivalente ao Spring GET /api/player/current-details.
+    Calcula current_mmr a partir do rank (Tier + Division + LP) e persiste.
+    """
+    try:
+        summoner = await lcu_service.get_current_summoner()
+    except Exception:
+        summoner = None
+
+    ranked_data: Optional[dict] = None
+    try:
+        ranked_data = await lcu_service.get_ranked_stats()
+    except Exception:
+        pass
+
+    # Extrair dados do summoner
+    if summoner:
+        game_name = summoner.display_name.split("#")[0] if "#" in summoner.display_name else summoner.display_name
+        tag_line = summoner.display_name.split("#")[1] if "#" in summoner.display_name else ""
+        summoner_name = summoner.display_name
+        puuid = summoner.puuid or None
+        summoner_id = str(summoner.summoner_id) if summoner.summoner_id else None
+        profile_icon_id = summoner.profile_icon_id
+    elif x_summoner_name:
+        summoner_name = x_summoner_name
+        game_name = x_summoner_name.split("#")[0] if "#" in x_summoner_name else x_summoner_name
+        tag_line = x_summoner_name.split("#")[1] if "#" in x_summoner_name else ""
+        puuid = None
+        summoner_id = None
+        profile_icon_id = None
+    else:
+        return {"success": False, "error": "LCU não conectado e X-Summoner-Name não fornecido"}
+
+    # Extrair rank da fila solo do LCU
+    tier, rank, lp = "UNRANKED", "", 0
+    lcu_ranked_stats = None
+    if ranked_data:
+        queues = ranked_data.get("queues") or (ranked_data if isinstance(ranked_data, list) else [])
+        for q in queues:
+            if q.get("queueType") == "RANKED_SOLO_5x5":
+                tier = q.get("tier") or "UNRANKED"
+                rank = q.get("division") or q.get("rank") or ""
+                lp = q.get("leaguePoints") or 0
+                break
+        lcu_ranked_stats = ranked_data
+
+    current_mmr = _calculate_mmr(tier, rank, lp) if tier != "UNRANKED" else 1200
+
+    logger.info(
+        "[CurrentDetails] %s → tier=%s %s LP=%d → current_mmr=%d",
+        summoner_name, tier, rank, lp, current_mmr,
+    )
+
+    try:
+        player = await service.create_or_update_on_login(
+            summoner_name=summoner_name,
+            current_mmr=current_mmr,
+            summoner_id=summoner_id,
+            puuid=puuid,
+            profile_icon_id=profile_icon_id,
+        )
+    except Exception:
+        logger.exception("[CurrentDetails] Erro ao salvar jogador %s", summoner_name)
+        player = None
+
+    return {
+        "success": True,
+        "player": {
+            "summonerName": summoner_name,
+            "gameName": game_name,
+            "tagLine": tag_line,
+            "puuid": puuid or "",
+            "summonerId": summoner_id or "",
+            "profileIconId": profile_icon_id or 29,
+            "region": "br1",
+            "currentMMR": current_mmr,
+            "lcuRankedStats": lcu_ranked_stats,
+        },
+        "db": player.model_dump() if player else None,
+        "source": "LCU" if summoner else "HEADER",
+    }
 
 
 @router.get("/", response_model=list[PlayerResponse])
@@ -73,7 +181,7 @@ async def delete_player(
     return {"success": True}
 
 
-@router.get("/{summoner_name}/stats", response_model=PlayerStats)
+@router.get("/{summoner_name}/stats", response_model=PlayerStatsResponse)
 async def get_player_stats(
     summoner_name: str,
     service: PlayerService = Depends(get_player_service),

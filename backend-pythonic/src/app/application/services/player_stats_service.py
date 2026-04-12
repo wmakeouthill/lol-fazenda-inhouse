@@ -49,9 +49,11 @@ class PlayerStatsService:
             return 0
 
         # 2. Buscar todas as partidas completadas de uma vez
+        # NOTE: Match.match_status é uma @property — não funciona em where().
+        # Filtramos pela coluna mapeada Match.status com o valor string do enum.
         matches_result = await self._session.execute(
             select(Match).where(
-                Match.match_status == MatchStatus.COMPLETED,
+                Match.status == MatchStatus.COMPLETED.value,
                 Match.winner_team.isnot(None),
             )
         )

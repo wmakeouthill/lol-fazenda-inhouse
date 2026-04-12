@@ -222,6 +222,10 @@ class LcuService:
             profile_icon_id=data.get("profileIconId", 0),
         )
     
+    async def get_ranked_stats(self) -> Optional[dict]:
+        """Busca stats ranked do jogador atual via LCU (/lol-ranked/v1/current-ranked-stats)."""
+        return await self._request("GET", "/lol-ranked/v1/current-ranked-stats")
+
     async def get_gameflow_phase(self) -> GameflowPhase:
         """Busca fase atual do fluxo de jogo."""
         data = await self._request("GET", "/lol-gameflow/v1/gameflow-phase")
