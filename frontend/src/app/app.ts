@@ -5114,11 +5114,19 @@ export class App implements OnInit, OnDestroy {
   async exitDraft(): Promise<void> {
     console.log('❌ [App] exitDraft() chamado - cancelando draft');
 
+    const confirmed = window.confirm('Tem certeza que deseja cancelar o draft? Isso cancelará a partida para todos os jogadores.');
+    if (!confirmed) {
+      console.log('🚫 [App] Cancelamento do draft abortado pelo usuário');
+      return;
+    }
+
     const matchId = this.draftData?.matchId || this.matchFoundData?.matchId;
 
     if (!matchId) {
       console.warn('⚠️ [App] Nenhum matchId disponível para cancelar');
       this.clearActiveStates();
+      this._isInQueueSignal.set(false);
+      this.hasRecentBackendQueueStatus = true;
       this.cdr.detectChanges();
       return;
     }
@@ -5145,7 +5153,18 @@ export class App implements OnInit, OnDestroy {
         this.addNotification('error', 'Erro ao Cancelar', response.error || 'Erro desconhecido');
       } else {
         console.log('✅ [App] Solicitação de cancelamento enviada:', response?.message || response);
-        this.addNotification('success', 'Cancelamento Enviado', 'A partida será cancelada para todos os jogadores');
+        // Limpa estado local imediatamente (não aguarda evento WS)
+        this.inDraftPhase = false;
+        this.inGamePhase = false;
+        this.draftData = null;
+        this.gameData = null;
+        this.matchFoundData = null;
+        this._showMatchFoundSignal.set(false);
+        this._isInQueueSignal.set(false);
+        this.hasRecentBackendQueueStatus = true;
+        this.isRestoredMatch = false;
+        this.currentView = 'queue';
+        this.cdr.detectChanges();
       }
     } catch (error: any) {
       console.error('❌ [App] Erro ao cancelar draft:', error);
