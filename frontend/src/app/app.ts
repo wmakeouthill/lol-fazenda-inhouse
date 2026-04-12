@@ -1721,6 +1721,7 @@ export class App implements OnInit, OnDestroy {
         // Limpar estado de match found
         this._showMatchFoundSignal.set(false);
         this.matchFoundData = null;
+        this._isInQueueSignal.set(false);
 
         // ✅ CRÍTICO: Limpar estado de draft e game in progress
         if (this.inDraftPhase || this.inGamePhase) {

@@ -907,17 +907,19 @@ class DiscordService:
             raise DiscordError(BOT_NOT_CONNECTED)
 
         config = self._guild_configs.get(guild_id)
-        if not config or not config.lobby_voice_channel_id:
-            raise DiscordError(f"Canal de lobby não configurado para guild {guild_id}")
 
         bot = self._require_bot()
         guild = bot.get_guild(int(guild_id))
         if not guild:
             raise DiscordError(f"Guild {guild_id} não encontrada")
 
-        lobby_channel = guild.get_channel(int(config.lobby_voice_channel_id))
-        if not lobby_channel or not isinstance(lobby_channel, discord.VoiceChannel):
-            raise DiscordError("Canal de lobby inválido")
+        lobby_channel = None
+        if config and config.lobby_voice_channel_id:
+            ch = guild.get_channel(int(config.lobby_voice_channel_id))
+            if isinstance(ch, discord.VoiceChannel):
+                lobby_channel = ch
+            else:
+                logger.warning("[DiscordService] Canal de lobby inválido — membros não serão movidos (match=%s)", match_id)
 
         # Tenta obter IDs do dict em memória; se não encontrar (ex: restart do servidor),
         # busca os canais pelo nome padronizado na guild.
@@ -947,6 +949,9 @@ class DiscordService:
                 continue
 
             for member in list(channel.members):
+                if not lobby_channel:
+                    logger.warning("Sem canal de lobby — %s não foi movido (match=%s)", member.display_name, match_id)
+                    continue
                 try:
                     await member.move_to(lobby_channel)
                     moved_count += 1
@@ -960,7 +965,7 @@ class DiscordService:
             except Exception as exc:
                 logger.error("Erro ao deletar canal %s: %s", channel_id, exc)
 
-        del self._match_channels[match_id]
+        self._match_channels.pop(match_id, None)
         logger.info(
             "Limpeza concluída: match=%s moved=%s",
             match_id,

@@ -209,12 +209,15 @@ async def _cleanup_match_channels(match_id: int) -> None:
     try:
         guild_id = await _resolve_guild_id()
         if not guild_id:
+            logger.warning("[DiscordBridge] Cleanup abortado: guild_id não configurado (match=%s)", match_id)
             return
 
         service = await _get_discord_runtime()
         if not service.is_connected:
+            logger.warning("[DiscordBridge] Cleanup abortado: Discord não conectado (match=%s)", match_id)
             return
 
+        logger.info("[DiscordBridge] Iniciando cleanup match=%s guild=%s", match_id, guild_id)
         moved = await service.cleanup_match_channels(guild_id, match_id)
         logger.info(
             "[DiscordBridge] Cleanup match=%s: %s membros movidos para lobby, canais deletados",
