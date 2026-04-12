@@ -687,19 +687,24 @@ class MatchAcceptanceService:
             
             for name in summoner_names:
                 entry = participant_map.get(name.lower()) or {}
+                player = await player_repo.get_by_summoner_name(name)
                 primary_lane = self._normalize_lane(
                     entry.get("primaryLane") or entry.get("primary_lane")
                 )
                 secondary_lane = self._normalize_lane(
                     entry.get("secondaryLane") or entry.get("secondary_lane")
                 )
-                custom_lp = self._coerce_int(
+                custom_lp = int(player.custom_lp or 0) if player else self._coerce_int(
                     entry.get("customLp") or entry.get("custom_lp"),
                     0,
                 )
-                custom_mmr = self._coerce_int(
-                    entry.get("mmr") or entry.get("customMmr") or entry.get("custom_mmr"),
-                    1000,
+                custom_mmr = (
+                    int(player.custom_mmr)
+                    if player and player.custom_mmr
+                    else self._coerce_int(
+                        entry.get("mmr") or entry.get("customMmr") or entry.get("custom_mmr"),
+                        1000,
+                    )
                 )
 
                 # Cria entrada na fila novamente

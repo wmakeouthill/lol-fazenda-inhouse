@@ -63,7 +63,8 @@ async def save_player_on_login(
     """
     Chamado pelo Electron após login no LCU.
     Recebe dados do summoner + ranked e persiste current_mmr no banco.
-    Equivalente ao Spring PlayerController.createOrUpdatePlayerOnLogin().
+    Se o PUUID recebido for inválido (< 50 chars ou ausente), tenta buscá-lo
+    via Riot Account-V1 API pelo gameName#tagLine.
     """
     current_mmr = _calculate_mmr(
         tier=data.tier or "UNRANKED",
@@ -71,9 +72,32 @@ async def save_player_on_login(
         lp=data.lp or 0,
     ) if data.tier else 1200
 
+    # Validar/resolver PUUID: PUUIDs reais da Riot têm 78 chars
+    puuid = data.puuid
+    puuid_source = "lcu"
+    if not puuid or len(puuid) < 50:
+        # PUUID inválido ou ausente — tentar Riot Account API
+        try:
+            name = data.summoner_name
+            if "#" in name:
+                game_name, tag_line = name.split("#", 1)
+            else:
+                game_name, tag_line = name, data.region or "br1"
+            riot_svc = get_riot_api_service()
+            account = await riot_svc.get_account_by_riot_id(game_name, tag_line)
+            if account and account.puuid:
+                puuid = account.puuid
+                puuid_source = "riot_api"
+                logger.info("[SaveOnLogin] PUUID resolvido via Riot API: %s → %s", name, puuid[:20])
+            else:
+                logger.warning("[SaveOnLogin] PUUID não encontrado na Riot API para %s", name)
+        except Exception:
+            logger.warning("[SaveOnLogin] Falha ao buscar PUUID da Riot API para %s", data.summoner_name)
+
     logger.info(
-        "[SaveOnLogin] %s tier=%s %s lp=%s → current_mmr=%d",
+        "[SaveOnLogin] %s tier=%s %s lp=%s → current_mmr=%d puuid_source=%s puuid_len=%s",
         data.summoner_name, data.tier, data.division, data.lp, current_mmr,
+        puuid_source, len(puuid) if puuid else 0,
     )
 
     try:
@@ -81,11 +105,11 @@ async def save_player_on_login(
             summoner_name=data.summoner_name,
             current_mmr=current_mmr,
             summoner_id=data.summoner_id,
-            puuid=data.puuid,
+            puuid=puuid,
             profile_icon_id=data.profile_icon_id,
             region=data.region,
         )
-        return {"success": True, "player": player.model_dump(), "current_mmr": current_mmr}
+        return {"success": True, "player": player.model_dump(), "current_mmr": current_mmr, "puuid_source": puuid_source}
     except Exception:
         logger.exception("[SaveOnLogin] Erro ao salvar %s", data.summoner_name)
         return {"success": False, "error": "Falha ao salvar dados do jogador"}

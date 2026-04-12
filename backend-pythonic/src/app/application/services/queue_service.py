@@ -100,11 +100,15 @@ class QueueService:
 
             if require_discord:
                 await self._validate_discord_link(request.summoner_name)
+
+            custom_lp, custom_mmr = self._build_queue_rating_snapshot(player)
             
             # Cria entrada na fila
             queue_player = QueuePlayer(
                 summoner_name=request.summoner_name,
                 custom_session_id=request.custom_session_id,
+                custom_lp=custom_lp,
+                custom_mmr=custom_mmr,
                 primary_lane=request.primary_lane.value,
                 secondary_lane=request.secondary_lane.value,
                 active=True,  # Garante que está ativo
@@ -282,6 +286,8 @@ class QueueService:
                     primary_lane=p.primary_lane_enum,
                     secondary_lane=p.secondary_lane_enum,
                     fill=p.is_fill,
+                    custom_lp=int(p.custom_lp or 0),
+                    custom_mmr=int(p.custom_mmr or 1000),
                     joined_at=p.join_time,
                     wait_time_seconds=p.wait_time_seconds,
                     custom_session_id=p.custom_session_id,
@@ -347,6 +353,15 @@ class QueueService:
             )
             
             return removed
+
+    @staticmethod
+    def _build_queue_rating_snapshot(player: Player) -> tuple[int, int]:
+        """Gera o snapshot de rating persistido na fila."""
+        custom_lp = int(player.custom_lp or 0)
+        if player.custom_mmr:
+            return custom_lp, int(player.custom_mmr)
+        current_mmr = int(player.current_mmr or 1000)
+        return custom_lp, current_mmr + custom_lp
 
     async def add_bot_to_queue(self, region: str = "br1") -> dict:
         """

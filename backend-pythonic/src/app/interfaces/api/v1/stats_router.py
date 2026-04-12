@@ -156,10 +156,34 @@ async def _fetch_riot_stats_background(force_update: bool) -> None:
     errors = 0
 
     for player in players:
-        puuid = player.puuid
+        puuid = player.puuid or ""
         summoner = player.summoner_name
+
+        # Se PUUID inválido (< 50 chars), tenta resolver via Riot Account API
+        if len(puuid) < 50 and "#" in summoner:
+            try:
+                game_name, tag_line = summoner.split("#", 1)
+                account = await riot_service.get_account_by_riot_id(game_name, tag_line)
+                if account and account.puuid and len(account.puuid) >= 50:
+                    async with AsyncSessionLocal() as session:
+                        result = await session.execute(select(Player).where(Player.id == player.id))
+                        db_p = result.scalar_one_or_none()
+                        if db_p:
+                            db_p.puuid = account.puuid
+                            await session.commit()
+                    puuid = account.puuid
+                    logger.info("[BgTask] PUUID resolvido para %s: %s...", summoner, puuid[:20])
+                else:
+                    logger.warning("[BgTask] PUUID não resolvido para %s — pulando mastery", summoner)
+                    await asyncio.sleep(1.0)
+                    continue
+            except Exception:
+                logger.warning("[BgTask] Falha ao resolver PUUID de %s — pulando", summoner)
+                await asyncio.sleep(1.0)
+                continue
+
         try:
-            mastery_list = await riot_service.get_champion_mastery_top(puuid, count=3)  # type: ignore[arg-type]
+            mastery_list = await riot_service.get_champion_mastery_top(puuid, count=3)
 
             async with AsyncSessionLocal() as session:
                 # Recarrega o player nesta sessão para evitar detach
@@ -201,6 +225,85 @@ async def _fetch_riot_stats_background(force_update: bool) -> None:
         "[BgTask] Concluído: %d atualizados, %d erros de %d total",
         champion_updated, errors, len(players),
     )
+
+
+async def _resolve_puuids_background() -> None:
+    """
+    Percorre todos os jogadores com PUUID inválido (< 50 chars ou nulo) e
+    tenta resolver via Riot Account-V1 API (gameName#tagLine).
+    Roda em background — não bloqueia HTTP.
+    """
+    logger.info("[ResolvePuuids] Iniciando resolução de PUUIDs...")
+    riot_service = get_riot_api_service()
+
+    async with AsyncSessionLocal() as session:
+        result = await session.execute(
+            select(Player).where(Player.deleted_at.is_(None))
+        )
+        all_players = list(result.scalars().all())
+
+    resolved = 0
+    skipped = 0
+    errors = 0
+
+    for player in all_players:
+        current_puuid = player.puuid or ""
+        if len(current_puuid) >= 50:
+            skipped += 1
+            continue  # PUUID já parece válido
+
+        name = player.summoner_name
+        if "#" in name:
+            game_name, tag_line = name.split("#", 1)
+        else:
+            skipped += 1
+            continue  # sem tagLine, não dá pra buscar
+
+        try:
+            account = await riot_service.get_account_by_riot_id(game_name, tag_line)
+            if account and account.puuid and len(account.puuid) >= 50:
+                async with AsyncSessionLocal() as session:
+                    result = await session.execute(
+                        select(Player).where(Player.id == player.id)
+                    )
+                    db_player = result.scalar_one_or_none()
+                    if db_player:
+                        db_player.puuid = account.puuid
+                        await session.commit()
+                resolved += 1
+                logger.info("[ResolvePuuids] ✅ %s → puuid=%s...", name, account.puuid[:20])
+            else:
+                logger.warning("[ResolvePuuids] ⚠️  Riot API não encontrou PUUID para %s", name)
+                errors += 1
+        except RiotApiError as e:
+            logger.warning("[ResolvePuuids] Riot API %s para %s", e.status_code, name)
+            errors += 1
+        except Exception:
+            logger.exception("[ResolvePuuids] Erro inesperado para %s", name)
+            errors += 1
+
+        await asyncio.sleep(1.2)  # ~1 req/s para não estourar cota
+
+    logger.info(
+        "[ResolvePuuids] Concluído: %d resolvidos, %d já válidos, %d erros",
+        resolved, skipped, errors,
+    )
+
+
+@router.post("/stats/resolve-puuids")
+async def resolve_puuids(
+    background_tasks: BackgroundTasks,
+):
+    """
+    Resolve PUUIDs falsos/ausentes de todos os jogadores via Riot Account-V1 API.
+    Necessário quando jogadores foram criados pela simulação (PUUIDs de 36 chars).
+    Roda em background — retorna imediatamente.
+    """
+    background_tasks.add_task(_resolve_puuids_background)
+    return {
+        "success": True,
+        "message": "Resolução de PUUIDs iniciada em background. Verifique os logs.",
+    }
 
 
 @router.post("/stats/update-champion-stats")

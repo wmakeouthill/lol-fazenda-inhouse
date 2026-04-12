@@ -5,7 +5,6 @@ Serviço de criação de partidas balanceadas.
 Faz o balanceamento de times baseado em MMR/skill dos jogadores.
 """
 
-import random
 from dataclasses import dataclass
 from typing import Optional
 
@@ -193,7 +192,7 @@ class MatchmakingService:
         
         Para uma versão mais sofisticada, usar algoritmo de otimização.
         """
-        # Ordena por win rate (descendente)
+        # Ordena por MMR (descendente)
         sorted_players = sorted(
             players,
             key=lambda p: self._resolve_mmr_value(p, mmr_by_name),
@@ -218,8 +217,16 @@ class MatchmakingService:
                     blue_team.append(player)
         
         # Distribui lanes
-        blue_assignment = self._assign_lanes(blue_team, lane_preferences)
-        red_assignment = self._assign_lanes(red_team, lane_preferences)
+        blue_assignment = self._assign_lanes(
+            blue_team,
+            lane_preferences=lane_preferences,
+            mmr_by_name=mmr_by_name,
+        )
+        red_assignment = self._assign_lanes(
+            red_team,
+            lane_preferences=lane_preferences,
+            mmr_by_name=mmr_by_name,
+        )
         
         return MatchmakingResult(
             blue_team=blue_assignment,
@@ -230,12 +237,15 @@ class MatchmakingService:
         self,
         players: list[Player],
         lane_preferences: Optional[dict[str, list[Lane]]] = None,
+        mmr_by_name: Optional[dict[str, int]] = None,
     ) -> TeamAssignment:
         """
         Atribui lanes para os jogadores de um time.
         
-        Prioriza preferências de lane quando disponíveis e
-        completa de forma aleatória se necessário.
+        Resolve disputa por lane usando prioridade de maior MMR:
+        1. Tenta lane primária
+        2. Se indisponível, tenta lane secundária
+        3. Se ambas indisponíveis, cai em autofill
         """
         lanes = [Lane.TOP, Lane.JUNGLE, Lane.MID, Lane.ADC, Lane.SUPPORT]
 
@@ -247,24 +257,40 @@ class MatchmakingService:
             else:
                 preferences[player.summoner_name] = self._extract_lane_preferences(player)
 
-        available = list(players)
         assignments: dict[Lane, str] = {}
+        autofill_players: list[Player] = []
 
-        for lane in lanes:
-            preferred_primary = [
-                p for p in available
-                if preferences.get(p.summoner_name)
-                and preferences[p.summoner_name][0] == lane
-            ]
-            preferred_secondary = [
-                p for p in available
-                if preferences.get(p.summoner_name)
-                and lane in preferences[p.summoner_name]
-            ]
-            candidates = preferred_primary or preferred_secondary or available
-            chosen = random.choice(candidates)
-            assignments[lane] = chosen.summoner_name
-            available.remove(chosen)
+        players_by_priority = sorted(
+            players,
+            key=lambda player: (
+                self._resolve_mmr_value(player, mmr_by_name),
+                player.summoner_name.lower(),
+            ),
+            reverse=True,
+        )
+
+        for player in players_by_priority:
+            player_preferences = preferences.get(player.summoner_name, [])
+            primary_lane = player_preferences[0] if player_preferences else None
+            secondary_lane = (
+                player_preferences[1] if len(player_preferences) > 1 else None
+            )
+
+            chosen_lane = None
+            for preferred_lane in (primary_lane, secondary_lane):
+                if preferred_lane and preferred_lane not in assignments:
+                    chosen_lane = preferred_lane
+                    break
+
+            if chosen_lane is None:
+                autofill_players.append(player)
+                continue
+
+            assignments[chosen_lane] = player.summoner_name
+
+        remaining_lanes = [lane for lane in lanes if lane not in assignments]
+        for player, lane in zip(autofill_players, remaining_lanes):
+            assignments[lane] = player.summoner_name
         
         return TeamAssignment(
             top=assignments[Lane.TOP],

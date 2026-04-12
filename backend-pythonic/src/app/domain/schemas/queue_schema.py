@@ -141,6 +141,8 @@ class QueuePlayerResponse(BaseModel):
     primary_lane: Lane
     secondary_lane: Lane
     fill: bool
+    custom_lp: int = 0
+    custom_mmr: int = 1000
     joined_at: Optional[datetime] = None
     wait_time_seconds: int = 0
     custom_session_id: Optional[str] = None
