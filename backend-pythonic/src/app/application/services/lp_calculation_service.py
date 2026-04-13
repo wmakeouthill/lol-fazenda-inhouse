@@ -66,17 +66,17 @@ class LpCalculationService:
     """
     
     # Constantes
-    DEFAULT_K_FACTOR = 32
+    DEFAULT_K_FACTOR = 24
     DEFAULT_LP = 1000
     DEFAULT_MMR = 1200
-    
+
     # Fatores de ajuste
     WIN_SCORE = 1.0
     LOSS_SCORE = 0.0
-    
+
     # Limites
-    MIN_LP_CHANGE = 5
-    MAX_LP_CHANGE = 50
+    MIN_LP_CHANGE = 10
+    MAX_LP_CHANGE = 40
     MIN_LP = 0
     
     def __init__(
