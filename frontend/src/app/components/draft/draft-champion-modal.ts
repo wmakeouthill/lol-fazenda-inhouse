@@ -50,7 +50,7 @@ export class DraftanyModalComponent implements OnInit, OnDestroy, OnChanges {
   @Output() onanySelected = new EventEmitter<unknown>();
 
   champions: any[] = [];
-  championsByRole: any = {};
+  championsByRole: any = { top: [], jungle: [], mid: [], adc: [], support: [] };
   searchFilter: string = '';
   selectedany: ChampionData | null = null;
   selectedRole: string = 'all';

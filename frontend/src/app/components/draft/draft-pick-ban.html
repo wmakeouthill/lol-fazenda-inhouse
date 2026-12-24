@@ -49,6 +49,7 @@
               <img class="banned-img" [src]="ban.image || (dataDragon.baseUrl + '/img/champion/' + ban.id + '.png')"
                 [alt]="ban.name" />
               <span class="banned-name">{{ ban.name }}</span>
+              <span class="auto-choice" *ngIf="isAutomaticChoice(ban.id)">escolha automática</span>
             </div>
           </ng-container>
           <ng-container *ngFor="let empty of [].constructor(5 - getTeamBans('blue').length)">
@@ -69,6 +70,7 @@
                 <div class="player-header">
                   <div class="player-info-text">
                     <span class="champion-name">{{ champ.name }}</span>
+                    <span class="auto-choice" *ngIf="isAutomaticChoice(champ.id)">escolha automática</span>
                     <span class="player-name">{{ player.summonerName }}</span>
                   </div>
                   <button class="help-btn" (click)="openPlayerHelpModal(player)" title="Ver estatísticas do jogador"
@@ -134,6 +136,7 @@
               <img class="banned-img" [src]="ban.image || (dataDragon.baseUrl + '/img/champion/' + ban.id + '.png')"
                 [alt]="ban.name" />
               <span class="banned-name">{{ ban.name }}</span>
+              <span class="auto-choice" *ngIf="isAutomaticChoice(ban.id)">escolha automática</span>
             </div>
           </ng-container>
           <ng-container *ngFor="let empty of [].constructor(5 - getTeamBans('red').length)">
@@ -154,6 +157,7 @@
                 <div class="player-header">
                   <div class="player-info-text">
                     <span class="champion-name">{{ champ.name }}</span>
+                    <span class="auto-choice" *ngIf="isAutomaticChoice(champ.id)">escolha automática</span>
                     <span class="player-name">{{ player.summonerName }}</span>
                   </div>
                   <button class="help-btn" (click)="openPlayerHelpModal(player)" title="Ver estatísticas do jogador"
@@ -204,6 +208,8 @@
     </div>
   </div>
 
+  <div class="action-error" role="alert" *ngIf="actionError()">{{ actionError() }}</div>
+
   <div class="action-buttons" *ngIf="isMyTurn() && !isWaitingBackend()">
     <button class="btn btn-primary btn-compact" (click)="openChampionModal()">
       <span class="btn-icon">🎯</span>
@@ -233,7 +239,7 @@
 
   <!-- Modals -->
   <app-draft-champion-modal [session]="session()" [currentPlayer]="currentPlayer()" [isVisible]="showChampionModal()"
-    [isEditingMode]="isEditingMode()" [timeRemaining]="timeRemaining()" (onClose)="showChampionModal.set(false)"
+    [isEditingMode]="isEditingMode()" (onClose)="showChampionModal.set(false)"
     (onanySelected)="onanySelected($event)">
   </app-draft-champion-modal>
 

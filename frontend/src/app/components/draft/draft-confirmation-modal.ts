@@ -1,3 +1,4 @@
+import { BotService } from '../../services/bot.service';
 import { Component, OnInit, OnDestroy, ChangeDetectionStrategy, ChangeDetectorRef, input, output, signal, effect, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
@@ -131,6 +132,7 @@ export class DraftConfirmationModalComponent implements OnInit, OnDestroy {
   private readonly apiService = inject(ApiService);
   private readonly cdr = inject(ChangeDetectorRef);
   private readonly electronEvents = inject(ElectronEventsService);
+  private readonly botService = inject(BotService);
 
   constructor() {
     console.log('🏗️🏗️🏗️ [CONFIRMATION-MODAL] ============ CONSTRUCTOR EXECUTADO ============');
@@ -1073,71 +1075,7 @@ export class DraftConfirmationModalComponent implements OnInit, OnDestroy {
 
   // MÉTODOS PARA VERIFICAR SE É BOT
   isPlayerBot(player: any): boolean {
-    if (!player) return false;
-
-    const name = player.summonerName || player.name || '';
-    const id = player.id;
-
-    console.log('🤖 [isPlayerBot] Verificando bot:', {
-      playerName: name,
-      playerId: id,
-      isNegativeId: id < 0
-    });
-
-    if (id < 0) {
-      console.log('✅ [isPlayerBot] É bot (ID negativo)');
-      return true;
-    }
-
-    if (typeof id === 'string') {
-      const numericId = parseInt(id);
-      if (!isNaN(numericId) && numericId < 0) {
-        return true;
-      }
-
-      if (id.toLowerCase().includes('bot') || id.startsWith('-')) {
-        return true;
-      }
-    }
-
-    // ✅ ATUALIZADO: Padrões de bot (incluindo novo padrão sequencial)
-    const botPatterns = [
-      /^bot\d+$/i,           // ✅ NOVO: Bot1, Bot2, etc (padrão sequencial)
-      /^bot\s*\d+$/i,
-      /^ai\s*bot$/i,
-      /^computer\s*\d*$/i,
-      /^bot\s*player$/i,
-      /^ai\s*player$/i,
-      /^bot$/i,
-      /^ai$/i,
-      /^popcornseller$/i,
-      /^bot\s*[a-z]*$/i,
-      /^ai\s*[a-z]*$/i,
-      /^bot\s*\d+\s*[a-z]*$/i,
-      /^ai\s*\d+\s*[a-z]*$/i,
-      /^bot\d+[a-z]*$/i,
-      /^ai\d+[a-z]*$/i
-    ];
-
-    for (const pattern of botPatterns) {
-      if (pattern.test(name)) {
-        return true;
-      }
-    }
-
-    if (name.toLowerCase().includes('bot')) {
-      return true;
-    }
-
-    if (name.toLowerCase().includes('ai')) {
-      return true;
-    }
-
-    if (/\d/.test(name) && (name.toLowerCase().includes('bot') || name.toLowerCase().includes('ai'))) {
-      return true;
-    }
-
-    return false;
+    return this.botService.isBot(player);
   }
 
   // MÉTODOS PARA LANE DISPLAY

@@ -279,6 +279,8 @@ async def change_pick(
             champion_id=payload.championId,
             custom_session_id=x_custom_session_id,
         )
+    except PlayerNotInMatchError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
     except Exception as exc:
         logger.error(
             f"[DraftChangePick] Erro ao editar pick: match_id={match_id} "

@@ -173,6 +173,7 @@ export class App implements OnInit, OnDestroy {
   // ✅ NOVO: Sistema de polling inteligente para sincronização
   private pollingInterval: any = null;
   private lastPollingStatus: string | null = null;
+  private missingMatchCount = 0;
   private readonly POLLING_INTERVAL_MS = 10000; // 10 segundos - reduzir frequência
   private lastCacheInvalidation = 0; // ✅ NOVO: Controle de invalidação de cache
   private readonly CACHE_INVALIDATION_COOLDOWN = 3000; // ✅ NOVO: 3 segundos entre invalidações
@@ -228,6 +229,7 @@ export class App implements OnInit, OnDestroy {
     console.log('🔧 [App] Registrando listener para draftStarted$...');
     this.electronEvents.draftStarted$.subscribe(draftData => {
       console.log('🎯🎯🎯 [App] draftStarted$ DISPARADO!', draftData);
+      if (draftData && this.isStaleDraftState(draftData)) return;
       if (draftData) {
         console.log('🎯 [App] draft-started recebido:', {
           matchId: draftData.matchId,
@@ -273,6 +275,7 @@ export class App implements OnInit, OnDestroy {
           currentPhase: draftData.currentPhase,
           currentTeam: draftData.currentTeam,
           currentActionType: draftData.currentActionType,
+          version: draftData.version,
           _updateTimestamp: Date.now()
         };
 
@@ -682,12 +685,25 @@ export class App implements OnInit, OnDestroy {
   /**
    * ✅ NOVO: Atualizar timer do draft
    */
+  private isOtherMatch(data: any): boolean {
+    const current = this.draftData?.matchId;
+    return !!data?.matchId && !!current && Number(data.matchId) !== Number(current);
+  }
+
+  /** Estado repetido ou anterior ao que a tela já tem da mesma partida (RF4). */
+  private isStaleDraftState(data: any): boolean {
+    if (!this.inDraftPhase || !this.draftData) return false;
+    if (this.isOtherMatch(data)) return true;
+    const known = this.draftData.version;
+    return typeof known === 'number' && !(data?.version > known);
+  }
+
   private updateDraftTimer(timerData: any) {
     // ✅ CORREÇÃO: draft_timer é APENAS para timer (evento separado e leve)
     console.log('⏰ [App] Timer do draft atualizado via Electron Events:', timerData);
 
     // ✅ CORREÇÃO: Atualizar timer do draft
-    if (this.inDraftPhase && this.draftData) {
+    if (this.inDraftPhase && this.draftData && !this.isOtherMatch(timerData)) {
       const newTimeRemaining = timerData.timeRemaining !== undefined ?
         timerData.timeRemaining :
         (timerData.secondsRemaining !== undefined ? timerData.secondsRemaining : 30);
@@ -737,6 +753,7 @@ export class App implements OnInit, OnDestroy {
     // ✅ CRÍTICO: Atualizar estado do draft com novas ações
     if (this.inDraftPhase && this.draftData) {
       const data = updatedData.data || updatedData;
+      if (this.isStaleDraftState(data)) return;
 
       // ✅ Extrair phases/actions
       const phases = (data.phases && data.phases.length > 0) ? data.phases :
@@ -814,6 +831,7 @@ export class App implements OnInit, OnDestroy {
       // ✅ SIGNALS FIX: Criar nova referência do draftData (OnPush detection)
       this.draftData = {
         ...this.draftData,
+        version: data.version ?? this.draftData.version,
         phases: newPhases, // ✅ AGORA É UM CLONE
         actions: newPhases, // ✅ AGORA É UM CLONE
         currentAction: currentAction,
@@ -2558,7 +2576,7 @@ export class App implements OnInit, OnDestroy {
         console.log('✅ [App] Não estamos em partida - verificando my-active-match...');
         this.checkAndRestoreActiveMatch();
       } else {
-        console.log('⏭️ [App] JÁ estamos em partida ativa - pulando verificação my-active-match');
+        void this.reconcileActiveMatch();
       }
     }, 5000);
   }
@@ -4523,12 +4541,12 @@ export class App implements OnInit, OnDestroy {
       return; // Sem jogador identificado
     }
 
-    // 🛡️ PROTEÇÃO CRÍTICA: NÃO executar polling durante partida ativa
-    // O polling pode retornar dados desatualizados e causar limpeza indevida
-    if (this.inDraftPhase || this.inGamePhase || this._showMatchFoundSignal()) {
-      console.log('⏭️ [App] Polling pausado - em partida ativa (draft/game/match_found)');
+    // no aceite e no draft vale o retrato do servidor; no jogo não há o que corrigir
+    if (this.inDraftPhase || this._showMatchFoundSignal()) {
+      await this.reconcileActiveMatch();
       return;
     }
+    if (this.inGamePhase) return;
 
     // ✅ NOVO: Verificar se há ação recente do backend
     const now = Date.now();
@@ -4644,6 +4662,31 @@ export class App implements OnInit, OnDestroy {
     this.cdr.detectChanges();
   }
 
+  /** Rede de segurança do aceite e do draft: recupera o que um evento perdido deixou de fazer (E28). */
+  private async reconcileActiveMatch(): Promise<void> {
+    const me = this.currentPlayer;
+    const name = me?.gameName && me?.tagLine ? `${me.gameName}#${me.tagLine}` : me?.displayName || me?.summonerName;
+    if (!name || !this.apiService.getCurrentCustomSessionId()) return;
+
+    try {
+      const active: any = await firstValueFrom(this.apiService.getMyActiveMatch(name));
+      if (active) {
+        this.missingMatchCount = 0;
+        if (active.status === 'draft' || active.status === 'in_progress') await this.checkAndRestoreActiveMatch();
+        return;
+      }
+      // duas respostas seguidas sem partida: o cancelamento se perdeu
+      if (++this.missingMatchCount >= 2) {
+        this.missingMatchCount = 0;
+        this.clearActiveStates();
+        this.currentView = 'queue';
+        this.cdr.detectChanges();
+      }
+    } catch (error) {
+      console.warn('⚠️ [App] Falha ao conferir a partida ativa:', error);
+    }
+  }
+
   // ✅ NOVO: Lidar com mudança de status detectada via polling
   private async handleStatusChange(newStatus: string, response: any): Promise<void> {
     console.log(`🔄 [App] === PROCESSANDO MUDANÇA DE STATUS ===`);
@@ -4658,6 +4701,10 @@ export class App implements OnInit, OnDestroy {
     });
 
     switch (newStatus) {
+      case 'in_draft':
+      case 'in_game':
+        await this.checkAndRestoreActiveMatch();
+        break;
       case 'match_found':
         await this.handleMatchFoundFromPolling(response);
         break;

@@ -532,6 +532,23 @@ async def test_ca12_dez_confirmam_juntos(novos) -> None:
         assert all(isinstance(a.get("version"), int) for a in avisos), avisos
 
 
+async def test_e39_trocar_o_campeao_pela_rota_da_tela(novos) -> None:
+    clientes = await novos(*_nomes())
+    match_id = await ate_o_draft(clientes)
+    escolhas = await jogar(clientes, match_id)
+    nome = escolhas[19][0]
+    dono = next(c for c in clientes if c.nome == nome)
+    _, antes = await partida_no_banco(match_id)
+    novo = campeao_livre(antes, 100)
+
+    resposta = await dono.post(f"draft/{match_id}/changePick", {"playerId": nome, "championId": novo})
+
+    assert resposta.status_code == 200, resposta.text[:200]
+    _, depois = await partida_no_banco(match_id)
+    assert str(depois["actions"][19]["championId"]) == str(novo)
+    assert depois["version"] > antes["version"]
+
+
 async def test_ca13_reinicio_no_meio_do_draft(servidor: Servidor, novos) -> None:
     clientes = await novos(*_nomes())
     match_id = await ate_o_draft(clientes)
@@ -777,7 +794,7 @@ async def test_ca5_outra_instalacao_nao_age(servidor: Servidor, novos) -> None:
         confirmacao = await intruso.confirmar(match_id)
         assert confirmacao.status_code == 403, confirmacao.text
         sorteio = await intruso.post(
-            f"{match_id}/randomize?summoner_name={quote(dono.nome)}", {}
+            f"draft/{match_id}/randomize?summoner_name={quote(dono.nome)}", {}
         )
         assert sorteio.status_code == 403, sorteio.text
         _, depois = await partida_no_banco(match_id)

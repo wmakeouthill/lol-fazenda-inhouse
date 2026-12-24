@@ -1,3 +1,5 @@
+import { timeout } from 'rxjs/operators';
+import { mergeDraftState, sameName } from './draft-state';
 import { Component, OnInit, OnDestroy, ChangeDetectorRef, ChangeDetectionStrategy, OnChanges, SimpleChanges, input, output, viewChild, signal, computed, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
@@ -76,7 +78,7 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
   timeRemaining = computed(() => this._timeRemaining());
   matchId = signal<number | null>(null);
   currentPlayerTurn = signal<any>(null);
-  realTimeSyncTimer = signal<number | null>(null);
+  actionError = signal<string>('');
   championsLoaded = signal<boolean>(false);
 
   // ✅ SIGNALS: Propriedades para modo de edição
@@ -95,9 +97,11 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
   isSoundMuted = signal<boolean>(false);
 
   // ✅ Propriedades privadas que não precisam ser signals (não afetam UI)
-  private ngOnChangesDebounceTimer: number | null = null;
+  private lastServerAt = Date.now();
+  private fetchingSnapshot = false;
+  private serverWatch?: ReturnType<typeof setInterval>;
+  private actionErrorTimer?: ReturnType<typeof setTimeout>;
   private isInitializing: boolean = false;
-  private lastMatchDataHash: string = '';
   private updateInProgress: boolean = false;
   private timerUpdateInterval: any = null;
   private draftCountdownTimer?: number; // ✅ NOVO: Timer interno que decrementa automaticamente
@@ -174,13 +178,11 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
     this.loadChampionsForDraft();
     this.setupBackendListeners();
     this.startTimerUpdateInterval();
-    // ✅ CORRIGIDO: Iniciar timer de countdown quando componente inicializar
-    const matchData = this.matchData();
-    if (matchData?.matchId && matchData?.timeRemaining !== undefined) {
-      this.currentMatchIdForTimer = matchData.matchId;
-      this._timeRemaining.set(matchData.timeRemaining);
-      this.startDraftCountdownTimer();
+    if (this.session()) {
+      this.startDraftCountdownTimer(); // o intervalo acima zera o anterior
     }
+    this.watchServer();
+    void this.refreshSnapshot();
 
     // ✅ SIGNALS: Verificar se matchData tem valor
     if (this.matchData()) {
@@ -247,7 +249,7 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
         // ✅ SIGNALS: Só inicializar se session não foi criada por ngOnChanges
         if (!this.session()) {
           saveLogToRoot(`🚀 [finishInitialization] Session não existe - inicializando`);
-          this.initializeSessionFromMatchData();
+          this.applyServerState(matchDataValue);
         } else {
           saveLogToRoot(`✅ [finishInitialization] Session já existe - pulando inicialização`);
         }
@@ -258,8 +260,6 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
         // ✅ Carregar campeões
         this.loadChampions();
 
-        // ✅ Iniciar sincronização periódica da sessão
-        this.startSessionSync();
 
         // ✅ SIGNALS: Garantir que o estado inicial seja processado
         setTimeout(() => {
@@ -316,306 +316,99 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
     }
 
     // ✅ NOVO: Limpar timers de debounce
-    if (this.ngOnChangesDebounceTimer) {
-      clearTimeout(this.ngOnChangesDebounceTimer);
-      this.ngOnChangesDebounceTimer = null;
-    }
 
     // ✅ CORREÇÃO: Parar interval de atualização do timer
     this.stopTimerUpdateInterval();
 
-    this.stopSessionSync();
+    clearInterval(this.serverWatch);
+    clearTimeout(this.actionErrorTimer);
     saveLogToRoot(`✅ [ngOnDestroy] Componente destruído com sucesso`);
     logDraft('[DraftPickBan] === ngOnDestroy CONCLUÍDO ===');
   }
 
   ngOnChanges(changes: SimpleChanges) {
-    // ✅ CRÍTICO: Processar imediatamente (sem debounce) para OnPush funcionar
-    console.log('🔥🔥🔥 [ngOnChanges] CHAMADO!', {
-      hasMatchData: !!changes['matchData'],
-      matchDataValue: changes['matchData']?.currentValue,
-      currentAction: changes['matchData']?.currentValue?.currentAction,
-      currentPlayer: changes['matchData']?.currentValue?.currentPlayer,
-      timeRemaining: changes['matchData']?.currentValue?.timeRemaining,
-      previousValue: changes['matchData']?.previousValue?.currentAction,
-      isFirstChange: changes['matchData']?.firstChange
-    });
-
-    // ❌ REMOVIDO: Qualquer lógica de áudio que possa causar crash
-    // Audio será inicializado via event listener draft_starting
-
-    this.processNgOnChanges(changes);
-
-    // ✅ DESABILITADO: Debouncing estava atrasando a atualização
-    /*
-    if (this.ngOnChangesDebounceTimer) {
-      clearTimeout(this.ngOnChangesDebounceTimer);
+    const state = changes['matchData']?.currentValue;
+    if (state) {
+      this.applyServerState(state);
     }
-    this.ngOnChangesDebounceTimer = globalThis.window.setTimeout(() => {
-      this.processNgOnChanges(changes);
-    }, 50);
-    */
   }
 
-  private processNgOnChanges(changes: SimpleChanges) {
-    if (this.updateInProgress) {
-      saveLogToRoot(`⚠️ [processNgOnChanges] Update em progresso - ignorando mudança`);
-      return;
+  /** Único ponto que grava a sessão do draft: eventos, retrato e entrada do app passam aqui. */
+  private applyServerState(state: any): void {
+    const next = mergeDraftState(this.session(), state);
+    if (!next) return; // velho ou repetido
+
+    this.session.set(next);
+    if (next.matchId) this.matchId.set(next.matchId);
+    if (state.timeRemaining !== undefined) {
+      this._timeRemaining.set(state.timeRemaining);
+      this.startDraftCountdownTimer();
     }
-
-    if (changes['matchData']?.currentValue) {
-      const currentValue = changes['matchData'].currentValue;
-
-      // ✅ CORREÇÃO: Comparar propriedades críticas + campeões selecionados
-      // Isso previne ignorar atualizações quando apenas currentAction/currentPlayer mudam
-      // E TAMBÉM detecta quando campeões são alterados via changePick (draft finalizado)
-      const criticalProperties = {
-        currentAction: currentValue.currentAction,
-        currentIndex: currentValue.currentIndex,
-        currentPlayer: currentValue.currentPlayer,
-        timeRemaining: currentValue.timeRemaining,
-        currentPhase: currentValue.currentPhase,
-        currentTeam: currentValue.currentTeam,
-        // ✅ CRÍTICO: Incluir picks/bans para detectar changePick APÓS draft finalizado
-        blueAllPicks: currentValue.teams?.blue?.allPicks || [],
-        redAllPicks: currentValue.teams?.red?.allPicks || [],
-        blueAllBans: currentValue.teams?.blue?.allBans || [],
-        redAllBans: currentValue.teams?.red?.allBans || []
-      };
-      const criticalHash = JSON.stringify(criticalProperties);
-
-      console.log('🔍 [processNgOnChanges] criticalProperties:', {
-        currentAction: criticalProperties.currentAction,
-        bluePicksCount: criticalProperties.blueAllPicks.length,
-        redPicksCount: criticalProperties.redAllPicks.length,
-        blueAllPicks: criticalProperties.blueAllPicks,
-        redAllPicks: criticalProperties.redAllPicks
-      });
-
-      if (criticalHash === this.lastMatchDataHash) {
-        saveLogToRoot(`⏭️ [processNgOnChanges] Dados idênticos (propriedades críticas + campeões) - ignorando`);
-        return;
-      }
-      console.log('✅ [processNgOnChanges] Hash mudou - processando atualização');
-      this.lastMatchDataHash = criticalHash;
-
-      logDraft('🔄 [DraftPickBan] === ngOnChanges CHAMADO ===');
-      saveLogToRoot(`🔄 [processNgOnChanges] matchData alterado (criticalHash: ${criticalHash.substring(0, 40)}...)`);
-
-      this.updateInProgress = true;
-
-      try {
-        // ✅ SIGNALS: Garantir que matchId seja sempre atualizado
-        const newMatchId = currentValue.matchId || currentValue.id || null;
-        const currentMatchIdValue = this.matchId();
-        if (newMatchId !== currentMatchIdValue) {
-          this.matchId.set(newMatchId);
-          saveLogToRoot(`🔄 [processNgOnChanges] matchId atualizado: ${newMatchId}`);
-        }
-
-        // ✅ SIGNALS: Só inicializar se não estivermos no meio de uma inicialização
-        const sessionValue = this.session();
-        if (!sessionValue || (sessionValue.currentAction === undefined && !this.isInitializing)) {
-          saveLogToRoot(`🔄 [processNgOnChanges] Session não existe ou sem currentAction - inicializando`);
-
-          // ✅ Chamar método que faz mapeamento correto de team1/team2 → blueTeam/redTeam
-          this.initializeSessionFromMatchData();
-
-          saveLogToRoot(`✅ [processNgOnChanges] Session inicializada via initializeSessionFromMatchData: matchId=${newMatchId}`);
-          const newSessionValue = this.session();
-          saveLogToRoot(`  - blueTeam: ${newSessionValue?.blueTeam?.length || 0} jogadores`);
-          saveLogToRoot(`  - redTeam: ${newSessionValue?.redTeam?.length || 0} jogadores`);
-
-          this.updateDraftState();
-        } else {
-          // ✅ SIGNALS: Mesclar novos dados com os existentes, mas PERMITIR atualização de currentAction e phases
-          const oldSessionValue = this.session();
-          const oldBlueTeam = oldSessionValue.blueTeam || [];
-          const oldRedTeam = oldSessionValue.redTeam || [];
-
-          // ✅ LOGS DETALHADOS para debug
-          console.log('🔍 [processNgOnChanges] currentValue recebido:', {
-            hasPhases: !!currentValue.phases,
-            phasesLength: currentValue.phases?.length || 0,
-            hasActions: !!currentValue.actions,
-            actionsLength: currentValue.actions?.length || 0,
-            currentAction: currentValue.currentAction,
-            currentIndex: currentValue.currentIndex,
-            currentPlayer: currentValue.currentPlayer,
-            phasesFirst3: currentValue.phases?.slice(0, 3) || []
-          });
-
-          // ✅ SIGNALS: Criar novo objeto de sessão (imutável)
-          const newSession = {
-            ...oldSessionValue,
-            ...currentValue,
-            // ✅ ATUALIZAR phases/actions se vierem novos valores com elementos
-            phases: (currentValue.phases && currentValue.phases.length > 0) ? currentValue.phases :
-              (currentValue.actions && currentValue.actions.length > 0) ? currentValue.actions :
-                (oldSessionValue.phases && oldSessionValue.phases.length > 0) ? oldSessionValue.phases : [],
-            // ✅ ATUALIZAR currentAction se vier novo valor
-            currentAction: currentValue.currentAction !== undefined ? currentValue.currentAction :
-              currentValue.currentIndex !== undefined ? currentValue.currentIndex :
-                oldSessionValue.currentAction,
-            // ✅ ATUALIZAR currentPlayer se vier novo valor
-            currentPlayer: currentValue.currentPlayer !== undefined ? currentValue.currentPlayer : oldSessionValue.currentPlayer,
-            // ✅ PRESERVAR times se não vierem novos
-            blueTeam: (currentValue.blueTeam && currentValue.blueTeam.length > 0) ? currentValue.blueTeam :
-              (currentValue.team1 && currentValue.team1.length > 0) ? currentValue.team1 :
-                oldBlueTeam,
-            redTeam: (currentValue.redTeam && currentValue.redTeam.length > 0) ? currentValue.redTeam :
-              (currentValue.team2 && currentValue.team2.length > 0) ? currentValue.team2 :
-                oldRedTeam,
-            // ✅ CRÍTICO: Preservar estrutura teams
-            teams: currentValue.teams || oldSessionValue?.teams
-          };
-
-          // ✅ SIGNALS: Atualizar o signal da session
-          this.session.set(newSession);
-
-          // ✅ SIGNALS: Atualizar timer via @Input (OnPush funciona)
-          if (currentValue.timeRemaining !== undefined) {
-            this._timeRemaining.set(currentValue.timeRemaining);
-            // ✅ CORRIGIDO: Iniciar timer de countdown quando receber novo valor
-            const currentMatchId = this.matchId() || currentValue.matchId;
-            const isNewMatch = this.currentMatchIdForTimer !== currentMatchId;
-            if (isNewMatch && currentMatchId) {
-              this.currentMatchIdForTimer = currentMatchId;
-              this.startDraftCountdownTimer();
-            }
-            console.log(`⏰ [processNgOnChanges] Timer atualizado via @Input: ${currentValue.timeRemaining}s`);
-            saveLogToRoot(`⏰ [processNgOnChanges] Timer atualizado via @Input matchData: ${currentValue.timeRemaining}s`);
-            // ✅ CRÍTICO: markForCheck para OnPush (ngOnChanges já dispara detecção, mas garantimos)
-            this.cdr.markForCheck();
-          } else {
-            console.warn(`⚠️ [processNgOnChanges] matchData SEM timeRemaining!`, currentValue);
-            saveLogToRoot(`⚠️ [processNgOnChanges] matchData veio SEM timeRemaining: ${JSON.stringify(currentValue)}`);
-          }
-
-          // ✅ SIGNALS: NOVA ESTRUTURA HIERÁRQUICA: Processar teams.blue/red se existirem
-          if (currentValue.teams) {
-            console.log('🔨 [processNgOnChanges] Estrutura hierárquica detectada:', {
-              hasBlue: !!currentValue.teams.blue,
-              hasRed: !!currentValue.teams.red,
-              bluePlayers: currentValue.teams.blue?.players?.length || 0,
-              redPlayers: currentValue.teams.red?.players?.length || 0,
-              blueAllPicks: currentValue.teams.blue?.allPicks || [],
-              redAllPicks: currentValue.teams.red?.allPicks || [],
-              currentPhase: currentValue.currentPhase,
-              currentTeam: currentValue.currentTeam
-            });
-
-            // ✅ CRÍTICO: SEMPRE criar novas referências PROFUNDAS para teams
-            // Isso garante que mudanças em allPicks/allBans sejam detectadas pelo OnPush
-            const newBlue = currentValue.teams.blue ? {
-              ...currentValue.teams.blue,
-              players: currentValue.teams.blue.players ? [...currentValue.teams.blue.players] : [],
-              allBans: currentValue.teams.blue.allBans ? [...currentValue.teams.blue.allBans] : [],
-              allPicks: currentValue.teams.blue.allPicks ? [...currentValue.teams.blue.allPicks] : []
-            } : this.session()?.teams?.blue;
-
-            const newRed = currentValue.teams.red ? {
-              ...currentValue.teams.red,
-              players: currentValue.teams.red.players ? [...currentValue.teams.red.players] : [],
-              allBans: currentValue.teams.red.allBans ? [...currentValue.teams.red.allBans] : [],
-              allPicks: currentValue.teams.red.allPicks ? [...currentValue.teams.red.allPicks] : []
-            } : this.session()?.teams?.red;
-
-            // ✅ SIGNALS: Atualizar estrutura hierárquica na session (imutável)
-            const updatedSession = {
-              ...this.session(),
-              teams: {
-                blue: newBlue,
-                red: newRed
-              },
-              currentPhase: currentValue.currentPhase,
-              currentTeam: currentValue.currentTeam,
-              currentActionType: currentValue.currentActionType
-            };
-
-            // ✅ ATUALIZAR blueTeam/redTeam a partir da estrutura hierárquica
-            if (currentValue.teams.blue?.players?.length > 0) {
-              updatedSession.blueTeam = currentValue.teams.blue.players;
-            }
-            if (currentValue.teams.red?.players?.length > 0) {
-              updatedSession.redTeam = currentValue.teams.red.players;
-            }
-
-            // ✅ SIGNALS: Aplicar as mudanças
-            this.session.set(updatedSession);
-
-            console.log('✅ [processNgOnChanges] Estrutura hierárquica processada COM NOVAS REFERÊNCIAS:', {
-              blueTeamSize: updatedSession.blueTeam?.length || 0,
-              redTeamSize: updatedSession.redTeam?.length || 0,
-              bluePicksCount: updatedSession.teams?.blue?.allPicks?.length || 0,
-              redPicksCount: updatedSession.teams?.red?.allPicks?.length || 0,
-              currentPhase: updatedSession.currentPhase,
-              currentTeam: updatedSession.currentTeam
-            });
-          }
-
-          // ✅ SIGNALS: Log da session após atualização
-          const finalSession = this.session();
-          console.log('✅ [processNgOnChanges] Session após atualização:', {
-            phasesLength: finalSession.phases?.length || 0,
-            currentAction: finalSession.currentAction,
-            currentPlayer: finalSession.currentPlayer,
-            hasTeams: !!finalSession.teams,
-            timeRemaining: this.timeRemaining(),
-            phasesFirst3: finalSession.phases?.slice(0, 3) || []
-          });
-
-          saveLogToRoot(`⏭️ [processNgOnChanges] Session atualizada: currentAction=${finalSession.currentAction}, currentPlayer=${finalSession.currentPlayer}, phases=${finalSession.phases?.length || 0}`);
-
-          // ✅ CRÍTICO: Chamar updateDraftState() para verificar se é o turno do jogador
-          this.updateDraftState();
-        }
-      } finally {
-        this.updateInProgress = false;
-      }
+    if (state.confirmations) {
+      this.confirmationData.set({ confirmations: state.confirmations, allConfirmed: state.allConfirmed || false });
     }
+    this.updateDraftState();
+    this.cdr.markForCheck();
+  }
 
-    if (changes['currentPlayer']) {
-      const currentValue = changes['currentPlayer'].currentValue;
-      saveLogToRoot(`🔄 [processNgOnChanges] currentPlayer alterado: ${JSON.stringify(currentValue)}`);
+  /** Busca o retrato do draft: ao abrir, ao reconectar e quando há buraco (RF4, RF5). */
+  private async refreshSnapshot(): Promise<void> {
+    const matchId = this.matchId();
+    if (!matchId || this.fetchingSnapshot) return;
+
+    this.fetchingSnapshot = true;
+    this.lastServerAt = Date.now();
+    try {
+      const state: any = await firstValueFrom(this.http
+        .get(`${this.baseUrl}/match/${matchId}/draft-session`, { headers: this.apiService.getAuthenticatedHeaders() })
+        .pipe(timeout(4000)));
+      if (state && state.exists !== false) this.applyServerState(state);
+    } catch (error) {
+      logDraft('[refreshSnapshot] Falha ao buscar o retrato do draft:', error);
+    } finally {
+      this.fetchingSnapshot = false;
     }
+  }
+
+  /** Três segundos sem notícia do servidor no meio do draft é sinal de evento perdido. */
+  private watchServer(): void {
+    this.serverWatch = setInterval(() => {
+      const session = this.session();
+      const drafting = !!session?.phases?.length && session.currentAction < session.phases.length;
+      if (drafting && Date.now() - this.lastServerAt >= 3000) void this.refreshSnapshot();
+    }, 1000);
+  }
+
+  private showActionError(error: any): void {
+    const detail = error?.error?.detail || error?.error?.error || error?.error?.message;
+    this.actionError.set(typeof detail === 'string' ? detail : 'Não foi possível registrar a escolha. Tente de novo.');
+    clearTimeout(this.actionErrorTimer);
+    this.actionErrorTimer = setTimeout(() => this.actionError.set(''), 6000);
+  }
+
+  /** O servidor marca em `actions` o que ele mesmo escolheu (RF10). */
+  isAutomaticChoice(championId: unknown): boolean {
+    return !!this.session()?.actions?.some((a: any) => a.automatic && String(a.championId) === String(championId));
   }
 
   // ✅ CONFIGURAÇÃO DE LISTENERS DO BACKEND
   private setupBackendListeners(): void {
     console.log('🎯 [setupBackendListeners] Configurando listeners - matchId atual:', this.matchId);
 
-    // ✅ CORREÇÃO: Usar Observable do ElectronEventsService ao invés de document.addEventListener
-    // Listener para mensagens de timer via ElectronEvents (padrão correto)
     this.subscriptions.push(
       this.electronEvents.draftTimer$.subscribe((data: any) => {
-        if (!data) return;
+        if (!data || Number(data.matchId) !== Number(this.matchId())) return;
 
-        // ✅ SIGNALS: Obter matchId atual
-        const componentMatchId = Number(this.matchId());
-
-        console.log('⏰⏰⏰ [draftTimer$] EVENTO RECEBIDO via ElectronEventsService!', {
-          eventMatchId: data.matchId,
-          componentMatchId: componentMatchId,
-          timeRemaining: data.timeRemaining,
-          matches: data.matchId === componentMatchId
-        });
-
-        // ✅ CRÍTICO: Comparar como números (converter strings)
-        const eventMatchId = Number(data.matchId);
-
-        if (eventMatchId === componentMatchId) {
-          console.log('✅ [draftTimer$] MatchId BATE! Atualizando timer...');
-          logDraft('⏰ [DraftPickBan] Timer atualizado via ElectronEvents:', data);
+        this.lastServerAt = Date.now();
+        const known = this.session()?.version;
+        if (data.version > known) {
+          void this.refreshSnapshot(); // perdemos um estado
+        } else if (!(data.version < known)) {
           this.updateTimerFromBackend(data);
-        } else {
-          console.warn('⚠️ [draftTimer$] MatchId NÃO BATE!', {
-            eventMatchId,
-            componentMatchId,
-            eventType: typeof data.matchId,
-            componentType: typeof componentMatchId
-          });
         }
+      }),
+      this.electronEvents.backendConnection$.subscribe((data: any) => {
+        if (data) void this.refreshSnapshot();
       })
     );
 
@@ -628,251 +421,22 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
       }
     });
 
-    // ✅ CRÍTICO: Listener para draft-updated (AÇÕES COMPLETAS)
     this.subscriptions.push(
       this.electronEvents.draftUpdated$.subscribe((data: any) => {
-        // ✅ SIGNALS: Obter matchId atual
-        const currentMatchId = this.matchId();
-        if (data && data.matchId === currentMatchId) {
-          console.log('✅✅✅ [draftUpdated$] EVENTO RECEBIDO via ElectronEventsService!', {
-            matchId: data.matchId,
-            currentPlayer: data.currentPlayer,
-            currentAction: data.currentAction,
-            hasPhases: !!(data.phases || data.actions)
+        if (!data || Number(data.matchId) !== Number(this.matchId())) return;
+
+        this.lastServerAt = Date.now();
+        this.applyServerState(data);
+
+        if (data.draftStartTimestamp && !this.audioInitialized) {
+          this.audioInitialized = true;
+          this.audioService.playDraftMusic(data.draftStartTimestamp).catch(err => {
+            console.error('[DraftPickBan] ❌ Erro ao iniciar áudio:', err);
+            this.audioInitialized = false;
           });
-
-          // ✅ SIGNALS: Atualizar session completo com ações (CRIAR NOVA REFERÊNCIA para OnPush)
-          // ✅ CRÍTICO: Criar nova referência completa para que o modal de confirmação detecte mudanças
-          const currentSession = this.session();
-          const newSession = {
-            ...currentSession,
-            id: data.id || currentSession.id,
-            matchId: data.matchId || currentSession.matchId,
-            phase: data.phase || currentSession.phase,
-            phases: data.phases || data.actions || currentSession.phases,
-            actions: data.phases || data.actions || currentSession.actions,
-            currentAction: data.currentAction !== undefined ? data.currentAction : currentSession.currentAction,
-            currentIndex: data.currentIndex !== undefined ? data.currentIndex : currentSession.currentIndex,
-            currentPlayer: data.currentPlayer || currentSession.currentPlayer,
-            teams: data.teams ? { ...data.teams } : currentSession.teams, // ✅ NOVA REFERÊNCIA para teams também
-            blueTeam: data.blueTeam || currentSession.blueTeam,
-            redTeam: data.redTeam || currentSession.redTeam
-          };
-
-          // ✅ CRÍTICO: Se teams foi atualizado, criar nova referência para arrays também
-          // ✅ CORREÇÃO: Construir ambos blue E red juntos para não perder referências
-          if (data.teams) {
-            const newBlue = data.teams.blue ? {
-              ...data.teams.blue,
-              players: data.teams.blue.players ? [...data.teams.blue.players] : [],
-              allBans: data.teams.blue.allBans ? [...data.teams.blue.allBans] : [],
-              allPicks: data.teams.blue.allPicks ? [...data.teams.blue.allPicks] : []
-            } : currentSession.teams?.blue;
-
-            const newRed = data.teams.red ? {
-              ...data.teams.red,
-              players: data.teams.red.players ? [...data.teams.red.players] : [],
-              allBans: data.teams.red.allBans ? [...data.teams.red.allBans] : [],
-              allPicks: data.teams.red.allPicks ? [...data.teams.red.allPicks] : []
-            } : currentSession.teams?.red;
-
-            // ✅ CRÍTICO: Atribuir ambos de uma vez para não perder referências
-            newSession.teams = {
-              blue: newBlue,
-              red: newRed
-            };
-          }
-
-          // ✅ SIGNALS: Aplicar as mudanças
-          this.session.set(newSession);
-
-          console.log('✅ [draftUpdated$] Session atualizado:', {
-            phases: newSession.phases?.length || 0,
-            currentAction: newSession.currentAction,
-            currentPlayer: newSession.currentPlayer,
-            draftStartTimestamp: data.draftStartTimestamp
-          });
-
-          // ✅ INICIALIZAR ÁUDIO: Garantir que áudio está tocando (idempotente)
-          // Buscar timestamp de múltiplas fontes (prioridade: data → session → lastActionStartMs)
-          const timestamp = data.draftStartTimestamp ||
-            (this.session as any)?.draftStartTimestamp ||
-            (this.session as any)?.lastActionStartMs;
-
-          if (timestamp && !this.audioInitialized) {
-            console.log('[DraftPickBan] � draft_updated: Inicializando áudio (primeira vez)', {
-              timestamp,
-              source: data.draftStartTimestamp ? 'data.draftStartTimestamp' :
-                (this.session as any)?.draftStartTimestamp ? 'session.draftStartTimestamp' :
-                  'session.lastActionStartMs'
-            });
-
-            this.audioInitialized = true;
-
-            // ✅ Background execution para não bloquear thread
-            setTimeout(() => {
-              this.audioService.playDraftMusic(timestamp).catch(err => {
-                console.error('[DraftPickBan] ❌ Erro ao iniciar áudio:', err);
-                this.audioInitialized = false; // Permitir retry
-              });
-            }, 100);
-          } else if (timestamp && this.audioInitialized) {
-            console.log('[DraftPickBan] 🎵 draft_updated: Áudio já inicializado - ignorando');
-          }
-
-          // ✅ CRÍTICO: Chamar updateDraftState() para verificar se é o turno do jogador
-          this.updateDraftState();
-
-          // ✅ CRÍTICO: Forçar detecção de mudanças para OnPush (updateDraftState já chama detectChanges quando necessário)
-          this.cdr.markForCheck();
         }
       })
     );
-
-    // Listener para draftUpdate via WebSocket (TIMER)
-    document.addEventListener('draftUpdate', (event: any) => {
-      console.log('🔄🔄🔄 [draftUpdate] EVENTO RECEBIDO!', {
-        eventMatchId: event.detail?.matchId,
-        componentMatchId: this.matchId,
-        hasPhases: !!(event.detail?.phases || event.detail?.actions),
-        currentAction: event.detail?.currentAction,
-        currentIndex: event.detail?.currentIndex,
-        currentPlayer: event.detail?.currentPlayer,
-        timeRemaining: event.detail?.timeRemaining,
-        timeRemainingMs: event.detail?.timeRemainingMs,
-        remainingMs: event.detail?.remainingMs,
-        matches: event.detail?.matchId === this.matchId
-      });
-      console.log('⏰⏰⏰ [draftUpdate] TIMER VALUES:', {
-        timeRemaining: event.detail?.timeRemaining,
-        timeRemainingMs: event.detail?.timeRemainingMs,
-        remainingMs: event.detail?.remainingMs,
-        hasTimeRemaining: event.detail?.timeRemaining !== undefined,
-        typeofTimeRemaining: typeof event.detail?.timeRemaining
-      });
-
-      // ✅ CRÍTICO: Comparar como números (converter strings)
-      const eventMatchId = Number(event.detail?.matchId);
-      const componentMatchId = Number(this.matchId());
-
-      if (eventMatchId === componentMatchId) {
-        console.log('✅ [draftUpdate] MatchId BATE! Processando update...');
-        logDraft('🔄 [DraftPickBan] draftUpdate recebido via WebSocket:', event.detail);
-        saveLogToRoot(`🚀 [WebSocket] draftUpdate recebido - atualizando session diretamente`);
-
-        // ✅ SIGNALS: Atualizar session diretamente como fallback (caso ngOnChanges não dispare)
-        const updateData = event.detail;
-        const currentSession = this.session();
-        if (currentSession) {
-          const newPhases = (updateData.phases && updateData.phases.length > 0) ? updateData.phases :
-            (updateData.actions && updateData.actions.length > 0) ? updateData.actions :
-              currentSession.phases;
-
-          const newCurrentAction = updateData.currentAction !== undefined ? updateData.currentAction :
-            updateData.currentIndex !== undefined ? updateData.currentIndex :
-              currentSession.currentAction;
-
-          const newCurrentPlayer = updateData.currentPlayer !== undefined ? updateData.currentPlayer : currentSession.currentPlayer;
-          // ✅ CRÍTICO: Timer DEVE vir no draft_updated para resetar
-          // Prioridade: updateData.timeRemaining > event.detail.timeRemaining > current timer
-          const newTimeRemaining = updateData.timeRemaining !== undefined ?
-            updateData.timeRemaining :
-            (event.detail?.timeRemaining !== undefined ?
-              event.detail.timeRemaining :
-              this.timeRemaining());
-
-          console.log('🔄 [draftUpdate] Valores extraídos:', {
-            newPhases: newPhases?.length || 0,
-            newCurrentAction,
-            newCurrentPlayer,
-            newTimeRemaining,
-            timeRemainingFromUpdateData: updateData.timeRemaining,
-            timeRemainingFromEvent: event.detail?.timeRemaining
-          });
-
-          console.log('🔄 [draftUpdate] Atualizando session:', {
-            oldPhases: currentSession.phases?.length || 0,
-            newPhases: newPhases?.length || 0,
-            oldCurrentAction: currentSession.currentAction,
-            newCurrentAction: newCurrentAction,
-            oldCurrentPlayer: currentSession.currentPlayer,
-            newCurrentPlayer: newCurrentPlayer,
-            oldTimeRemaining: this.timeRemaining(),
-            newTimeRemaining: newTimeRemaining
-          });
-
-          // ✅ SIGNALS: Criar novo objeto session para garantir detecção de mudança
-          const updatedSession = {
-            ...currentSession,
-            phases: newPhases,
-            actions: newPhases,
-            currentAction: newCurrentAction,
-            currentIndex: newCurrentAction,
-            currentPlayer: newCurrentPlayer,
-            // ✅ CRÍTICO: Usar teams do evento se disponível, senão preservar o existente
-            teams: updateData.teams ? {
-              blue: updateData.teams.blue ? {
-                ...updateData.teams.blue,
-                players: updateData.teams.blue.players ? [...updateData.teams.blue.players] : [],
-                allBans: updateData.teams.blue.allBans ? [...updateData.teams.blue.allBans] : [],
-                allPicks: updateData.teams.blue.allPicks ? [...updateData.teams.blue.allPicks] : []
-              } : currentSession?.teams?.blue,
-              red: updateData.teams.red ? {
-                ...updateData.teams.red,
-                players: updateData.teams.red.players ? [...updateData.teams.red.players] : [],
-                allBans: updateData.teams.red.allBans ? [...updateData.teams.red.allBans] : [],
-                allPicks: updateData.teams.red.allPicks ? [...updateData.teams.red.allPicks] : []
-              } : currentSession?.teams?.red
-            } : currentSession?.teams,
-            // ✅ CRÍTICO: Incluir timeRemaining no session para sincronização
-            timeRemaining: newTimeRemaining
-          };
-
-          // ✅ SIGNALS: Aplicar mudanças
-          this.session.set(updatedSession);
-
-          // ✅ CRÍTICO: Atualizar timer signal também
-          this._timeRemaining.set(newTimeRemaining);
-          // ✅ CORRIGIDO: Reiniciar timer de countdown quando receber novo valor do backend
-          const currentMatchId = this.matchId() || updateData.matchId;
-          const isNewMatch = this.currentMatchIdForTimer !== currentMatchId;
-          if (isNewMatch && currentMatchId) {
-            this.currentMatchIdForTimer = currentMatchId;
-            this.startDraftCountdownTimer();
-          }
-
-          // ✅ LOG DEBUG: Verificar se teams foi incluído
-          console.log('🔍 [draftUpdate] teams após atualização:', {
-            hasTeams: !!updatedSession.teams,
-            fromEvent: !!updateData.teams,
-            fromSession: !!currentSession?.teams,
-            timeRemaining: updatedSession.timeRemaining
-          });
-
-          console.log(`⏰ [draftUpdate] Timer recebido e resetado: ${newTimeRemaining}s (anterior: ${this.timeRemaining()})`);
-
-          // ✅ CRÍTICO: Resetar timer SEMPRE quando draft_updated é recebido
-          // Isso garante que o timer seja resetado após cada ação
-          this._timeRemaining.set(newTimeRemaining);
-          this.cdr.markForCheck();
-
-          console.log(`✅ [draftUpdate] Timer resetado para ${newTimeRemaining}s após ação ${newCurrentAction}`);
-
-          // ✅ Atualizar estado do draft
-          this.updateDraftState();
-
-          // ✅ CRÍTICO: Forçar detecção de mudanças SEMPRE (OnPush requer)
-          this.cdr.markForCheck();
-        } else {
-          console.warn('⚠️ [draftUpdate] session é null!');
-        }
-      } else {
-        console.warn('⚠️ [draftUpdate] MatchId não bate!', {
-          eventMatchId: event.detail?.matchId,
-          componentMatchId: this.matchId
-        });
-      }
-    });
 
     // ✅ NOVO: Listener para draft_action (principal evento do backend)
     document.addEventListener('draft_action', (event: any) => {
@@ -1030,79 +594,6 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
     saveLogToRoot(`✅ [Draft] Dados serão recebidos do backend via WebSocket (Redis/MySQL)`);
   }
 
-  // ✅ MELHORADO: Inicialização da sessão com logs detalhados
-  private initializeSessionFromMatchData(): void {
-    if (!this.matchData) {
-      saveLogToRoot(`❌ [initializeSessionFromMatchData] matchData não disponível`);
-      return;
-    }
-
-    logDraft('🚀 [DraftPickBan] Inicializando sessão com dados do matchData');
-    saveLogToRoot(`🚀 [initializeSessionFromMatchData] Inicializando sessão`);
-
-    // ✅ SIGNALS: Obter valor atual de matchData
-    const currentMatchData = this.matchData();
-
-    // ✅ Extrair phases/actions com verificação
-    const phases = (currentMatchData.phases && currentMatchData.phases.length > 0) ? currentMatchData.phases :
-      (currentMatchData.actions && currentMatchData.actions.length > 0) ? currentMatchData.actions : [];
-
-    const currentAction = currentMatchData.currentAction !== undefined ? currentMatchData.currentAction :
-      currentMatchData.currentIndex !== undefined ? currentMatchData.currentIndex : 0;
-
-    console.log('🎯 [initializeSessionFromMatchData] Dados recebidos:', {
-      hasPhases: !!currentMatchData.phases,
-      phasesLength: currentMatchData.phases?.length,
-      hasActions: !!currentMatchData.actions,
-      actionsLength: currentMatchData.actions?.length,
-      extractedPhasesLength: phases.length,
-      currentAction: currentAction,
-      currentPlayer: currentMatchData.currentPlayer  // ✅ Log do currentPlayer
-    });
-
-    saveLogToRoot(`🎯 [initializeSessionFromMatchData] phases=${phases.length}, currentAction=${currentAction}, currentPlayer=${currentMatchData.currentPlayer}, matchData.phases=${currentMatchData.phases?.length}, matchData.actions=${currentMatchData.actions?.length}`);
-
-    // ✅ SIGNALS: Criar nova sessão com dados do matchData e atualizar o signal
-    this.session.set({
-      id: currentMatchData.matchId || 0,
-      blueTeam: (currentMatchData.blueTeam || currentMatchData.team1 || []).map((p: any) => ({
-        ...p,
-        summonerName: p.summonerName || p.name,
-        teamIndex: 1
-      })),
-      redTeam: (currentMatchData.redTeam || currentMatchData.team2 || []).map((p: any) => ({
-        ...p,
-        summonerName: p.summonerName || p.name,
-        teamIndex: 2
-      })),
-      phases: phases,
-      currentAction: currentAction,
-      currentPlayer: currentMatchData.currentPlayer,  // ✅ CRÍTICO: Incluir jogador da vez
-      currentPlayerIndex: 0,
-      extendedTime: 0,
-      phase: currentMatchData.phase || 'bans',
-      // ✅ CRÍTICO: Incluir estrutura teams se vier do backend
-      teams: currentMatchData.teams
-    });
-
-    // ✅ SIGNALS: Obter a sessão recém-criada para logging
-    const newSession = this.session();
-
-    const sessionInfo = {
-      blueTeamCount: newSession?.blueTeam?.length || 0,
-      redTeamCount: newSession?.redTeam?.length || 0,
-      phasesCount: newSession?.phases?.length || 0,
-      currentAction: newSession?.currentAction || 0,
-      phases: newSession?.phases || []
-    };
-
-    logDraft('🚀 [DraftPickBan] Sessão inicializada:', sessionInfo);
-    saveLogToRoot(`🚀 [initializeSessionFromMatchData] Sessão inicializada: ${JSON.stringify(sessionInfo)}`);
-
-    // ✅ NOVO: Atualizar estado imediatamente após inicialização
-    this.updateDraftState();
-  }
-
   // ✅ CARREGAMENTO DE CAMPEÕES
   private async loadChampions() {
     try {
@@ -1139,274 +630,6 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
       }
     });
     */
-  }
-
-  // ✅ SINCRONIZAÇÃO OTIMIZADA - 100% via WebSocket + ngOnChanges
-  private startSessionSync(): void {
-    logDraft('[startSessionSync] 🔄 Modo 100% reativo ativado');
-    saveLogToRoot('[startSessionSync] ✅ Confiando 100% em WebSocket + ngOnChanges (sem polling HTTP)');
-
-    // ✅ CRÍTICO: DESABILITADO - ngOnChanges já recebe os dados quando draftData muda
-    // this.syncSessionWithBackend();
-
-    // ✅ CRÍTICO: DESABILITADO - Polling HTTP estava causando conflitos com WebSocket
-    // this.realTimeSyncTimer = globalThis.window.setInterval(...);
-
-    logDraft('[startSessionSync] ✅ Modo reativo configurado - aguardando ngOnChanges');
-  }
-
-  private stopSessionSync(): void {
-    // ✅ SIGNALS: Obter valor atual do timer
-    const currentTimer = this.realTimeSyncTimer();
-    if (currentTimer) {
-      clearInterval(currentTimer);
-      // ✅ SIGNALS: Usar .set() para atualizar signal
-      this.realTimeSyncTimer.set(null);
-      logDraft('[stopSessionSync] ⏹️ Sincronização periódica parada');
-    }
-  }
-
-  private validateSyncConditions(): { isValid: boolean; effectiveMatchId?: string } {
-    // ✅ SIGNALS: Obter valores atuais dos signals
-    const currentMatchId = this.matchId();
-    const currentMatchData = this.matchData();
-    const currentPlayerName = this.currentPlayer();
-
-    const effectiveMatchId = currentMatchId || currentMatchData?.matchId || currentMatchData?.id;
-    if (!effectiveMatchId || !currentPlayerName) {
-      saveLogToRoot(`❌ [syncSessionWithBackend] matchId ou currentPlayer não disponível: matchId=${effectiveMatchId}, currentPlayer=${!!currentPlayerName}`);
-      logDraft('[syncSessionWithBackend] ❌ matchId ou currentPlayer não disponível');
-      return { isValid: false };
-    }
-
-    // ✅ SIGNALS: Update matchId if necessary
-    if (effectiveMatchId !== currentMatchId) {
-      this.matchId.set(effectiveMatchId);
-      saveLogToRoot(`🔄 [syncSessionWithBackend] matchId corrigido: ${effectiveMatchId}`);
-    }
-
-    return { isValid: true, effectiveMatchId };
-  }
-
-  private mergeSessionData(response: any): void {
-    const backendCurrentAction = response.session.currentAction;
-    // ✅ SIGNALS: Obter valor atual da sessão
-    const currentSession = this.session();
-    const currentCurrentAction = currentSession?.currentAction || 0;
-
-    console.log('🔍 [mergeSessionData] === DADOS RECEBIDOS ===', {
-      hasTeams: !!response.session.teams,
-      teamsBlue: !!response.session.teams?.blue,
-      teamsRed: !!response.session.teams?.red,
-      currentAction: backendCurrentAction
-    });
-
-    logDraft(`🔄 [mergeSessionData] === INICIANDO MERGE ===`);
-    logDraft(`🔄 [mergeSessionData] currentAction: ${currentCurrentAction} → ${backendCurrentAction}`);
-    logDraft(`🔄 [mergeSessionData] teams presente: ${!!response.session.teams}`);
-    saveLogToRoot(`🔄 [mergeSessionData] currentAction: ${currentCurrentAction} → ${backendCurrentAction}`);
-
-    if (backendCurrentAction === undefined || backendCurrentAction < 0) {
-      logDraft(`❌ [mergeSessionData] backendCurrentAction inválido: ${backendCurrentAction}`);
-      saveLogToRoot(`❌ [mergeSessionData] backendCurrentAction inválido: ${backendCurrentAction}`);
-      return;
-    }
-
-    const currentActions = currentSession?.actions || [];
-    const backendActions = response.session.actions || [];
-
-    // ✅ CORREÇÃO: Sempre usar dados do backend como fonte de verdade
-    // Isso resolve o problema de atualização atrasada
-    const actionsToUse = backendActions;
-
-    // ✅ CORREÇÃO: Log detalhado da sincronização de ações
-    if (backendActions.length !== currentActions.length) {
-      saveLogToRoot(`🔄 [mergeSessionData] Ações diferentes: current=${currentActions.length}, backend=${backendActions.length}`);
-      const actionSummary = backendActions.map((action: any) => `${action.playerName}→${action.champion?.name}`);
-      saveLogToRoot(`🔄 [mergeSessionData] Backend actions: ${JSON.stringify(actionSummary)}`);
-    }
-
-    // ✅ NOVO: Log antes da atualização
-    const oldSession = { ...currentSession };
-
-    // ✅ SIGNALS: Criar NOVA referência de objeto para session (OnPush)
-    this.session.set({
-      ...currentSession,
-      // ✅ SEMPRE usar dados do backend
-      actions: actionsToUse,
-      team1Picks: response.session.team1Picks || [],
-      team1Bans: response.session.team1Bans || [],
-      team2Picks: response.session.team2Picks || [],
-      team2Bans: response.session.team2Bans || [],
-      currentAction: backendCurrentAction,
-      phase: response.session.phase || 'bans',
-      // ✅ CORREÇÃO: Usar teams do backend para garantir consistência
-      blueTeam: response.session.blueTeam || response.session.team1 || currentSession?.blueTeam || [],
-      redTeam: response.session.redTeam || response.session.team2 || currentSession?.redTeam || [],
-      phases: response.session.phases || currentSession?.phases || [],
-      // ✅ CRÍTICO: Incluir estrutura teams que vem do backend!
-      teams: response.session.teams || currentSession?.teams
-    });
-
-    // ✅ SIGNALS: Extrair dados de confirmação e usar .set()
-    this.confirmationData.set(response.session.confirmations ? {
-      confirmations: response.session.confirmations,
-      allConfirmed: response.session.allConfirmed || false
-    } : null);
-
-    logDraft(`✅ [mergeSessionData] Dados de confirmação extraídos:`, this.confirmationData());
-
-    // ✅ SIGNALS: Obter nova sessão para logging
-    const newSession = this.session();
-
-    // ✅ NOVO: Log após a atualização
-    console.log('✅ [mergeSessionData] === APÓS MERGE ===', {
-      sessionHasTeams: !!newSession.teams,
-      sessionTeamsBlue: !!newSession.teams?.blue,
-      sessionTeamsRed: !!newSession.teams?.red,
-      currentAction: newSession.currentAction
-    });
-
-    logDraft(`✅ [mergeSessionData] Merge concluído - currentAction atualizado: ${oldSession.currentAction} → ${newSession.currentAction}`);
-    logDraft(`✅ [mergeSessionData] teams recebido do backend:`, response.session.teams ? 'PRESENTE' : 'AUSENTE');
-    if (response.session.teams) {
-      logDraft(`✅ [mergeSessionData] teams.blue:`, response.session.teams.blue ? 'OK' : 'MISSING');
-      logDraft(`✅ [mergeSessionData] teams.red:`, response.session.teams.red ? 'OK' : 'MISSING');
-    }
-    logDraft(`✅ [mergeSessionData] teams na session após merge:`, newSession.teams ? 'PRESENTE' : 'AUSENTE');
-    saveLogToRoot(`✅ [mergeSessionData] Ações atualizadas: ${actionsToUse.length}, currentAction: ${backendCurrentAction}`);
-    saveLogToRoot(`🔄 [mergeSessionData] Session.currentAction agora é: ${newSession.currentAction}`);
-    saveLogToRoot(`🔄 [mergeSessionData] Session.teams presente: ${!!newSession.teams}`);
-
-    // ✅ CRÍTICO: Forçar detecção de mudanças para OnPush após atualizar session
-    this.cdr.markForCheck();
-  }
-
-  private async syncSessionWithBackend(): Promise<void> {
-    const validation = this.validateSyncConditions();
-    if (!validation.isValid) return;
-
-    try {
-      const url = `${this.baseUrl}/match/${validation.effectiveMatchId}/draft-session`;
-      logDraft(`🔄 [syncSessionWithBackend] === INICIANDO SINCRONIZAÇÃO ===`);
-      logDraft(`🔄 [syncSessionWithBackend] URL: ${url}`);
-      saveLogToRoot(`🔄 [syncSessionWithBackend] Sincronizando com: ${url}`);
-
-      const response: any = await firstValueFrom(this.http.get(url, {
-        headers: this.apiService.getAuthenticatedHeaders()
-      }));
-
-      // ✅ CORREÇÃO: Backend retorna dados diretamente (sem wrapper "session")
-      if (!response || response.exists === false) {
-        logDraft('[syncSessionWithBackend] ❌ Resposta inválida do backend ou draft não existe');
-        return;
-      }
-
-      // ✅ SIGNALS: Capturar session atual para comparação
-      const currentSession = this.session();
-
-      const oldCurrentAction = currentSession?.currentAction || 0;
-      // ✅ Aceitar currentAction OU currentIndex (backend envia currentIndex)
-      const newCurrentAction = response.currentAction !== undefined ? response.currentAction : response.currentIndex || 0;
-      const oldPhasesCount = currentSession?.phases?.length || 0;
-      // ✅ Aceitar phases OU actions (backend envia actions)
-      const newPhasesCount = (response.phases || response.actions)?.length || 0;
-
-      logDraft(`🔄 [syncSessionWithBackend] Comparando: old=${oldCurrentAction}, new=${newCurrentAction}`);
-      saveLogToRoot(`🔄 [syncSessionWithBackend] Resposta recebida: oldCurrentAction=${oldCurrentAction}, newCurrentAction=${newCurrentAction}, oldPhases=${oldPhasesCount}, newPhases=${newPhasesCount}`);
-      saveLogToRoot(`🔄 [syncSessionWithBackend] Resposta completa: ${JSON.stringify(response)}`);
-
-      // ✅ Passar resposta direta (não response.session)
-      this.mergeSessionData({ session: response });
-
-      // ✅ SIGNALS: CORREÇÃO - SEMPRE atualizar na primeira sincronização ou quando há mudanças
-      const isFirstSync = !currentSession || currentSession.currentAction === undefined;
-      const hasChanges = oldCurrentAction !== newCurrentAction || oldPhasesCount !== newPhasesCount;
-
-      if (isFirstSync || hasChanges) {
-        logDraft(`✅ [syncSessionWithBackend] ${isFirstSync ? 'Primeira sincronização' : 'Mudanças detectadas'} (${oldCurrentAction}→${newCurrentAction}) - atualizando interface`);
-        saveLogToRoot(`✅ [syncSessionWithBackend] ${isFirstSync ? 'Primeira sincronização' : 'Mudanças detectadas'} - atualizando interface`);
-        this.updateDraftState();
-        // ✅ CRÍTICO: Forçar detecção de mudanças para OnPush (updateDraftState já chama markForCheck)
-        this.cdr.markForCheck();
-      } else {
-        logDraft(`⏭️ [syncSessionWithBackend] Sem mudanças (${oldCurrentAction}→${newCurrentAction}) - ignorando atualização`);
-        saveLogToRoot(`⏭️ [syncSessionWithBackend] Sem mudanças - ignorando atualização`);
-        // ✅ CORREÇÃO: Mesmo sem mudanças, garantir que o estado está correto na interface
-        this.updateDraftState();
-        // ✅ CRÍTICO: Forçar detecção de mudanças para OnPush
-        this.cdr.markForCheck();
-      }
-
-      logDraft('[syncSessionWithBackend] ✅ Interface atualizada após sincronização');
-      saveLogToRoot(`✅ [syncSessionWithBackend] Interface atualizada após sincronização`);
-    } catch (error: any) {
-      // ✅ TRATAMENTO ESPECÍFICO: backend pythonic não expõe /draft-session (404 é esperado)
-      const status = error?.status ?? error?.statusCode;
-      if (status === 404) {
-        logDraft('[syncSessionWithBackend] ⚠️ Endpoint /draft-session não existe no backend atual (404) - ignorando sem retry');
-        saveLogToRoot(`⚠️ [syncSessionWithBackend] /draft-session não disponível (404) - usando apenas eventos em tempo real`);
-        return;
-      }
-
-      logDraft('[syncSessionWithBackend] ❌ Erro ao sincronizar com backend:', error);
-      saveLogToRoot(`❌ [syncSessionWithBackend] Erro: ${error}`);
-    }
-  }
-
-  // ✅ NOVO: Sincronização imediata com retry automático
-  private async syncSessionWithRetry(maxRetries: number = 3, retryDelay: number = 500): Promise<void> {
-    logDraft(`🔄 [syncSessionWithRetry] Iniciando sincronização imediata (max retries: ${maxRetries})`);
-    saveLogToRoot(`🔄 [syncSessionWithRetry] Iniciando sincronização imediata após ação`);
-
-    for (let attempt = 1; attempt <= maxRetries; attempt++) {
-      try {
-        const validation = this.validateSyncConditions();
-        if (!validation.isValid) {
-          logDraft(`❌ [syncSessionWithRetry] Tentativa ${attempt}: Condições de sync inválidas`);
-          return;
-        }
-
-        const url = `${this.baseUrl}/match/${validation.effectiveMatchId}/draft-session`;
-        const response: any = await firstValueFrom(this.http.get(url, {
-          headers: this.apiService.getAuthenticatedHeaders()
-        }));
-
-        // ✅ CORREÇÃO: Backend retorna dados diretamente (sem wrapper)
-        if (response && response.exists !== false) {
-          logDraft(`✅ [syncSessionWithRetry] Tentativa ${attempt}: Sucesso`);
-          saveLogToRoot(`✅ [syncSessionWithRetry] Sincronização imediata bem-sucedida na tentativa ${attempt}`);
-
-          // ✅ Passar resposta direta (não response.session)
-          this.mergeSessionData({ session: response });
-          this.updateDraftState();
-          // ✅ CRÍTICO: mergeSessionData e updateDraftState já chamam markForCheck
-          return; // Sucesso, sair do loop
-        } else {
-          throw new Error('Resposta inválida do backend');
-        }
-      } catch (error: any) {
-        // ✅ TRATAMENTO ESPECÍFICO: backend pythonic não expõe /draft-session (404 é esperado)
-        const status = error?.status ?? error?.statusCode;
-        if (status === 404) {
-          logDraft(`⚠️ [syncSessionWithRetry] /draft-session retornou 404 - desativando retries para backend atual`);
-          saveLogToRoot(`⚠️ [syncSessionWithRetry] /draft-session não existe (404) - usando apenas fluxo WebSocket`);
-          return;
-        }
-
-        logDraft(`❌ [syncSessionWithRetry] Tentativa ${attempt} falhou:`, error);
-        saveLogToRoot(`❌ [syncSessionWithRetry] Tentativa ${attempt} falhou: ${JSON.stringify(error)}`);
-
-        if (attempt < maxRetries) {
-          logDraft(`⏳ [syncSessionWithRetry] Aguardando ${retryDelay}ms antes da próxima tentativa`);
-          await new Promise(resolve => setTimeout(resolve, retryDelay));
-          retryDelay *= 1.5; // Aumentar o delay exponencialmente
-        } else {
-          logDraft(`❌ [syncSessionWithRetry] Todas as ${maxRetries} tentativas falharam`);
-          saveLogToRoot(`❌ [syncSessionWithRetry] Falha após ${maxRetries} tentativas`);
-        }
-      }
-    }
   }
 
   private getDraftPhases(currentSession: any): any[] {
@@ -1718,89 +941,20 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
     this.cdr.markForCheck();
   }
 
-  // ✅ MELHORADO: Verificação de turno com logs detalhados
+  /** É a minha vez só quando o nome que o servidor diz é o meu. */
   private checkIfMyTurn(): boolean {
-    // ✅ SIGNALS: Obter valores atuais
-    const currentSession = this.session();
-    const currentPlayerData = this.currentPlayer();
+    const session = this.session();
+    const me = this.currentPlayer();
+    if (!session || !me) return false;
 
-    if (!currentSession || !currentPlayerData) {
-      saveLogToRoot(`❌ [checkIfMyTurn] Session ou currentPlayer não disponível: session=${!!currentSession}, currentPlayer=${!!currentPlayerData}`);
-      return false;
-    }
-
-    const currentPhase = currentSession.phases[currentSession.currentAction];
-    if (!currentPhase) {
-      saveLogToRoot(`❌ [checkIfMyTurn] Fase atual não encontrada: currentAction=${currentSession.currentAction}, phases.length=${currentSession.phases?.length || 0}`);
-      return false;
-    }
-
-    // ✅ MELHORADO: Múltiplas formas de identificar o jogador atual
-    const currentPlayerIdentifiers = [
-      currentPlayerData.puuid,
-      currentPlayerData.summonerName,
-      currentPlayerData.displayName,
-      currentPlayerData.name,
-      currentPlayerData.gameName ? `${currentPlayerData.gameName}#${currentPlayerData.tagLine}` : null
-    ].filter(Boolean);
-
-    // ✅ PRIORIDADE MÁXIMA: Usar currentPlayer do backend (enviado pelo DraftFlowService)
-    const turnPlayerIdentifiers = [
-      currentSession.currentPlayer,  // ✅ CRÍTICO: Backend calcula corretamente quem é o jogador da vez
-      currentPhase.byPlayer, // ✅ CORREÇÃO: byPlayer ao invés de playerId/playerName
-      currentPhase.byPlayer // ✅ Garantir que está no array
-    ].filter(Boolean);
-
-    // ✅ NOVO: Log detalhado para debug
-    const debugInfo = {
-      currentAction: currentSession.currentAction,
-      currentPhaseAction: currentPhase.type, // ✅ CORREÇÃO: type ao invés de action
-      currentPhaseTeam: currentPhase.team,
-      currentPlayerIdentifiers,
-      turnPlayerIdentifiers,
-      currentPlayer: {
-        puuid: currentPlayerData.puuid,
-        summonerName: currentPlayerData.summonerName,
-        displayName: currentPlayerData.displayName,
-        name: currentPlayerData.name,
-        gameName: currentPlayerData.gameName,
-        tagLine: currentPlayerData.tagLine
-      },
-      currentPhase: {
-        byPlayer: currentPhase.byPlayer, // ✅ CORREÇÃO: byPlayer ao invés de playerId
-        championId: currentPhase.championId,
-        type: currentPhase.type, // ✅ CORREÇÃO: type ao invés de action
-        team: currentPhase.team,
-        index: currentPhase.index
-      }
-    };
-
-    console.warn('🚨🚨🚨 [checkIfMyTurn] DEBUG COMPLETO:', debugInfo);
-    console.warn('🚨 [checkIfMyTurn] currentPlayerIdentifiers:', currentPlayerIdentifiers);
-    console.warn('🚨 [checkIfMyTurn] turnPlayerIdentifiers:', turnPlayerIdentifiers);
-    console.warn('🚨 [checkIfMyTurn] sessionCurrentPlayer:', currentSession.currentPlayer);
-    logDraft('🔄 [checkIfMyTurn] Verificando turno:', debugInfo);
-    saveLogToRoot(`🔍 [checkIfMyTurn] Debug: ${JSON.stringify(debugInfo)}`);
-
-    // ✅ MELHORADO: Comparação mais robusta
-    const isMyTurn = currentPlayerIdentifiers.some(currentId =>
-      turnPlayerIdentifiers.some(turnId =>
-        currentId === turnId ||
-        currentId?.toLowerCase() === turnId?.toLowerCase()
-      )
-    );
-
-    console.warn(`🚨🚨🚨 [checkIfMyTurn] RESULTADO: isMyTurn = ${isMyTurn}`);
-
-    if (isMyTurn) {
-      console.warn('✅✅✅ [checkIfMyTurn] É MINHA VEZ! Abrindo modal...');
-      saveLogToRoot(`✅ [checkIfMyTurn] É minha vez! currentPlayerIdentifiers=${JSON.stringify(currentPlayerIdentifiers)}, turnPlayerIdentifiers=${JSON.stringify(turnPlayerIdentifiers)}`);
-    } else {
-      console.warn('❌❌❌ [checkIfMyTurn] NÃO É MINHA VEZ');
-      saveLogToRoot(`❌ [checkIfMyTurn] Não é minha vez. currentPlayerIdentifiers=${JSON.stringify(currentPlayerIdentifiers)}, turnPlayerIdentifiers=${JSON.stringify(turnPlayerIdentifiers)}`);
-    }
-
-    return isMyTurn;
+    const turn = session.currentPlayer ?? session.phases?.[session.currentAction]?.byPlayer;
+    const myNames = [
+      me.gameName && me.tagLine ? `${me.gameName}#${me.tagLine}` : null,
+      me.summonerName,
+      me.displayName,
+      me.name,
+    ];
+    return myNames.some((name) => sameName(name, turn));
   }
 
   // ✅ MÉTODOS DE EXIBIÇÃO
@@ -2535,6 +1689,7 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
       saveLogToRoot(`🔄 [onanySelected] Editando pick de ${editingPlayer.playerId} para ${champion.name}`);
 
       await this.updatePlayerPick(editingPlayer.playerId, champion);
+      this.isActionInProgress = false;
 
       // ✅ SIGNALS: Resetar modo de edição (modal será reaberto por updatePlayerPick)
       this.isEditingMode.set(false);
@@ -2548,13 +1703,8 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
       return;
     }
 
-    // ✅ NOVO: Verificar se estamos em draft completado (modo confirmação)
-    const isDraftCompleted = this.isDraftReadyForConfirmation(currentSession);
-
-    if (isDraftCompleted) {
-      logDraft('🔄 [onanySelected] Draft completado - editando pick via botão');
-      saveLogToRoot(`🔄 [onanySelected] Draft completado - editando pick para campeão ${champion.name}`);
-      await this.changePlayerPick(Number(champion.id));
+    // draft completo: só a edição (acima) troca campeão
+    if (this.isDraftReadyForConfirmation(currentSession)) {
       this.isActionInProgress = false;
       return;
     }
@@ -2582,15 +1732,9 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
       return;
     }
 
-    // ✅ MELHORADO: Atualizar fase local
-    currentPhase.champion = champion;
-    currentPhase.locked = true;
-    currentPhase.timeRemaining = 0;
+    this.actionError.set('');
     this.showChampionModal.set(false);
-
-    if (!this.botService.isBot(currentPlayerData)) {
-      this.isWaitingBackend.set(true);
-    }
+    this.isWaitingBackend.set(true);
 
     // ✅ CORREÇÃO: Garantir que matchId seja sempre válido
     const matchData = this.matchData();
@@ -2716,65 +1860,19 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
           headers['Idempotency-Key'] = `draft-action:${effectiveMatchId}:${actionType}:${championIdNumber}:${keyBase}:${uniqueSuffix}`;
         }
 
-        try {
-          const response = await firstValueFrom(this.http.post(url, requestData, {
-            headers
-          }));
-
-          console.log('✅✅✅ [onanySelected] RESPOSTA RECEBIDA:', response);
-
-          // ✅ LOGS DETALHADOS DA RESPOSTA
-          saveLogToRoot(`\n========== [onanySelected] RESPOSTA DO BACKEND ==========`);
-          saveLogToRoot(`✅ Status: SUCCESS`);
-          saveLogToRoot(`✅ Resposta completa: ${JSON.stringify(response, null, 2)}`);
-          saveLogToRoot(`=========================================================\n`);
-
-          logDraft('✅ [onanySelected] Ação enviada para backend com sucesso');
-
-          // ✅ OTIMIZAÇÃO: Sincronização imediata após ação + retry automático
-          this.syncSessionWithRetry();
-
-          // ✅ MELHORADO: Encerrar loading assim que o backend confirmar
-          // (sem atraso artificial para deixar o feedback visual mais rápido)
-          this.isWaitingBackend.set(false);
-          this.isActionInProgress = false;
-          logDraft('✅ [onanySelected] Loading finalizado');
-          saveLogToRoot(`✅ [onanySelected] Loading finalizado`);
-        } catch (httpError: any) {
-          // Re-throw para o catch externo processar
-          throw httpError;
-        }
-      } catch (error: any) {
-        logDraft('❌ [onanySelected] Erro ao enviar para backend:', error);
-        console.error('❌❌❌ [onanySelected] ERRO COMPLETO:', error);
-        console.error('❌❌❌ [onanySelected] Error status:', error?.status);
-        console.error('❌❌❌ [onanySelected] Error message:', error?.message);
-        console.error('❌❌❌ [onanySelected] Error error:', error?.error);
-        saveLogToRoot(`❌ [onanySelected] Erro: ${JSON.stringify(error, null, 2)}`);
-        saveLogToRoot(`❌ [onanySelected] Error status: ${error?.status}`);
-        saveLogToRoot(`❌ [onanySelected] Error message: ${error?.message}`);
-        saveLogToRoot(`❌ [onanySelected] Error error: ${JSON.stringify(error?.error, null, 2)}`);
-
-        // ✅ PROTEÇÃO: Tratar erros HTTP 400/422 como soft errors (só logar, não quebrar UX)
-        // Esses erros geralmente indicam que a ação já foi processada ou não é mais válida
-        // (ex: turno mudou, ação já executada, etc.)
-        if (error?.status === 400 || error?.status === 422) {
-          const errorMessage = error?.error?.error || error?.error?.message || error?.message || 'Erro desconhecido';
-          logDraft(`⚠️ [onanySelected] Soft error (${error.status}): ${errorMessage} - ação pode já ter sido processada`);
-          saveLogToRoot(`⚠️ [onanySelected] Soft error detectado (${error.status}): ${errorMessage}`);
-          saveLogToRoot(`⚠️ [onanySelected] Isso geralmente indica que a ação já foi processada ou o turno mudou`);
-          saveLogToRoot(`⚠️ [onanySelected] Sincronizando com backend para atualizar estado...`);
-
-          // Sincronizar com backend para atualizar estado (pode ter mudado)
-          this.syncSessionWithRetry();
-          this.isWaitingBackend.set(false);
-          this.isActionInProgress = false;
-          return;
-        }
-
-        // Para outros erros, também liberar o bloqueio mas logar como erro crítico
+        await firstValueFrom(this.http.post(url, requestData, { headers }));
+        saveLogToRoot(`✅ [onanySelected] Ação aceita pelo servidor`);
+        void this.refreshSnapshot();
         this.isWaitingBackend.set(false);
         this.isActionInProgress = false;
+      } catch (error: any) {
+        logDraft('❌ [onanySelected] Servidor recusou a ação:', error);
+        saveLogToRoot(`❌ [onanySelected] Recusada: ${error?.status} ${JSON.stringify(error?.error)}`);
+        this.showActionError(error);
+        this.isWaitingBackend.set(false);
+        this.isActionInProgress = false;
+        this.updateDraftState(); // ainda é a minha vez: reabre a escolha
+        void this.refreshSnapshot();
       }
     } else {
       logDraft('❌ [onanySelected] Nenhum matchId disponível');
@@ -2982,7 +2080,7 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
 
     try {
       // ✅ CRÍTICO: NÃO forçar sync HTTP - aguardar WebSocket + ngOnChanges
-      // await this.syncSessionWithBackend();
+      await this.refreshSnapshot();
 
       // ✅ CRÍTICO: Invalidar caches do modal de confirmação (OnPush)
       this.cdr.markForCheck();
@@ -2995,504 +2093,29 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
     }
   }
 
-  // ✅ NOVO: Método para alterar pick no backend
-  async changePlayerPick(championId: number): Promise<void> {
-    logDraft('🔄 [changePlayerPick] === ALTERANDO PICK ===');
-    saveLogToRoot(`🔄 [changePlayerPick] Alterando pick para campeão ${championId}`);
-
-    try {
-      if (!this.matchId || !this.currentPlayer) {
-        throw new Error('matchId ou currentPlayer não disponível');
-      }
-
-      // ✅ SIGNALS: Capturar sinais de jogador e edição
-      const currentPlayerData = this.currentPlayer();
-      const currentEditingPlayerData = this.currentEditingPlayer();
-      const currentSession = this.session();
-
-      const playerId = currentPlayerData.id?.toString() ||
-        (currentPlayerData.gameName && currentPlayerData.tagLine
-          ? `${currentPlayerData.gameName}#${currentPlayerData.tagLine}`
-          : currentPlayerData.summonerName || currentPlayerData.name);
-
-      // ✅ CORREÇÃO: Encontrar o phaseIndex correto do pick do jogador
-      let actionIndex = 0;
-      if (currentEditingPlayerData?.phaseIndex !== undefined) {
-        actionIndex = currentEditingPlayerData.phaseIndex;
-        logDraft(`✅ [changePlayerPick] Usando phaseIndex do currentEditingPlayer: ${actionIndex}`);
-      } else if (currentSession?.phases) {
-        // Buscar o phaseIndex do pick do jogador atual
-        const playerPickPhase = currentSession.phases.findIndex((phase: any) => {
-          const isPick = phase.type === 'pick' || phase.action === 'pick';
-          const matchesPlayer = phase.playerId === playerId ||
-            phase.playerName === playerId ||
-            phase.byPlayer === playerId;
-          return isPick && matchesPlayer;
-        });
-
-        if (playerPickPhase !== -1) {
-          actionIndex = playerPickPhase;
-          logDraft(`✅ [changePlayerPick] PhaseIndex encontrado: ${actionIndex}`);
-        } else {
-          logDraft(`⚠️ [changePlayerPick] PhaseIndex não encontrado, usando 0 como padrão`);
-        }
-      }
-
-      // ✅ CORRIGIDO: Garantir header de idempotência exigido pelo backend
-      const headers: Record<string, string> = {
-        ...this.apiService.getAuthenticatedHeaders()
-      };
-      if (!headers['Idempotency-Key']) {
-        const keyBase = playerId || 'anonymous';
-        const uniqueSuffix = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-        headers['Idempotency-Key'] = `draft-action-change:${this.matchId}:pick:${championId}:${keyBase}:${uniqueSuffix}`;
-      }
-
-      const response = await firstValueFrom(this.http.post(`${this.baseUrl}/match/draft-action`, {
-        matchId: this.matchId,
-        playerId: playerId,
-        championId: championId,
-        action: 'pick', // Para changePlayerPick sempre é pick
-        actionIndex: actionIndex // ✅ CORREÇÃO: Usar phaseIndex correto
-      }, {
-        headers
-      }));
-
-      logDraft('✅ [changePlayerPick] Pick alterado com sucesso:', response);
-      saveLogToRoot(`✅ [changePlayerPick] Pick alterado com sucesso: ${JSON.stringify(response)}`);
-
-      // ✅ CRÍTICO: Atualizar session local IMEDIATAMENTE após sucesso (antes do WebSocket)
-      if (currentSession && currentSession.phases && actionIndex >= 0 && actionIndex < currentSession.phases.length) {
-        const phase = currentSession.phases[actionIndex];
-        if (phase) {
-          // Buscar campeão no cache (mesma técnica usada em getBannedChampions)
-          const champion = this.getChampionFromCache(championId);
-          if (champion) {
-            // ✅ Atualizar phase local com nova referência
-            phase.champion = {
-              id: champion.key || champion.id,
-              name: champion.name,
-              key: champion.key
-            };
-            phase.championId = championId.toString();
-
-            logDraft(`✅ [changePlayerPick] Session atualizada localmente para phaseIndex ${actionIndex}`);
-
-            // ✅ CRÍTICO: Atualizar teams ANTES de criar nova referência de session
-            let updatedTeams = currentSession.teams;
-            if (currentSession.teams && currentEditingPlayerData) {
-              // ✅ CORREÇÃO: Normalizar playerId para comparação (pode vir como gameName#tagLine ou summonerName)
-              const normalizePlayerId = (p: any): string => {
-                if (p.gameName && p.tagLine) return `${p.gameName}#${p.tagLine}`;
-                return p.summonerName || p.name || '';
-              };
-
-              const team = currentSession.blueTeam?.some((p: any) => {
-                const normalizedPlayerId = normalizePlayerId(p);
-                return normalizedPlayerId === playerId || p.summonerName === playerId || p.name === playerId;
-              }) ? 'blue' : 'red';
-
-              if (currentSession.teams[team]?.players) {
-                // ✅ CORREÇÃO: Buscar player usando comparação normalizada
-                const player = currentSession.teams[team].players.find((p: any) => {
-                  const normalizedPlayerId = normalizePlayerId(p);
-                  return normalizedPlayerId === playerId || p.summonerName === playerId || p.name === playerId;
-                });
-
-                console.log('🔍 [changePlayerPick] Buscando player:', {
-                  searchPlayerId: playerId,
-                  team: team,
-                  playersInTeam: currentSession.teams[team].players.length,
-                  foundPlayer: player ? {
-                    summonerName: player.summonerName,
-                    name: player.name,
-                    gameName: player.gameName,
-                    tagLine: player.tagLine,
-                    normalizedId: normalizePlayerId(player),
-                    hasActions: !!player.actions,
-                    actionsCount: player.actions?.length || 0
-                  } : null
-                });
-
-                if (player?.actions) {
-                  const pickActionIndex = player.actions.findIndex((a: any) => a.type === 'pick' && a.status === 'completed');
-                  if (pickActionIndex !== -1) {
-                    const pickAction = player.actions[pickActionIndex];
-
-                    // ✅ ATUALIZAR allPicks PRIMEIRO (antes de criar nova referência)
-                    const oldChampionId = pickAction.championId;
-                    const currentAllPicks = [...(currentSession.teams[team].allPicks || [])];
-                    const pickIndex = currentAllPicks.findIndex((id: string) =>
-                      parseInt(id) === parseInt(oldChampionId)
-                    );
-                    if (pickIndex !== -1) {
-                      // ✅ Substituir championId antigo pelo novo
-                      currentAllPicks[pickIndex] = championId.toString();
-                    } else {
-                      // ✅ Se não encontrou, adicionar novo championId
-                      currentAllPicks.push(championId.toString());
-                    }
-
-                    // ✅ Criar NOVA referência completa para teams com actions e allPicks atualizados
-                    const updatedActions = [...player.actions];
-                    updatedActions[pickActionIndex] = {
-                      ...pickAction,
-                      championId: championId.toString(),
-                      championName: champion.name
-                    };
-
-                    const updatedPlayers = [...currentSession.teams[team].players];
-                    const playerIndex = updatedPlayers.findIndex((p: any) => {
-                      const normalizedPlayerId = normalizePlayerId(p);
-                      return normalizedPlayerId === playerId || p.summonerName === playerId || p.name === playerId;
-                    });
-                    if (playerIndex !== -1) {
-                      updatedPlayers[playerIndex] = {
-                        ...updatedPlayers[playerIndex],
-                        actions: updatedActions
-                      };
-                      console.log('✅ [changePlayerPick] Player atualizado:', {
-                        playerIndex: playerIndex,
-                        playerName: updatedPlayers[playerIndex].summonerName || updatedPlayers[playerIndex].name,
-                        newChampionId: updatedActions[pickActionIndex].championId,
-                        newChampionName: updatedActions[pickActionIndex].championName
-                      });
-                    } else {
-                      console.warn('⚠️ [changePlayerPick] Player não encontrado no array updatedPlayers!', {
-                        searchPlayerId: playerId,
-                        availablePlayers: updatedPlayers.map(p => ({
-                          summonerName: p.summonerName,
-                          name: p.name,
-                          gameName: p.gameName,
-                          tagLine: p.tagLine
-                        }))
-                      });
-                    }
-
-                    updatedTeams = {
-                      ...currentSession.teams,
-                      [team]: {
-                        ...currentSession.teams[team],
-                        players: updatedPlayers,
-                        allPicks: currentAllPicks
-                      }
-                    };
-                  }
-                }
-              }
-            }
-
-            // ✅ CRÍTICO: Criar NOVA referência de session para disparar ngOnChanges no modal (OnPush)
-            // Importante: criar uma referência completamente nova para garantir detecção de mudança
-            // ✅ CORREÇÃO: Criar uma referência PROFUNDA nova, incluindo todos os objetos aninhados
-            // ✅ CRÍTICO: Criar nova referência PROFUNDA incluindo TODOS os objetos aninhados da estrutura teams
-            const newSession = {
-              ...currentSession,
-              phases: currentSession.phases.map((phase: any, idx: number) =>
-                idx === actionIndex
-                  ? { ...phase, champion: { ...phase.champion }, championId: championId.toString() }
-                  : { ...phase, champion: phase.champion ? { ...phase.champion } : undefined }
-              ), // ✅ Nova referência do array com phase atualizada
-              teams: updatedTeams, // ✅ Nova referência completa de teams (já criada acima)
-              // ✅ CRÍTICO: Garantir que todos os objetos aninhados são novos também
-              blueTeam: currentSession.blueTeam ? [...currentSession.blueTeam] : currentSession.blueTeam,
-              redTeam: currentSession.redTeam ? [...currentSession.redTeam] : currentSession.redTeam,
-              // ✅ CRÍTICO: Adicionar campo temporário para forçar mudança de referência
-              _lastUpdate: Date.now()
-            };
-
-            // ✅ SIGNALS: Atribuir nova referência usando .set()
-            this.session.set(newSession);
-
-            // ✅ Remover campo temporário (para não poluir)
-            delete (newSession as any)._lastUpdate;
-
-            logDraft('✅ [changePlayerPick] Session atualizada com nova referência profunda');
-
-            // ✅ SIGNALS: Obter session atualizada para log
-            const updatedSession = this.session();
-            console.log('✅ [changePlayerPick] Session atualizada:', {
-              hasTeams: !!updatedSession.teams,
-              blueTeamPicks: updatedSession.teams?.blue?.allPicks,
-              redTeamPicks: updatedSession.teams?.red?.allPicks,
-              modalVisible: this.showConfirmationModal()
-            });
-          }
-        }
-      }
-
-      // ✅ SIGNALS: Resetar modo de edição com .set()
-      this.isEditingMode.set(false);
-      this.currentEditingPlayer.set(null);
-
-      // ✅ SIGNALS: Fechar modal de campeão PRIMEIRO
-      this.showChampionModal.set(false);
-
-      // ✅ CRÍTICO: FORÇAR DETECÇÃO DE MUDANÇAS para propagar a nova session para o modal filho
-      // Isso garante que o @Input [session] do modal recebe a nova referência ANTES de reabrir
-      this.cdr.markForCheck();
-      this.cdr.detectChanges();
-
-      console.log('✅ [changePlayerPick] Session propagada - aguardando tick para garantir propagação');
-
-      // ✅ CRÍTICO: Aguardar um micro-tick para garantir que a nova session foi propagada para o modal
-      setTimeout(() => {
-        // ✅ AGORA sim invalidar cache (modal já tem session atualizada via @Input)
-        const confirmationModalRef = this.confirmationModal();
-        if (confirmationModalRef) {
-          try {
-            console.log('🔄 [changePlayerPick] Invalidando cache do modal (session já atualizada via @Input)');
-            if (typeof (confirmationModalRef as any).forceRefresh === 'function') {
-              (confirmationModalRef as any).forceRefresh();
-              console.log('✅ [changePlayerPick] Cache invalidado - dados recalculados com session nova');
-              logDraft('✅ [changePlayerPick] Cache invalidado após propagação da session');
-            }
-          } catch (e) {
-            console.warn('⚠️ [changePlayerPick] Erro ao invalidar cache:', e);
-          }
-        }
-
-        // ✅ CRÍTICO: Aguardar mais um micro-tick para garantir que forceRefresh completou
-        setTimeout(() => {
-          // ✅ SIGNALS: AGORA abrir o modal (que já tem dados corretos)
-          this.showConfirmationModal.set(true);
-
-          // ✅ Forçar detecção de mudanças final
-          this.cdr.markForCheck();
-          this.cdr.detectChanges();
-
-          console.log('✅ [changePlayerPick] Modal de confirmação aberto com dados PRÉ-CARREGADOS');
-          logDraft('✅ [changePlayerPick] Modal aberto com session atualizada e cache recalculado');
-          saveLogToRoot(`✅ [changePlayerPick] Modal aberto com dados corretos`);
-        }, 0);
-      }, 0);
-
-      // ✅ CRÍTICO: WebSocket também enviará draft_updated, mas já atualizamos localmente
-    } catch (error) {
-      logDraft('❌ [changePlayerPick] Erro ao alterar pick:', error);
-      saveLogToRoot(`❌ [changePlayerPick] Erro: ${JSON.stringify(error)}`);
-    }
-  }
-
-  // ✅ NOVO: Método para atualizar pick específico de um jogador
   async updatePlayerPick(playerId: string, champion: any): Promise<void> {
-    console.log('🔄 [updatePlayerPick] === ATUALIZANDO PICK ===');
-    console.log(`🔄 [updatePlayerPick] Atualizando pick de ${playerId} para ${champion.name}`);
-    logDraft('🔄 [updatePlayerPick] === ATUALIZANDO PICK ===');
-
+    const matchId = this.matchId();
+    const championId = Number(champion.key || champion.id);
+    this.actionError.set('');
     try {
-      console.log('✅ [updatePlayerPick] Dentro do try block');
-
-      // ✅ SIGNALS: Obter valor atual do matchId
-      const currentMatchId = this.matchId();
-      if (!currentMatchId) {
-        console.error('❌ [updatePlayerPick] matchId não disponível!');
-        throw new Error('matchId não disponível');
-      }
-      console.log(`✅ [updatePlayerPick] matchId: ${currentMatchId}`);
-
-      // ✅ SIGNALS: Obter valor atual do currentEditingPlayer
-      const editingPlayer = this.currentEditingPlayer();
-      if (!editingPlayer) {
-        console.error('❌ [updatePlayerPick] currentEditingPlayer não disponível!');
-        throw new Error('currentEditingPlayer não disponível');
-      }
-      console.log(`✅ [updatePlayerPick] currentEditingPlayer: ${JSON.stringify(editingPlayer)}`);
-
-      // ✅ DEBUG: Mostrar estrutura completa do champion
-      console.log(`🔍 [updatePlayerPick] Champion completo: ${JSON.stringify(champion, null, 2)}`);
-      console.log(`🔍 [updatePlayerPick] champion.id: ${champion.id}`);
-      console.log(`🔍 [updatePlayerPick] champion.key: ${champion.key}`);
-      console.log(`🔍 [updatePlayerPick] champion.name: ${champion.name}`);
-
-      // ✅ SIMPLIFICADO: Usar o playerId que vem do modal (já é o summonerName correto)
-      console.log(`🔧 [updatePlayerPick] Usando playerId do modal: ${playerId}`);
-
-      // ✅ CRÍTICO: Usar champion.key (que é o ID numérico como string)
-      const championId = champion.key || champion.id;
-      console.log(`🔍 [updatePlayerPick] championId final: ${championId}`);
-
-      // ✅ SIGNALS: Usar currentMatchId (valor do signal) ao invés de this.matchId (função)
-      const fullUrl = `${this.baseUrl}/draft/${currentMatchId}/changePick`;
-      const requestBody = {
-        playerId: playerId,
-        championId: Number(championId),
-        confirmed: true
-      };
-      console.log(`🔍 [updatePlayerPick] baseUrl: ${this.baseUrl}`);
-      console.log(`🔍 [updatePlayerPick] URL completa: ${fullUrl}`);
-      console.log(`🔍 [updatePlayerPick] Request body: ${JSON.stringify(requestBody, null, 2)}`);
-
-      console.log('📤 [updatePlayerPick] Enviando requisição HTTP...');
-      console.log('📤 [updatePlayerPick] ⏰ TIMESTAMP ANTES DA REQUISIÇÃO:', Date.now());
-
-      const response = await firstValueFrom(this.http.post(fullUrl, requestBody, {
-        headers: this.apiService.getAuthenticatedHeaders()
-      }));
-
-      console.log('✅✅✅ [updatePlayerPick] RESPOSTA RECEBIDA DO BACKEND!');
-      console.log('✅ [updatePlayerPick] ⏰ TIMESTAMP APÓS RESPOSTA:', Date.now());
-      console.log('✅ [updatePlayerPick] Resposta completa:', JSON.stringify(response, null, 2));
-      console.log('✅ [updatePlayerPick] Status HTTP: 200 (sucesso)');
-
-      logDraft('✅ [updatePlayerPick] Pick atualizado com sucesso:', response);
-
-      // ✅ SIGNALS: Capturar session atual para atualização local
-      const currentSession = this.session();
-
-      // ✅ CRÍTICO: Atualizar session LOCAL com o novo campeão ANTES de reabrir modal
-      if (currentSession && currentSession.phases) {
-        // Encontrar a phase do jogador que foi editado
-        let phaseIndex = -1;
-        for (let i = 0; i < currentSession.phases.length; i++) {
-          const phase = currentSession.phases[i];
-          if (phase.action === 'pick' &&
-            (phase.playerId === playerId ||
-              phase.playerName === playerId ||
-              phase.summonerName === playerId)) {
-            phaseIndex = i;
-            break;
+      await firstValueFrom(this.http.post(`${this.baseUrl}/draft/${matchId}/changePick`,
+        { playerId, championId, confirmed: true },
+        {
+          headers: {
+            ...this.apiService.getAuthenticatedHeaders(),
+            'Idempotency-Key': `draft-change:${matchId}:${championId}:${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
           }
-        }
-
-        if (phaseIndex >= 0) {
-          console.log('✅ [updatePlayerPick] Encontrada phase do jogador no índice:', phaseIndex);
-
-          // Atualizar a phase com o novo campeão
-          const updatedPhases = [...currentSession.phases];
-          updatedPhases[phaseIndex] = {
-            ...updatedPhases[phaseIndex],
-            championId: Number(championId).toString(),
-            champion: champion,
-            championName: champion.name
-          };
-
-          // Atualizar também na estrutura teams
-          let updatedTeams = currentSession.teams;
-          if (currentSession.teams) {
-            const phase = currentSession.phases[phaseIndex];
-            const team = phase.team === 1 ? 'blue' : 'red';
-
-            if (currentSession.teams[team]?.players) {
-              const players = [...currentSession.teams[team].players];
-              const playerIndex = players.findIndex(p =>
-                p.summonerName === playerId ||
-                p.name === playerId ||
-                (p.gameName && p.tagLine && `${p.gameName}#${p.tagLine}` === playerId)
-              );
-
-              if (playerIndex >= 0) {
-                const player = players[playerIndex];
-                const updatedActions = player.actions?.map((action: any) => {
-                  if (action.type === 'pick' && action.status === 'completed') {
-                    return {
-                      ...action,
-                      championId: Number(championId).toString(),
-                      championName: champion.name
-                    };
-                  }
-                  return action;
-                }) || [];
-
-                players[playerIndex] = {
-                  ...player,
-                  actions: updatedActions
-                };
-
-                // ✅ CRÍTICO: Reconstruir allPicks a partir das actions de TODOS os players
-                // Isso garante que allPicks sempre reflita o estado atual dos picks
-                const updatedAllPicks: string[] = [];
-                for (const p of players) {
-                  const pickAction = p.actions?.find((a: any) =>
-                    a.type === 'pick' && a.status === 'completed'
-                  );
-                  if (pickAction && pickAction.championId) {
-                    updatedAllPicks.push(pickAction.championId);
-                  }
-                }
-
-                console.log(`✅ [updatePlayerPick] allPicks reconstruído para ${team} team:`, updatedAllPicks);
-
-                updatedTeams = {
-                  ...currentSession.teams,
-                  [team]: {
-                    ...currentSession.teams[team],
-                    players: players,
-                    allPicks: updatedAllPicks // ✅ CRÍTICO: Atualizar allPicks!
-                  }
-                };
-              }
-            }
-          }
-
-          // ✅ SIGNALS: CRÍTICO - Criar nova referência da session para disparar ngOnChanges no modal
-          // Isso garante que o Angular detecte a mudança com OnPush
-          const updatedSession = {
-            ...currentSession,
-            phases: updatedPhases,
-            teams: updatedTeams
-          };
-          this.session.set(updatedSession);
-
-          console.log('✅ [updatePlayerPick] Session atualizada localmente com novo campeão:', champion.name);
-          console.log('✅ [updatePlayerPick] Session completa:', {
-            hasTeams: !!updatedSession.teams,
-            bluePlayersCount: updatedSession.teams?.blue?.players?.length || 0,
-            redPlayersCount: updatedSession.teams?.red?.players?.length || 0,
-            bluePicksCount: updatedSession.teams?.blue?.allPicks?.length || 0,
-            redPicksCount: updatedSession.teams?.red?.allPicks?.length || 0
-          });
-          logDraft('✅ [updatePlayerPick] Session atualizada:', updatedSession);
-        }
-      }
-
-      // ✅ SIGNALS: Resetar modo de edição com .set()
-      this.isEditingMode.set(false);
-      this.currentEditingPlayer.set(null);
-      this.showChampionModal.set(false);
-
-      // ✅ CRÍTICO: Forçar detecção de mudanças para propagar session atualizada AO MODAL
-      this.cdr.markForCheck();
-      this.cdr.detectChanges();
-
-      console.log('🔄 [updatePlayerPick] Aguardando propagação da session para o modal...');
-      console.log('🔄 [updatePlayerPick] Session signal atualizado com novas referências');
-
-      const currentSessionAfterUpdate = this.session();
-      console.log('🔄 [updatePlayerPick] Session atual:', {
-        hasPhases: !!currentSessionAfterUpdate?.phases,
-        phasesCount: currentSessionAfterUpdate?.phases?.length,
-        hasTeams: !!currentSessionAfterUpdate?.teams,
-        blueAllPicks: currentSessionAfterUpdate?.teams?.blue?.allPicks,
-        redAllPicks: currentSessionAfterUpdate?.teams?.red?.allPicks
-      });
-
-      // ✅ CRÍTICO: Aumentar timeout para garantir que Angular processe TODAS as mudanças
-      // O modal precisa receber a session atualizada ANTES de reabrir
-      setTimeout(() => {
-        console.log('✅ [updatePlayerPick] Reabrindo modal de confirmação');
-        console.log('✅ [updatePlayerPick] Verificando session antes de reabrir:');
-        console.log('   - Session signal:', this.session());
-        console.log('   - Session.teams.blue.allPicks:', this.session()?.teams?.blue?.allPicks);
-        console.log('   - Session.teams.red.allPicks:', this.session()?.teams?.red?.allPicks);
-
-        this.showConfirmationModal.set(true);
-        this.cdr.markForCheck();
-        this.cdr.detectChanges();
-
-        console.log(`✅ [updatePlayerPick] Modal reaberto - ngOnChanges do modal DEVE ter detectado session atualizada`);
-      }, 200); // ✅ AUMENTADO para 200ms para garantir propagação completa
-    } catch (error) {
-      console.error('❌ [updatePlayerPick] ERRO:', error);
-      console.error(`❌ [updatePlayerPick] Erro detalhado: ${JSON.stringify(error, null, 2)}`);
-      console.error(`❌ [updatePlayerPick] Erro string: ${String(error)}`);
-      if (error instanceof Error) {
-        console.error(`❌ [updatePlayerPick] Error.message: ${error.message}`);
-        console.error(`❌ [updatePlayerPick] Error.stack: ${error.stack}`);
-      }
-      logDraft('❌ [updatePlayerPick] Erro:', error);
-      throw error;
+        }));
+      void this.refreshSnapshot();
+    } catch (error: any) {
+      logDraft('❌ [updatePlayerPick] Servidor recusou a troca:', error);
+      this.showActionError(error);
     }
+    this.isEditingMode.set(false);
+    this.currentEditingPlayer.set(null);
+    this.showChampionModal.set(false);
+    this.showConfirmationModal.set(true);
+    this.cdr.markForCheck();
   }
 
   // ✅ MÉTODOS DE TIMER E TIMEOUT
@@ -3802,125 +2425,6 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
     return champion.id.toString() || champion.key || index.toString();
   }
 
-  // ✅ NOVO: Método para receber ações do draft do backend
-  handleDraftAction(data: any): void {
-    logDraft('🔄 [DraftPickBan] === HANDLE DRAFT ACTION ===');
-    logDraft('🔄 [DraftPickBan] Dados da ação:', data);
-
-    // Atualizar dados da sessão com informações do backend
-    if (data.currentAction !== undefined) {
-      const currentSession = this.session();
-      this.session.set({
-        ...currentSession,
-        currentAction: data.currentAction,
-        lastAction: data.lastAction,
-        // ✅ CRÍTICO: Preservar estrutura teams
-        teams: currentSession?.teams
-      });
-    }
-
-    // Atualizar interface
-    this.updateDraftState();
-    this.updateInterfaceState();
-    this.checkIfMyTurn();
-
-    // ✅ CRÍTICO: Forçar detecção de mudanças para OnPush (updateDraftState e updateInterfaceState já chamam markForCheck)
-    this.cdr.markForCheck();
-    logDraft('🔄 [DraftPickBan] Ação do draft processada com sucesso');
-  }
-
-  // ✅ NOVO: Método para receber mudanças de jogador do backend
-  handlePlayerChange(data: any): void {
-    logDraft('🔄 [DraftPickBan] === HANDLE PLAYER CHANGE ===');
-    logDraft('🔄 [DraftPickBan] Dados da mudança de jogador:', data);
-
-    // Atualizar currentAction da sessão
-    if (data.currentAction !== undefined) {
-      const currentSession = this.session();
-      this.session.set({
-        ...currentSession,
-        currentAction: data.currentAction,
-        // ✅ CRÍTICO: Preservar estrutura teams
-        teams: currentSession?.teams
-      });
-    }
-
-    // Atualizar interface
-    this.updateDraftState();
-    this.updateInterfaceState();
-    this.checkIfMyTurn();
-
-    // ✅ CRÍTICO: Forçar detecção de mudanças para OnPush (updateDraftState e updateInterfaceState já chamam markForCheck)
-    this.cdr.markForCheck();
-    logDraft('🔄 [DraftPickBan] Mudança de jogador processada com sucesso');
-  }
-
-  // ✅ NOVO: Método para receber sincronização de dados do draft do backend
-  handleDraftDataSync(data: any): void {
-    logDraft('🔄 [DraftPickBan] === HANDLE DRAFT DATA SYNC ===');
-    logDraft('🔄 [DraftPickBan] Dados da sincronização:', data);
-    saveLogToRoot(`🔄 [handleDraftDataSync] Dados recebidos: ${JSON.stringify(data)}`);
-
-    // ✅ NOVO: Log detalhado do currentAction antes da atualização
-    const currentSession = this.session();
-    const oldCurrentAction = currentSession?.currentAction || 0;
-    saveLogToRoot(`🔄 [handleDraftDataSync] currentAction ANTES: ${oldCurrentAction}`);
-
-    // Atualizar dados da sessão com informações sincronizadas
-    if (data.pickBanData) {
-      const pickBanData = typeof data.pickBanData === 'string'
-        ? JSON.parse(data.pickBanData)
-        : data.pickBanData;
-
-      // ✅ NOVO: Log detalhado dos dados do backend
-      saveLogToRoot(`🔄 [handleDraftDataSync] Backend totalActions: ${data.totalActions}`);
-      saveLogToRoot(`🔄 [handleDraftDataSync] Backend currentAction: ${data.currentAction}`);
-      saveLogToRoot(`🔄 [handleDraftDataSync] Backend actions.length: ${pickBanData.actions?.length || 0}`);
-
-      this.session.set({
-        ...currentSession,
-        blueTeam: pickBanData.team1 || currentSession.blueTeam || [],
-        redTeam: pickBanData.team2 || currentSession.redTeam || [],
-        phases: pickBanData.phases || currentSession.phases || [],
-        currentAction: data.currentAction || 0, // ✅ CORREÇÃO: Usar currentAction do backend
-        phase: pickBanData.phase || currentSession.phase || 'bans',
-        actions: pickBanData.actions || currentSession.actions || [],
-        team1Picks: pickBanData.team1Picks || currentSession.team1Picks || [],
-        team1Bans: pickBanData.team1Bans || currentSession.team1Bans || [],
-        team2Picks: pickBanData.team2Picks || currentSession.team2Picks || [],
-        team2Bans: pickBanData.team2Bans || currentSession.team2Bans || [],
-        totalActions: data.totalActions,
-        totalPicks: data.totalPicks,
-        totalBans: data.totalBans,
-        team1Stats: data.team1Stats,
-        team2Stats: data.team2Stats,
-        lastAction: data.lastAction,
-        lastSyncTime: Date.now(),
-        // ✅ CRÍTICO: Preservar estrutura teams do backend
-        teams: pickBanData.teams || currentSession?.teams
-      });
-    }
-
-    // ✅ NOVO: Log detalhado do currentAction após a atualização
-    const updatedSession = this.session();
-    const newCurrentAction = updatedSession?.currentAction || 0;
-    saveLogToRoot(`🔄 [handleDraftDataSync] currentAction DEPOIS: ${newCurrentAction}`);
-    saveLogToRoot(`🔄 [handleDraftDataSync] Mudança: ${oldCurrentAction} → ${newCurrentAction}`);
-
-    // ✅ CRÍTICO: Forçar detecção de mudanças para OnPush após atualizar session
-    this.cdr.markForCheck();
-
-    // Atualizar interface
-    this.updateDraftState();
-    this.updateInterfaceState();
-    this.checkIfMyTurn();
-
-    // ✅ CRÍTICO: Forçar detecção de mudanças para OnPush (updateDraftState e updateInterfaceState já chamam markForCheck)
-    this.cdr.markForCheck();
-    logDraft('🔄 [DraftPickBan] Sincronização de dados processada com sucesso');
-    saveLogToRoot(`✅ [handleDraftDataSync] Sincronização concluída`);
-  }
-
   /**
    * ✅ NOVO: Retorna o texto do badge de lane
    */
@@ -4057,13 +2561,8 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
     }, 1000);
   }
 
-  /**
-   * ✅ TIMER: Pega timer de matchData (atualizado via WebSocket)
-   */
   getDraftTimer(): number {
-    const currentMatchData = this.matchData();
-    // ✅ Lê de matchData.timeRemaining (atualizado pelo app.ts via draft_update)
-    return currentMatchData?.timeRemaining !== undefined ? currentMatchData.timeRemaining : 30;
+    return this.timeRemaining();
   }
 
   /**

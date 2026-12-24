@@ -343,7 +343,7 @@ def create_app() -> FastAPI:
     app.include_router(player_router, prefix=api_prefix, tags=["Player"])
     app.include_router(match_router, prefix=f"{api_prefix}/match", tags=["Match"])
     app.include_router(compat_match_router, prefix=api_prefix, tags=["Match"])
-    app.include_router(draft_router, prefix=api_prefix, tags=["Draft"])
+    app.include_router(draft_router, prefix=f"{api_prefix}/draft", tags=["Draft"])
     app.include_router(lcu_router, prefix=api_prefix, tags=["LCU"])
     app.include_router(discord_router, prefix=f"{api_prefix}/discord", tags=["Discord"])
     app.include_router(champion_router, tags=["Champions"])
