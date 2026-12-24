@@ -47,8 +47,9 @@ from app.infrastructure.repositories.queue_player_repository_impl import (
 BACKEND = Path(__file__).resolve().parents[2]
 PG = {"host": "127.0.0.1", "port": 55439, "user": "postgres", "password": "teste",
       "database": "lol_teste"}
-T_ACEITE = 10
+T_ACEITE = 30  # o mesmo de produção: com 10 s a máquina carregada vencia o aceite
 T_DRAFT = 8
+LIMITE_DE_SUBIDA = 120  # já levou 72 s para subir com a máquina carregada
 EVENTOS_DE_ESTADO = ("draft_draft_started", "draft_draft_action", "draft_draft_completed")
 
 # Índices únicos que só existem nas migrações 20260128_001 a 004.
@@ -149,18 +150,24 @@ class Servidor:
 
     async def iniciar(self) -> None:
         self.disparar()
-        fim = time.monotonic() + 40
+        fim = time.monotonic() + LIMITE_DE_SUBIDA
         while time.monotonic() < fim:
             assert self.processo.poll() is None, f"servidor morreu:\n{self.final_do_log()}"
             if _porta_aberta(self.porta) and _porta_aberta(self.porta_grpc):
                 return
             await asyncio.sleep(0.2)
+        self.parar()  # vivo, ele segura a trava do banco e derruba os testes seguintes
         raise AssertionError(f"servidor não subiu:\n{self.final_do_log()}")
 
     def parar(self) -> None:
         if self.processo and self.processo.poll() is None:
             self.processo.kill()
             self.processo.wait(timeout=10)
+        # no Windows o python do venv é um lançador: o servidor de verdade morre um instante depois
+        fim = time.monotonic() + 30
+        while _porta_aberta(self.porta) or _porta_aberta(self.porta_grpc):
+            assert time.monotonic() < fim, "o servidor não morreu"
+            time.sleep(0.05)
 
     async def reiniciar(self) -> None:
         self.parar()
@@ -837,11 +844,11 @@ async def test_queda_no_aceite_mostra_o_estado_real_ao_voltar(novos) -> None:
     await caiu.conectar()
     retrato = await caiu.partida_ativa()
     assert retrato["status"] == "accepting", retrato["status"]
-    assert retrato["acceptedCount"] == 3 and 0 < retrato["secondsRemaining"] <= 10, retrato
+    assert retrato["acceptedCount"] == 3 and 0 < retrato["secondsRemaining"] <= T_ACEITE, retrato
 
     await caiu.fechar()  # agora o tempo acaba com ele fora
     assert await esperar(
-        lambda: clientes[1].recebidos("match_cancelled", match_id), 20
+        lambda: clientes[1].recebidos("match_cancelled", match_id), T_ACEITE + 10
     ), "o aceite não foi cancelado"
     await caiu.conectar()
     assert await caiu.partida_ativa() is None
@@ -871,3 +878,22 @@ async def test_partida_de_nome_parecido_nao_e_minha(banco: None) -> None:
         achada = await SQLAlchemyMatchRepository(sessao).get_current_match_for_player("Ana#BR1")
         assert achada and achada.id == minha.id, achada
     await motor.dispose()
+
+
+async def test_servidor_que_nao_sobe_a_tempo_e_derrubado(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sys.modules[__name__], "LIMITE_DE_SUBIDA", 0.2)
+    servidor = Servidor(tmp_path)
+    try:
+        with pytest.raises(AssertionError, match="não subiu"):
+            await servidor.iniciar()
+        assert servidor.processo.poll() is not None, "ficou vivo e vai segurar o banco"
+    finally:
+        servidor.parar()
+
+
+async def test_parar_so_volta_depois_que_o_servidor_morreu(servidor: Servidor) -> None:
+    servidor.parar()
+    abertas = [p for p in (servidor.porta, servidor.porta_grpc) if _porta_aberta(p)]
+    assert not abertas, "o servidor antigo ainda responde: o reinício falaria com ele"
