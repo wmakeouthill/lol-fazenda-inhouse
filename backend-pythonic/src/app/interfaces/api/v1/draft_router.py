@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 from app.application.services.draft_service import DraftService
 from app.application.services.idempotency_service import IdempotencyService
 from app.domain.enums.draft_action_type import DraftActionType, TeamSide
+from app.domain.exceptions import PlayerNotInMatchError
 from app.domain.schemas.draft_schema import (
     DraftAction,
     DraftPlayerState,
@@ -174,10 +175,14 @@ async def accept_swap(match_id: int, swap_id: str):
 async def randomize_pick(
     match_id: int,
     summoner_name: str,
+    x_custom_session_id: Optional[str] = Header(None, alias="X-Custom-Session-Id"),
     service: DraftService = Depends(get_draft_service),
 ):
-    """Sorteia um campeão aleatório (quando timer expira)."""
-    return await service.auto_pick_random(match_id)
+    """Sorteia um campeão aleatório para quem está na vez."""
+    try:
+        return await service.randomize(match_id, summoner_name, x_custom_session_id)
+    except PlayerNotInMatchError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
 
 
 @router.get("/{match_id}/available-champions")

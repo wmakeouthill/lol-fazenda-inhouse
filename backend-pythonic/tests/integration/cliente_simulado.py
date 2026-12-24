@@ -97,6 +97,27 @@ class Cliente:
             if t == tipo and (match_id is None or p.get("matchId") == match_id)
         ]
 
+    async def confirmar_identidade(self) -> Any:
+        """O que o Electron faz ao abrir; devolve True ou o código de erro."""
+        stub = session_pb2_grpc.SessionServiceStub(self._canal)
+        pedido = session_pb2.ConfirmIdentityRequest(summoner_name=self.nome, token=self.sid)
+        try:
+            resposta = await stub.ConfirmIdentity(pedido, metadata=self._metadados, timeout=10)
+        except grpc.aio.AioRpcError as erro:
+            return erro.code()
+        return resposta.success
+
+    async def reabrir(self) -> str:
+        """Fecha e abre o app no mesmo PC; devolve a sessão antiga."""
+        antiga, self.sid = self.sid, self.novo_sid()
+        await self.conectar()
+        return antiga
+
+    async def partida_ativa(self) -> Any:
+        resposta = await self.get("queue/my-active-match", summonerName=self.nome)
+        assert resposta.status_code == 200, resposta.text
+        return resposta.json()
+
     async def entrar_na_fila(self, rota: str = "fill", reserva: str = "fill") -> None:
         stub = queue_pb2_grpc.QueueServiceStub(self._canal)
         resposta = await stub.JoinQueue(

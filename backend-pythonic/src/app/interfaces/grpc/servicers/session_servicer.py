@@ -18,6 +18,7 @@ try:
 except ImportError:
     pass
 
+from app.application.services.session_takeover_service import take_over_session
 from app.interfaces.grpc.event_emitter import grpc_event_emitter
 from app.interfaces.grpc.session_metadata import get_custom_session_id
 
@@ -148,10 +149,17 @@ class SessionServicer(session_pb2_grpc.SessionServiceServicer):
                     message="Token required for identity confirmation"
                 )
             
-            logger.info(f"ConfirmIdentity request for {summoner_name} (token present: {bool(token)})")
+            # o app chama isto ao abrir: é aqui que o mesmo PC retoma a vaga (RF7)
+            if not await take_over_session(summoner_name, custom_session_id):
+                logger.warning("ConfirmIdentity recusado (outra instalação): %s", summoner_name)
+                context.set_code(grpc.StatusCode.PERMISSION_DENIED)
+                context.set_details("Player is bound to another installation")
+                return session_pb2.ConfirmIdentityResponse(
+                    success=False,
+                    message="Player is bound to another installation",
+                )
             
-            # TODO: Validar token contra dados do LCU ou banco de dados
-            # Por enquanto, aceita se tiver token
+            logger.info("Identity confirmed for %s", summoner_name)
             return session_pb2.ConfirmIdentityResponse(
                 success=True,
                 message="Identity confirmed"

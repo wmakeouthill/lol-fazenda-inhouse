@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Optional
 
+from app.domain.session_identity import same_installation
 from app.domain.enums.draft_action_type import DraftPhase, TeamSide
 from app.domain.enums.lane import Lane
 from app.infrastructure.cache.concurrency import DistributedLock, event_bus
@@ -275,6 +276,14 @@ class StateManager:
     
     # === Acceptance Management ===
     
+    async def rebind_acceptance_session(self, summoner_name: str, session_id: str) -> None:
+        """Troca a sessão do jogador nos aceites em andamento (mesma instalação)."""
+        async with self._lock:
+            for state in self._acceptances.values():
+                current = state.player_session_ids.get(summoner_name)
+                if current and same_installation(current, session_id):
+                    state.player_session_ids[summoner_name] = session_id
+
     async def create_acceptance(
         self,
         match_id: int,

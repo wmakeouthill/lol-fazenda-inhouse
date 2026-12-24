@@ -757,6 +757,21 @@ class DraftService:
             _automatic=True,
         )
 
+    async def randomize(
+        self, match_id: int, summoner_name: str, custom_session_id: Optional[str]
+    ) -> Optional[DraftActionResult]:
+        """Sorteio pedido por um jogador: vale só para a própria vez (RF6)."""
+        await self._ensure_player_session_owner(match_id, summoner_name, custom_session_id)
+        draft = await state_manager.get_draft_state(match_id)
+        if not draft:
+            raise DraftNotFoundError(match_id)
+        current_player = await self._get_current_player_from_persistence(
+            match_id, action_index=draft.current_action_index
+        )
+        if normalize_identity(current_player) != normalize_identity(summoner_name):
+            raise NotYourTurnError(f"It's {current_player}'s turn, not {summoner_name}'s")
+        return await self.auto_pick_random(match_id, action_index=draft.current_action_index)
+
     async def _ensure_champions(self) -> None:
         """Carrega a lista quando ninguém carregou ainda (ex.: logo após reiniciar)."""
         if self._all_champions:

@@ -23,6 +23,17 @@ from app.interfaces.api.v1.queue_router import (
 from app.interfaces.api.v1.sync_router import get_sync_status
 
 
+@pytest.fixture(autouse=True)
+def _sem_banco_na_retomada(monkeypatch) -> None:
+    # a troca de sessão (RF7) é testada com banco em tests/integration
+    async def aceitar(_summoner_name: str, _session_id: str) -> bool:
+        return True
+
+    # o pacote exporta o APIRouter com o mesmo nome do módulo
+    modulo = sys.modules[get_my_active_match.__module__]
+    monkeypatch.setattr(modulo, "take_over_session", aceitar)
+
+
 class _FakeMatchService:
     def __init__(self, match: MatchResponse | None):
         self._match = match

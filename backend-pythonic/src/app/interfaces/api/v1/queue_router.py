@@ -10,6 +10,9 @@ import logging
 import json
 import time
 
+import math
+from datetime import UTC, datetime
+
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, status
 
 from app.infrastructure.config.settings import settings
@@ -19,6 +22,9 @@ from app.application.services.active_match_payload_builder import (
 from app.application.services.session_ownership_service import (
     is_custom_session_owner,
 )
+from app.application.services.session_takeover_service import take_over_session
+from app.domain.enums.match_status import MatchStatus
+from app.infrastructure.cache.state_manager import state_manager
 from app.domain.exceptions import DiscordLinkRequiredError
 from app.domain.schemas.queue_schema import (
     JoinQueueRequest,
@@ -357,6 +363,9 @@ async def get_my_active_match(
         )
     if not custom_session_id:
         return None
+    # mesmo PC e mesmo nome assumem a vaga; outra instalação não recebe nada (RF7)
+    if not await take_over_session(player_name, custom_session_id):
+        return None
 
     match = await match_service.get_current_match(player_name)
     if not match:
@@ -365,4 +374,32 @@ async def get_my_active_match(
     if not is_custom_session_owner(match, player_name, custom_session_id):
         return None
 
-    return build_active_match_payload(match)
+    return await _with_live_state(build_active_match_payload(match), match)
+
+
+async def _with_live_state(payload: dict, match) -> dict:
+    """Soma ao retrato o que só está na memória: aceites e relógio."""
+    match_status = getattr(match.status, "value", match.status)
+    payload.setdefault("version", 0)
+    payload["actionIndex"] = None
+
+    if match_status == MatchStatus.ACCEPTING.value:
+        acceptance = await state_manager.get_acceptance_state(match.id)
+        if acceptance:
+            accepted = [name for name, ok in acceptance.players.items() if ok is True]
+            left = max(0, math.ceil((acceptance.expires_at - datetime.now(UTC)).total_seconds()))
+            payload.update(
+                acceptedPlayers=accepted,
+                acceptedCount=len(accepted),
+                pendingPlayers=acceptance.pending_players,
+                secondsRemaining=left,
+                timeRemaining=left,
+            )
+    elif match_status == MatchStatus.DRAFT.value:
+        payload["actionIndex"] = payload.get("currentIndex", 0)
+        draft = await state_manager.get_draft_state(match.id)
+        if draft and draft.current_action_index == payload["actionIndex"]:
+            payload["timeRemaining"] = draft.timer_remaining
+            payload["timerSeconds"] = draft.timer_seconds
+
+    return payload

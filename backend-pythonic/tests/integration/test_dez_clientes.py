@@ -20,8 +20,10 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 import asyncpg
+import grpc
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
@@ -37,6 +39,7 @@ from app.domain.enums.draft_action_type import DraftActionType
 from app.domain.exceptions import InvalidDraftActionError, NotYourTurnError
 from app.infrastructure.cache.state_manager import DraftState, state_manager
 from app.infrastructure.database.base import Base
+from app.infrastructure.repositories.match_repository_impl import SQLAlchemyMatchRepository
 from app.infrastructure.repositories.queue_player_repository_impl import (
     SQLAlchemyQueuePlayerRepository,
 )
@@ -731,3 +734,114 @@ async def test_editar_o_pick_nao_apaga_confirmacao(servico, monkeypatch) -> None
     _, depois = await partida_no_banco(match_id)
     assert depois["confirmations"] == ["Ver1#BR1"]
     assert any(a["championName"] == "Novo" for a in depois["actions"])
+
+
+# --- reconexão e identidade -------------------------------------------------------
+
+
+async def test_ca4_reabrir_no_mesmo_pc_retoma_a_vaga(novos) -> None:
+    clientes = await novos(*_nomes())
+    match_id = await ate_o_draft(clientes)
+    _, dados = await partida_no_banco(match_id)
+    da_vez = next(c for c in clientes if c.nome == dados["actions"][0]["byPlayer"])
+
+    antiga = await da_vez.reabrir()
+    inicio = time.monotonic()
+    retrato = await da_vez.partida_ativa()
+    assert time.monotonic() - inicio < 5
+    assert retrato and retrato["matchId"] == match_id, retrato
+    assert isinstance(retrato["version"], int) and retrato["actionIndex"] == 0
+
+    nova, da_vez.sid = da_vez.sid, antiga
+    assert (await da_vez.agir(match_id, 0, "ban", 10)).status_code == 403, "sessão antiga vale"
+    da_vez.sid = nova
+    assert (await da_vez.agir(match_id, 0, "ban", 10)).status_code == 200
+    assert await esperar(
+        lambda: any(a.get("actionIndex") == 1
+                    for a in da_vez.recebidos("draft_draft_action", match_id)), 5
+    ), "o app reaberto não recebe os eventos"
+
+
+async def test_ca5_outra_instalacao_nao_age(servidor: Servidor, novos) -> None:
+    clientes = await novos(*_nomes())
+    match_id = await ate_o_draft(clientes)
+    _, antes = await partida_no_banco(match_id)
+    dono = next(c for c in clientes if c.nome == antes["actions"][0]["byPlayer"])
+    intruso = Cliente(dono.nome, servidor.porta, servidor.porta_grpc, "install_outro_pc")
+    try:
+        await intruso.conectar()
+        assert await intruso.confirmar_identidade() == grpc.StatusCode.PERMISSION_DENIED
+        assert await intruso.partida_ativa() is None
+        resposta = await intruso.agir(match_id, 0, "ban", 10)
+        assert resposta.status_code == 403, resposta.text
+        confirmacao = await intruso.confirmar(match_id)
+        assert confirmacao.status_code == 403, confirmacao.text
+        sorteio = await intruso.post(
+            f"{match_id}/randomize?summoner_name={quote(dono.nome)}", {}
+        )
+        assert sorteio.status_code == 403, sorteio.text
+        _, depois = await partida_no_banco(match_id)
+        assert depois["version"] == antes["version"] and depois["currentIndex"] == 0
+        assert (await dono.agir(match_id, 0, "ban", 10)).status_code == 200
+    finally:
+        await intruso.fechar()
+
+
+async def test_reabrir_no_aceite_so_com_a_identidade_confirmada(novos) -> None:
+    clientes = await novos(*_nomes())
+    await entrar_na_fila(clientes)
+    match_id = await partida_encontrada(clientes)
+    reaberto = clientes[0]
+
+    await reaberto.reabrir()
+    assert await reaberto.confirmar_identidade() is True
+    resposta = await reaberto.aceitar(match_id)
+    assert resposta.status_code == 200, resposta.text
+
+
+async def test_queda_no_aceite_mostra_o_estado_real_ao_voltar(novos) -> None:
+    clientes = await novos(*_nomes())
+    await entrar_na_fila(clientes)
+    match_id = await partida_encontrada(clientes)
+    caiu = clientes[0]
+    await caiu.fechar()
+    for c in clientes[1:4]:
+        assert (await c.aceitar(match_id)).status_code == 200
+
+    await caiu.conectar()
+    retrato = await caiu.partida_ativa()
+    assert retrato["status"] == "accepting", retrato["status"]
+    assert retrato["acceptedCount"] == 3 and 0 < retrato["secondsRemaining"] <= 10, retrato
+
+    await caiu.fechar()  # agora o tempo acaba com ele fora
+    assert await esperar(
+        lambda: clientes[1].recebidos("match_cancelled", match_id), 20
+    ), "o aceite não foi cancelado"
+    await caiu.conectar()
+    assert await caiu.partida_ativa() is None
+
+
+async def test_reabrir_na_fila_recebe_a_partida(novos) -> None:
+    clientes = await novos(*_nomes())
+    primeiro = clientes[0]
+    await primeiro.entrar_na_fila("mid", "top")
+    await primeiro.reabrir()
+    assert await primeiro.confirmar_identidade() is True
+    await entrar_na_fila(clientes[1:])
+    match_id = await partida_encontrada(clientes)
+    assert (await primeiro.aceitar(match_id)).status_code == 200
+
+
+async def test_partida_de_nome_parecido_nao_e_minha(banco: None) -> None:
+    motor = create_async_engine(URL_DO_BANCO)
+    sessoes = async_sessionmaker(motor, expire_on_commit=False)
+    async with sessoes() as sessao:
+        minha = Match(status="draft", team1_players_json=["Ana#BR1"], team2_players_json=[])
+        sessao.add(minha)
+        await sessao.commit()
+        outra = Match(status="draft", team1_players_json=["Joana#BR1"], team2_players_json=[])
+        sessao.add(outra)
+        await sessao.commit()
+        achada = await SQLAlchemyMatchRepository(sessao).get_current_match_for_player("Ana#BR1")
+        assert achada and achada.id == minha.id, achada
+    await motor.dispose()

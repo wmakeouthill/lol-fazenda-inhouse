@@ -2,6 +2,8 @@
 
 from typing import Any
 
+from app.domain.session_identity import same_installation
+
 
 CUSTOM_SESSION_ID_KEYS = {
     "customSessionId",
@@ -45,6 +47,33 @@ def is_custom_session_owner(
         and _normalize_session_id(expected_session_id)
         == _normalize_session_id(custom_session_id)
     )
+
+
+def rebind_session(source: Any, summoner_name: str, new_session_id: str) -> bool:
+    """
+    Troca em `source` a sessão do jogador pela nova, se for a mesma instalação.
+
+    Devolve True quando a vaga fica com `new_session_id`.
+    """
+    current = find_player_custom_session_id(source, summoner_name)
+    if current == new_session_id and current:
+        return True
+    if not same_installation(current, new_session_id):
+        return False
+
+    for node in _iter_dicts(source):
+        for target in (node, node.get("metadata")):
+            if not isinstance(target, dict):
+                continue
+            for key in CUSTOM_SESSION_ID_KEYS:
+                if target.get(key) == current:
+                    target[key] = new_session_id
+        sessions = node.get("customSessionIds")
+        if isinstance(sessions, list):
+            node["customSessionIds"] = [
+                new_session_id if value == current else value for value in sessions
+            ]
+    return True
 
 
 def _iter_dicts(source: Any):

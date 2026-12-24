@@ -128,7 +128,16 @@ class SQLAlchemyMatchRepository(MatchRepository):
             )
             .order_by(Match.created_at.desc())
         )
-        return result.scalars().first()
+        # o ilike também traz "Joana#BR1" para "Ana#BR1": confere o nome inteiro
+        wanted = summoner_name.strip().lower()
+        return next(
+            (
+                match
+                for match in result.scalars()
+                if any(name.strip().lower() == wanted for name in match.all_players)
+            ),
+            None,
+        )
     
     async def get_by_date_range(
         self,
