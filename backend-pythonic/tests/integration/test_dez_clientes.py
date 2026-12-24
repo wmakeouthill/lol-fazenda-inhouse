@@ -549,6 +549,22 @@ async def test_ca12_dez_confirmam_juntos(novos) -> None:
         assert all(isinstance(a.get("version"), int) for a in avisos), avisos
 
 
+async def test_e50_reabrir_depois_do_ultimo_pick_volta_a_confirmacao(novos) -> None:
+    clientes = await novos(*_nomes())
+    match_id = await ate_o_draft(clientes)
+    await jogar(clientes, match_id)
+    respostas = await asyncio.gather(*[c.confirmar(match_id) for c in clientes[:9]])
+    assert [r.status_code for r in respostas] == [200] * 9
+
+    ultimo = clientes[9]
+    await ultimo.reabrir()
+    retrato = await ultimo.partida_ativa()
+    assert retrato["status"] == "draft", retrato["status"]
+    assert len(retrato["confirmations"]) == 9 and len(retrato["actions"]) == 20
+    assert (await ultimo.confirmar(match_id)).status_code == 200
+    assert (await partida_no_banco(match_id))[0] == "in_progress"
+
+
 async def test_e39_trocar_o_campeao_pela_rota_da_tela(novos) -> None:
     clientes = await novos(*_nomes())
     match_id = await ate_o_draft(clientes)

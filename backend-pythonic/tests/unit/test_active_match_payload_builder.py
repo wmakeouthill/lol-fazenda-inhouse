@@ -86,3 +86,12 @@ def test_build_game_started_event_payload_wraps_game_data() -> None:
     assert payload["status"] == "in_progress"
     assert payload["gameData"]["matchId"] == 42
     assert payload["recipients"][0] == "Blue1#BR1"
+
+
+def test_draft_completo_antes_de_comecar_ainda_e_draft() -> None:
+    match = _build_match_response().model_copy(update={
+        "status": MatchStatus.DRAFT,
+        "pick_ban_data": {"status": "draft_complete", "phase": "draft_complete"},
+    })
+
+    assert build_active_match_payload(match)["status"] == "draft"

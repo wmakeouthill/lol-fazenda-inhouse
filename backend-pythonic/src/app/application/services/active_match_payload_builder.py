@@ -124,6 +124,7 @@ def _normalize_status(value: Any) -> str:
     normalized = str(value or "").strip().lower()
     aliases = {
         "drafting": "draft",
+        "draft_complete": "draft",  # falta confirmar: o app reaberto ainda está no draft
         "game": "in_progress",
         "started": "in_progress",
         "in_game": "in_progress",
