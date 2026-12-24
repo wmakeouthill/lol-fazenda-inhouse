@@ -1,0 +1,477 @@
+"""
+Dez jogadores simulados contra o servidor real e um Postgres descartável.
+
+Critérios CA1, CA2, CA3 e CA9 a CA14 de docs/specs/matchmaking-draft-confiavel.md.
+Rodar: pytest tests/integration/test_dez_clientes.py --no-cov
+"""
+
+from __future__ import annotations
+
+import asyncio
+import importlib
+import json
+import os
+import pkgutil
+import socket
+import subprocess
+import sys
+import time
+import uuid
+from pathlib import Path
+from typing import Any
+
+import asyncpg
+import pytest
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import create_async_engine
+from tests.integration.cliente_simulado import Cliente, esperar
+
+import app.domain.entities
+from app.infrastructure.database.base import Base
+
+BACKEND = Path(__file__).resolve().parents[2]
+PG = {"host": "127.0.0.1", "port": 55439, "user": "postgres", "password": "teste",
+      "database": "lol_teste"}
+T_ACEITE = 10
+T_DRAFT = 8
+EVENTOS_DE_ESTADO = ("draft_draft_started", "draft_draft_action", "draft_draft_completed")
+
+# Índices únicos que só existem nas migrações 20260128_001 a 004.
+INDICES_DAS_MIGRACOES = (
+    "create unique index uq_idempotency_scope_key on idempotency_requests (scope, key)",
+    "create unique index uq_queue_players_active_summoner on queue_players (summoner_name)"
+    " where is_active = true",
+    "create unique index uq_match_acceptances_match_player"
+    " on match_acceptances (match_id, summoner_name)",
+    "create unique index uq_draft_actions_match_action on draft_actions (match_id, action_index)",
+)
+
+for _modulo in pkgutil.iter_modules(app.domain.entities.__path__):
+    importlib.import_module(f"app.domain.entities.{_modulo.name}")
+
+
+# --- infraestrutura -------------------------------------------------------------------
+
+
+def _porta_livre() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def _porta_aberta(porta: int) -> bool:
+    with socket.socket() as s:
+        s.settimeout(0.3)
+        return s.connect_ex(("127.0.0.1", porta)) == 0
+
+
+@pytest.fixture(scope="session")
+def postgres() -> None:
+    if not _porta_aberta(PG["port"]):
+        subprocess.run(
+            ["docker", "compose", "-f", str(BACKEND / "docker-compose.test.yml"),
+             "up", "-d", "--wait"],
+            check=True,
+        )
+
+
+@pytest.fixture
+async def banco(postgres: None) -> None:
+    motor = create_async_engine(
+        "postgresql+asyncpg://{user}:{password}@{host}:{port}/{database}".format(**PG)
+    )
+    async with motor.begin() as conexao:
+        await conexao.execute(text("drop schema public cascade"))
+        await conexao.execute(text("create schema public"))
+        await conexao.run_sync(Base.metadata.create_all)
+        for indice in INDICES_DAS_MIGRACOES:
+            await conexao.execute(text(indice))
+    await motor.dispose()
+
+
+class Servidor:
+    def __init__(self, pasta: Path, nome: str = "servidor", **env: str):
+        self.porta = _porta_livre()
+        self.porta_grpc = _porta_livre()
+        self.pasta = pasta
+        self.log = pasta / f"{nome}.log"
+        self.extra = env
+        self.processo: subprocess.Popen | None = None
+
+    def disparar(self) -> subprocess.Popen:
+        ambiente = {
+            **os.environ,
+            "PYTHONPATH": str(BACKEND / "src"),
+            "PYTHONUTF8": "1",
+            "ENVIRONMENT": "test",
+            "SECRET_KEY": "ficticia-so-para-teste-local-0123456789",
+            "DATABASE_URL": "",
+            "POSTGRES_HOST": PG["host"],
+            "POSTGRES_PORT": str(PG["port"]),
+            "POSTGRES_USER": PG["user"],
+            "POSTGRES_PASSWORD": PG["password"],
+            "POSTGRES_DB": PG["database"],
+            "DISCORD_BOT_TOKEN": "",
+            "DISCORD_GUILD_ID": "",
+            "DISCORD_QUEUE_CHANNEL_ID": "",
+            "PORT": str(self.porta),
+            "GRPC_PORT": str(self.porta_grpc),
+            "T_ACEITE": str(T_ACEITE),
+            "T_DRAFT": str(T_DRAFT),
+            "DRAFT_ACTION_TIMEOUT_SECONDS": str(T_DRAFT),
+            "DRAFT_BOT_ACTION_DELAY_SECONDS": "2",
+            "MATCH_ACCEPTANCE_BOT_DELAY_SECONDS": "3",
+            **self.extra,
+        }
+        with self.log.open("ab") as saida:
+            # cwd = pasta temporária: nenhum .env do repositório é lido
+            self.processo = subprocess.Popen(
+                [sys.executable, str(BACKEND / "tests" / "integration" / "servidor_teste.py")],
+                cwd=self.pasta, env=ambiente, stdout=saida, stderr=subprocess.STDOUT,
+            )
+        return self.processo
+
+    async def iniciar(self) -> None:
+        self.disparar()
+        fim = time.monotonic() + 40
+        while time.monotonic() < fim:
+            assert self.processo.poll() is None, f"servidor morreu:\n{self.final_do_log()}"
+            if _porta_aberta(self.porta) and _porta_aberta(self.porta_grpc):
+                return
+            await asyncio.sleep(0.2)
+        raise AssertionError(f"servidor não subiu:\n{self.final_do_log()}")
+
+    def parar(self) -> None:
+        if self.processo and self.processo.poll() is None:
+            self.processo.kill()
+            self.processo.wait(timeout=10)
+
+    async def reiniciar(self) -> None:
+        self.parar()
+        await self.iniciar()
+
+    def final_do_log(self) -> str:
+        return "\n".join(self.log.read_text("utf-8", "replace").splitlines()[-40:])
+
+
+@pytest.fixture
+async def servidor(banco: None, tmp_path: Path):
+    s = Servidor(tmp_path)
+    await s.iniciar()
+    yield s
+    s.parar()
+
+
+@pytest.fixture
+async def novos(servidor: Servidor):
+    """Fábrica de clientes conectados; fecha todos no fim."""
+    criados: list[Cliente] = []
+
+    async def criar(*nomes: str) -> list[Cliente]:
+        lote = [Cliente(n, servidor.porta, servidor.porta_grpc) for n in nomes]
+        criados.extend(lote)
+        await asyncio.gather(*[c.conectar() for c in lote])
+        return lote
+
+    yield criar
+    await asyncio.gather(*[c.fechar() for c in criados], return_exceptions=True)
+
+
+def _nomes(quantos: int = 10) -> list[str]:
+    marca = uuid.uuid4().hex[:4]
+    return [f"Jog{marca}n{i}#BR1" for i in range(quantos)]
+
+
+# --- passos ---------------------------------------------------------------------------
+
+
+async def consultar(sql: str, *argumentos: Any) -> list[asyncpg.Record]:
+    conexao = await asyncpg.connect(**PG)
+    try:
+        return await conexao.fetch(sql, *argumentos)
+    finally:
+        await conexao.close()
+
+
+async def partida_no_banco(match_id: int) -> tuple[str, dict[str, Any]]:
+    linha = (await consultar(
+        "select status, pick_ban_data from custom_matches where id = $1", match_id
+    ))[0]
+    dados = linha["pick_ban_data"]
+    return linha["status"], json.loads(dados) if isinstance(dados, str) else dados
+
+
+async def entrar_na_fila(clientes: list[Cliente]) -> None:
+    await asyncio.gather(*[c.entrar_na_fila() for c in clientes])
+
+
+async def partida_encontrada(clientes: list[Cliente], anterior: int = 0) -> int:
+    def avisados() -> list[Cliente]:
+        return [
+            c for c in clientes
+            if any(p.get("matchId", 0) > anterior for p in c.recebidos("match_found"))
+        ]
+
+    assert await esperar(lambda: len(avisados()) == len(clientes), 20), (
+        f"match_found chegou a {len(avisados())} de {len(clientes)}"
+    )
+    ids = {
+        p["matchId"]
+        for c in clientes
+        for p in c.recebidos("match_found")
+        if p["matchId"] > anterior
+    }
+    assert len(ids) == 1, f"mais de uma partida para os mesmos jogadores: {ids}"
+    return ids.pop()
+
+
+async def aceitar_todos(clientes: list[Cliente], match_id: int) -> None:
+    respostas = await asyncio.gather(*[c.aceitar(match_id) for c in clientes])
+    recusados = {
+        c.nome: f"{r.status_code} {r.text[:120]}"
+        for c, r in zip(clientes, respostas, strict=True) if r.status_code != 200
+    }
+    assert not recusados, f"aceite recusado: {recusados}"
+
+
+async def ate_o_draft(clientes: list[Cliente]) -> int:
+    await entrar_na_fila(clientes)
+    match_id = await partida_encontrada(clientes)
+    await aceitar_todos(clientes, match_id)
+    assert await esperar(
+        lambda: all(c.recebidos("draft_draft_started", match_id) for c in clientes), 15
+    ), "draft_started não chegou aos 10"
+    return match_id
+
+
+async def no_indice(match_id: int, indice: int, limite: float = T_DRAFT + 6) -> dict[str, Any]:
+    fim = time.monotonic() + limite
+    while True:
+        _, dados = await partida_no_banco(match_id)
+        if dados.get("currentIndex", 0) >= indice:
+            return dados
+        assert time.monotonic() < fim, f"draft parou na ação {dados.get('currentIndex')}"
+        await asyncio.sleep(0.05)
+
+
+def campeao_livre(dados: dict[str, Any], a_partir_de: int = 1) -> int:
+    usados = {a.get("championId") for a in dados["actions"]}
+    return next(i for i in range(a_partir_de, 171) if i not in usados)
+
+
+async def jogar(
+    clientes: list[Cliente], match_id: int, inicio: int = 0, fim: int = 20,
+    todos_clicam: bool = False,
+) -> dict[int, tuple[str, int]]:
+    """Executa as ações [inicio, fim) e devolve o que cada jogador da vez escolheu."""
+    escolhas: dict[int, tuple[str, int]] = {}
+    for indice in range(inicio, fim):
+        dados = await no_indice(match_id, indice)
+        assert dados["currentIndex"] == indice, f"ação {indice} foi feita sem o jogador"
+        da_vez = next(c for c in clientes if c.nome == dados["currentPlayer"])
+        tipo = dados["actions"][indice]["type"]
+        campeao = campeao_livre(dados)
+        quem = clientes if todos_clicam else [da_vez]
+        outros = iter(range(campeao + 1, 171))
+        respostas = await asyncio.gather(*[
+            c.agir(match_id, indice, tipo,
+                   campeao if c is da_vez else campeao_livre(dados, next(outros)))
+            for c in quem
+        ])
+        for c, r in zip(quem, respostas, strict=True):
+            esperado = 200 if c is da_vez else 400
+            assert r.status_code == esperado, (
+                f"ação {indice}, {c.nome} (vez de {da_vez.nome}): {r.status_code} {r.text[:150]}"
+            )
+        escolhas[indice] = (da_vez.nome, campeao)
+    return escolhas
+
+
+def acoes(dados: dict[str, Any]) -> list[tuple[int, str, int | None]]:
+    return [(a["index"], a["byPlayer"], a.get("championId")) for a in dados["actions"]]
+
+
+def tela(cliente: Cliente, match_id: int) -> dict[str, Any]:
+    """Último estado do draft que o jogador recebeu, pela maior version."""
+    estados = [p for t, p in cliente.eventos
+               if t in EVENTOS_DE_ESTADO and p.get("matchId") == match_id]
+    return max(estados, key=lambda p: (p.get("version") or 0, p.get("currentIndex") or 0))
+
+
+def conferir_versoes(cliente: Cliente, match_id: int) -> None:
+    """RF3: todo evento leva matchId, version e actionIndex, e a version só cresce."""
+    anterior = 0
+    for tipo, p in cliente.eventos:
+        if tipo not in (*EVENTOS_DE_ESTADO, "draft_timer") or p.get("matchId") != match_id:
+            continue
+        assert isinstance(p.get("version"), int), f"{tipo} sem version"
+        assert "actionIndex" in p, f"{tipo} sem actionIndex"
+        if tipo in EVENTOS_DE_ESTADO:
+            assert p["version"] > anterior, f"{tipo} com version {p['version']} <= {anterior}"
+            anterior = p["version"]
+
+
+# --- critérios de aceite --------------------------------------------------------------
+
+
+async def test_ca1_dez_na_fila_formam_uma_partida(novos) -> None:
+    clientes = await novos(*_nomes())
+    await entrar_na_fila(clientes)
+    match_id = await partida_encontrada(clientes)
+    await asyncio.sleep(6)  # mais um ciclo do orquestrador
+    assert [m["id"] for m in await consultar("select id from custom_matches")] == [match_id]
+
+
+async def test_ca2_todos_clicam_e_so_o_da_vez_vale(novos) -> None:
+    clientes = await novos(*_nomes())
+    match_id = await ate_o_draft(clientes)
+    escolhas = await jogar(clientes, match_id, todos_clicam=True)
+
+    _, dados = await partida_no_banco(match_id)
+    assert {i: (quem, campeao) for i, quem, campeao in acoes(dados)} == escolhas
+    assert await esperar(
+        lambda: all(c.recebidos("draft_draft_completed", match_id) for c in clientes), 8
+    ), "draft_completed não chegou aos 10"
+    for c in clientes:
+        assert acoes(tela(c, match_id)) == acoes(dados), f"tela de {c.nome} diverge do banco"
+        conferir_versoes(c, match_id)
+
+
+async def test_ca3_segundo_processo_se_recusa_a_subir(servidor: Servidor, novos) -> None:
+    segundo = Servidor(servidor.pasta, "segundo")
+    processo = segundo.disparar()
+    try:
+        fim = time.monotonic() + 30
+        while processo.poll() is None and time.monotonic() < fim:
+            await asyncio.sleep(0.2)
+        assert processo.poll() not in (None, 0), "o segundo processo continuou no ar"
+        assert "outro processo" in segundo.log.read_text("utf-8", "replace")
+    finally:
+        segundo.parar()
+    # o primeiro segue formando uma única partida
+    clientes = await novos(*_nomes())
+    await entrar_na_fila(clientes)
+    await partida_encontrada(clientes)
+
+
+async def test_ca9_clique_junto_com_o_tempo_grava_uma_so(novos) -> None:
+    clientes = await novos(*_nomes())
+    match_id = await ate_o_draft(clientes)
+    # o servidor dispara a escolha automática quando o tempo inteiro chega a zero (~T-1)
+    for indice, folga in enumerate((-1.10, -1.04, -1.00, -0.97, -0.94, -0.90)):
+        dados = await no_indice(match_id, indice)
+        da_vez = next(c for c in clientes if c.nome == dados["currentPlayer"])
+        tipo = dados["actions"][indice]["type"]
+        campeao = campeao_livre(dados)
+        prazo = dados["lastActionStartMs"] / 1000 + T_DRAFT + folga
+        await asyncio.sleep(max(0, prazo - time.time()))
+        resposta = await da_vez.agir(match_id, indice, tipo, campeao)
+
+        dados = await no_indice(match_id, indice + 1)
+        gravada = dados["actions"][indice]
+        assert dados["currentIndex"] == indice + 1, "a ação seguinte foi consumida"
+        assert dados["actions"][indice + 1].get("championId") is None
+        assert gravada["byPlayer"] == da_vez.nome
+        assert resposta.status_code in (200, 400), resposta.text
+        assert (gravada["championId"] == campeao) == (resposta.status_code == 200), (
+            f"ação {indice}: resposta {resposta.status_code} e gravado {gravada['championId']}"
+        )
+
+
+async def test_ca10_um_nao_aceita_e_nove_voltam_a_fila(novos) -> None:
+    clientes = await novos(*_nomes())
+    await entrar_na_fila(clientes)
+    match_id = await partida_encontrada(clientes)
+    await aceitar_todos(clientes[:9], match_id)
+    assert await esperar(
+        lambda: all(c.recebidos("match_cancelled", match_id) for c in clientes), T_ACEITE + 8
+    ), f"match_cancelled chegou a {sum(bool(c.recebidos('match_cancelled')) for c in clientes)}"
+
+    fila = await consultar(
+        "select summoner_name, custom_session_id from queue_players where is_active"
+    )
+    assert {(f["summoner_name"], f["custom_session_id"]) for f in fila} == {
+        (c.nome, c.sid) for c in clientes[:9]
+    }
+
+    (novato,) = await novos(*_nomes(1))
+    await novato.entrar_na_fila()
+    segunda = [*clientes[:9], novato]
+    match_id_2 = await partida_encontrada(segunda, anterior=match_id)
+    await aceitar_todos(segunda, match_id_2)
+    assert await esperar(
+        lambda: all(c.recebidos("draft_draft_started", match_id_2) for c in segunda), 15
+    )
+
+
+async def test_ca11_ultimo_pick_por_tempo_avisa_os_10(novos) -> None:
+    clientes = await novos(*_nomes())
+    match_id = await ate_o_draft(clientes)
+    await jogar(clientes, match_id, fim=19)
+    assert await esperar(
+        lambda: all(c.recebidos("draft_draft_completed", match_id) for c in clientes),
+        T_DRAFT + 6,
+    ), (
+        "draft_completed chegou a "
+        f"{sum(bool(c.recebidos('draft_draft_completed')) for c in clientes)} de 10"
+    )
+    _, dados = await partida_no_banco(match_id)
+    assert dados["actions"][19]["championId"]
+    assert dados["actions"][19].get("automatic") is True
+    assert not any(a.get("automatic") for a in dados["actions"][:19])
+
+
+async def test_ca12_dez_confirmam_juntos(novos) -> None:
+    clientes = await novos(*_nomes())
+    match_id = await ate_o_draft(clientes)
+    await jogar(clientes, match_id)
+
+    respostas = await asyncio.gather(*[c.confirmar(match_id) for c in clientes])
+    assert [r.status_code for r in respostas] == [200] * 10, [r.text[:120] for r in respostas
+                                                              if r.status_code != 200]
+    situacao, dados = await partida_no_banco(match_id)
+    assert sorted(dados["confirmations"]) == sorted(c.nome for c in clientes)
+    assert situacao == "in_progress"
+    assert await esperar(
+        lambda: all(c.recebidos("game_started", match_id) for c in clientes), 8
+    )
+    await asyncio.sleep(2)
+    assert [len(c.recebidos("game_started", match_id)) for c in clientes] == [1] * 10
+
+
+async def test_ca13_reinicio_no_meio_do_draft(servidor: Servidor, novos) -> None:
+    clientes = await novos(*_nomes())
+    match_id = await ate_o_draft(clientes)
+    await jogar(clientes, match_id, fim=7)
+
+    await servidor.reiniciar()
+    await asyncio.gather(*[c.conectar() for c in clientes])
+    # duas ações vencem sozinhas depois do reinício; o resto é clicado
+    dados = await no_indice(match_id, 9, limite=2 * T_DRAFT + 8)
+    assert dados["currentIndex"] == 9
+    await jogar(clientes, match_id, inicio=9)
+
+    _, dados = await partida_no_banco(match_id)
+    campeoes = [a["championId"] for a in dados["actions"]]
+    assert all(campeoes) and len(set(campeoes)) == 20, campeoes
+    assert await esperar(
+        lambda: all(c.recebidos("draft_draft_completed", match_id) for c in clientes), 8
+    )
+
+
+async def test_ca14_caio_tem_o_tempo_inteiro(novos) -> None:
+    clientes = await novos("Caio#BR1", *_nomes(9))
+    match_id = await ate_o_draft(clientes)
+    _, dados = await partida_no_banco(match_id)
+    indice = next(a["index"] for a in dados["actions"] if a["byPlayer"] == "Caio#BR1")
+    await jogar(clientes, match_id, fim=indice)
+
+    await no_indice(match_id, indice)
+    await asyncio.sleep(T_DRAFT - 3)
+    _, dados = await partida_no_banco(match_id)
+    assert dados["currentIndex"] == indice, "o servidor escolheu pelo Caio antes do tempo"
+    resposta = await clientes[0].agir(
+        match_id, indice, dados["actions"][indice]["type"], campeao_livre(dados)
+    )
+    assert resposta.status_code == 200, resposta.text
+

@@ -1,0 +1,21 @@
+# Postgres descartável do teste de 10 clientes (tests/integration). Dados em memória.
+# Sobe: docker compose -f docker-compose.test.yml up -d --wait
+# Derruba: docker compose -f docker-compose.test.yml down
+name: lol-inhouse-test
+
+services:
+  postgres-test:
+    image: postgres:16-alpine
+    ports:
+      - "127.0.0.1:55439:5432"
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: teste
+      POSTGRES_DB: lol_teste
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d lol_teste"]
+      interval: 1s
+      timeout: 3s
+      retries: 30
