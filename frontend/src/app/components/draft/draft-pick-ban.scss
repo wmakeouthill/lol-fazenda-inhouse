@@ -320,7 +320,7 @@ $dark-panel: #1a1a2e;
   flex-wrap: wrap;
   flex: 1;
   justify-content: space-evenly;
-  align-items: center;
+  align-items: flex-start; // o ban com aviso não desalinha os outros
   padding: 0 8px;
 }
 
@@ -1158,4 +1158,11 @@ $dark-panel: #1a1a2e;
   display: block;
   font-size: 0.7rem;
   color: #f0c75e;
+}
+
+// no ban a vaga é estreita: o aviso vai menor, para não encostar no vizinho
+.banned-champion .auto-choice {
+  font-size: $base-font-size;
+  line-height: 1.6;
+  text-align: center;
 }

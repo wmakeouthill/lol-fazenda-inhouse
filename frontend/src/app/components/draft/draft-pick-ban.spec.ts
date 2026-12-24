@@ -285,6 +285,18 @@ describe('Draft: estado vindo do servidor', () => {
     expect(header()).not.toContain('⏱');
   });
 
+  it('E62: fechar no X a edição volta para a confirmação sem trocar o pick', async () => {
+    await create(0, serverState(20));
+    component.onConfirmationModalEditPick({ playerId: NAMES[0], phaseIndex: 10 });
+    settle();
+    fixture.nativeElement.querySelector('app-draft-champion-modal .modal-close-btn').click();
+    settle();
+    expect(component.isEditingMode()).toBeFalse();
+    expect(component.showChampionModal()).toBeFalse();
+    expect(component.showConfirmationModal()).toBeTrue();
+    http.expectNone((r) => r.url.endsWith('/draft/7/changePick'));
+  });
+
   it('E60: "Ir para Confirmação" só aparece depois do último pick', async () => {
     await create(0, serverState(19));
     expect(fixture.nativeElement.textContent).not.toContain('Ir para Confirmação');

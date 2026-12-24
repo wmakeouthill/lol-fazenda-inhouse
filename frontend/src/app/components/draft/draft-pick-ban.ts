@@ -1861,6 +1861,17 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
     this.cdr.markForCheck();
   }
 
+  /** Fechar a escolha sem escolher: na edição, volta à confirmação com o pick como estava. */
+  onChampionModalClose(): void {
+    this.showChampionModal.set(false);
+    // com a troca em andamento o modal também fecha; aí quem volta é o updatePlayerPick
+    if (!this.isEditingMode() || this.isActionInProgress) return;
+    this.isEditingMode.set(false);
+    this.currentEditingPlayer.set(null);
+    this.showConfirmationModal.set(true);
+    this.cdr.markForCheck();
+  }
+
   onConfirmationModalCancel(): void {
     logDraft('🎯 [onConfirmationModalCancel] === CANCELANDO PARTIDA ===');
     saveLogToRoot(`❌ [onConfirmationModalCancel] Jogador cancelando partida`);

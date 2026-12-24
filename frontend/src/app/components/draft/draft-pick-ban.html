@@ -240,7 +240,7 @@
   <!-- Modals -->
   <app-draft-champion-modal [session]="session()" [currentPlayer]="currentPlayer()" [isVisible]="showChampionModal()"
     [isEditingMode]="isEditingMode()" [editingPhaseIndex]="currentEditingPlayer()?.phaseIndex ?? null"
-    [timeRemaining]="timeRemaining()" (onClose)="showChampionModal.set(false)"
+    [timeRemaining]="timeRemaining()" (onClose)="onChampionModalClose()"
     (onanySelected)="onanySelected($event)">
   </app-draft-champion-modal>
 
