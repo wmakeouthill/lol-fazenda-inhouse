@@ -171,3 +171,12 @@ test("troca de conta durante a reconexão abre o canal da conta nova", async () 
   await manager.restoreStream();
   assert.deepStrictEqual(abertas, ["Smurf#BR1"]);
 });
+
+test("um tratamento preso no LoL não segura os eventos seguintes", async () => {
+  let chamadas = 0;
+  const lcu = () =>
+    chamadas++ === 0 ? new Promise(() => {}) : Promise.resolve({ gameName: "Eu", tagLine: "BR1" });
+  const app = carregar({ lcu, grpc: { streamState: null } });
+  app.contexto.setTimeout = (fn) => globalThis.setTimeout(fn, 10);
+  assert.deepStrictEqual(await entregar(app), emOrdem.slice(1));
+});

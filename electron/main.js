@@ -1242,7 +1242,13 @@ function dispatchGrpcGatewayEvent(event) {
 
   // um de cada vez, na ordem em que chegaram: a tela não recebe o velho depois do novo
   gatewayEventChain = gatewayEventChain
-    .then(() => (handler ? handler(json) : sendToRenderer("gateway:event", json, null)))
+    .then(() => {
+      // com prazo: uma chamada presa ao LoL não pode segurar o resto da fila
+      let timer;
+      const giveUp = new Promise((resolve) => (timer = setTimeout(resolve, 5000)));
+      const handled = handler ? handler(json) : sendToRenderer("gateway:event", json, null);
+      return Promise.race([handled, giveUp]).finally(() => clearTimeout(timer));
+    })
     .catch((error) => safeLog("[electron] Falha ao tratar evento:", mappedType, error));
   return gatewayEventChain;
 }
