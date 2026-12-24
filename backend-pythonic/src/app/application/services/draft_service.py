@@ -621,10 +621,14 @@ class DraftService:
             # Busca ação do jogador
             async with AsyncSessionLocal() as session:
                 persistence_service = DraftPersistenceService(session)
-                pick_ban_data = await persistence_service.get_pick_ban_data(match_id)
+                # linha travada até o commit: não apaga uma confirmação feita junto
+                locked = await persistence_service.lock_match(match_id)
                 
-                if not pick_ban_data:
+                if not locked or not locked[1]:
                     raise DraftNotFoundError(match_id)
+                match_status, pick_ban_data = locked
+                if match_status != MatchStatus.DRAFT.value:
+                    raise InvalidDraftActionError("A partida já começou: não dá para editar")
                 
                 # Encontra ação do jogador
                 actions = pick_ban_data.get("actions", [])

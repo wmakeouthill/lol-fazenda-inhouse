@@ -9,6 +9,7 @@ import logging
 import math
 from dataclasses import asdict, is_dataclass
 
+from fastapi.encoders import jsonable_encoder
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, status
 from pydantic import BaseModel, Field
 from sqlalchemy import cast, func, or_, select, String
@@ -755,26 +756,6 @@ async def confirm_final_draft(
     
     Quando todos os 10 jogadores confirmarem, a partida transiciona para IN_PROGRESS.
     """
-    # #region agent log
-    try:
-        import json, time as _time
-        with open(r"d:\lol-fazenda-inhouse\.cursor\debug.log", "a", encoding="utf-8") as _f:
-            _f.write(json.dumps({
-                "sessionId": "debug-session",
-                "runId": "pre-fix",
-                "hypothesisId": "H1",
-                "location": "match_router.confirm_final_draft:503",
-                "message": "confirm_final_draft called",
-                "data": {
-                    "matchId": match_id,
-                    "playerId": payload.playerId,
-                    "hasIdempotencyKey": bool(idempotency_key),
-                },
-                "timestamp": int(_time.time() * 1000),
-            }) + "\n")
-    except Exception:
-        pass
-    # #endregion agent log
 
     # Fluxo sem Idempotency-Key (compatibilidade)
     if not idempotency_key:
@@ -833,25 +814,6 @@ async def confirm_final_draft(
             match_id,
             payload.playerId,
         )
-        # #region agent log
-        try:
-            import json, time as _time
-            with open(r"d:\lol-fazenda-inhouse\.cursor\debug.log", "a", encoding="utf-8") as _f:
-                _f.write(json.dumps({
-                    "sessionId": "debug-session",
-                    "runId": "pre-fix",
-                    "hypothesisId": "H2",
-                    "location": "match_router.confirm_final_draft:520",
-                    "message": "idempotency replay",
-                    "data": {
-                        "matchId": match_id,
-                        "playerId": payload.playerId,
-                    },
-                    "timestamp": int(_time.time() * 1000),
-                }) + "\n")
-        except Exception:
-            pass
-        # #endregion agent log
         if idempotency_result.response_status is not None:
             response.status_code = idempotency_result.response_status
         return idempotency_result.response_body
@@ -881,28 +843,7 @@ async def confirm_final_draft(
             else "Confirmado! Aguardando outros jogadores..."
         ),
     }
-    # #region agent log
-    try:
-        import json, time as _time
-        with open(r"d:\lol-fazenda-inhouse\.cursor\debug.log", "a", encoding="utf-8") as _f:
-            _f.write(json.dumps({
-                "sessionId": "debug-session",
-                "runId": "pre-fix",
-                "hypothesisId": "H3",
-                "location": "match_router.confirm_final_draft:536",
-                "message": "confirm_final_draft result",
-                "data": {
-                    "matchId": match_id,
-                    "playerId": payload.playerId,
-                    "confirmedCount": result.confirmed_count,
-                    "totalPlayers": result.total_players,
-                    "allConfirmed": result.all_confirmed,
-                },
-                "timestamp": int(_time.time() * 1000),
-            }) + "\n")
-    except Exception:
-        pass
-    # #endregion agent log
+    response_body = jsonable_encoder(response_body)
 
     await idempotency_service.complete(
         idempotency_result.request,

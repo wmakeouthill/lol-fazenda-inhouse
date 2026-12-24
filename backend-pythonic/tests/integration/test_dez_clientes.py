@@ -27,6 +27,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from tests.integration.cliente_simulado import Cliente, esperar
 
+import app.application.services.draft_confirmation_service as modulo_da_confirmacao
 import app.application.services.draft_service as modulo_do_draft
 import app.domain.entities
 from app.application.services.draft_persistence_service import DraftPersistenceService
@@ -521,6 +522,11 @@ async def test_ca12_dez_confirmam_juntos(novos) -> None:
     )
     await asyncio.sleep(2)
     assert [len(c.recebidos("game_started", match_id)) for c in clientes] == [1] * 10
+    for c in clientes:
+        avisos = c.recebidos("draft_confirmation_update", match_id) + c.recebidos(
+            "game_started", match_id
+        )
+        assert all(isinstance(a.get("version"), int) for a in avisos), avisos
 
 
 async def test_ca13_reinicio_no_meio_do_draft(servidor: Servidor, novos) -> None:
@@ -595,6 +601,7 @@ async def servico(banco: None, monkeypatch: pytest.MonkeyPatch):
     motor = create_async_engine(URL_DO_BANCO)
     sessoes = async_sessionmaker(motor, expire_on_commit=False)
     monkeypatch.setattr(modulo_do_draft, "AsyncSessionLocal", sessoes)
+    monkeypatch.setattr(modulo_da_confirmacao, "AsyncSessionLocal", sessoes)
     azul = ["Ana#123", "Ana#BR1", "Edu#BR1", "Gil#BR1", "Ivo#BR1"]
     vermelho = [f"Ver{i}#BR1" for i in range(5)]
     async with sessoes() as sessao:
@@ -689,3 +696,38 @@ async def test_escolha_automatica_que_falha_tenta_de_novo(servico, monkeypatch) 
     assert falhas
     _, dados = await partida_no_banco(match_id)
     assert dados["currentIndex"] == 1, "a memória avançou sem o banco"
+
+
+async def test_editar_o_pick_nao_apaga_confirmacao(servico, monkeypatch) -> None:
+    draft, match_id, dados = servico
+    for acao in dados["actions"]:
+        await draft.process_action(
+            match_id, acao["byPlayer"], DraftActionType(acao["type"]), acao["index"] + 1,
+            action_index=acao["index"], _bypass_session_check=True,
+        )
+
+    async def sem_checar(*_args, **_kwargs) -> None:
+        return None
+
+    confirmacao = modulo_da_confirmacao.DraftConfirmationService()
+    monkeypatch.setattr(confirmacao, "_ensure_confirmation_session_owner", lambda *_: None)
+    monkeypatch.setattr(draft, "_ensure_player_session_owner", sem_checar)
+    gravar = DraftPersistenceService._update_pick_ban_data
+
+    async def gravar_devagar(self, partida, novo):
+        if "confirmations" not in novo and any(
+            a.get("championName") == "Novo" for a in novo["actions"]
+        ):
+            await asyncio.sleep(0.5)  # a confirmação chega no meio da edição
+        await gravar(self, partida, novo)
+
+    monkeypatch.setattr(DraftPersistenceService, "_update_pick_ban_data", gravar_devagar)
+    quem_escolheu = next(a["byPlayer"] for a in dados["actions"] if a["type"] == "pick")
+    edicao = asyncio.create_task(draft.change_pick(match_id, quem_escolheu, 99, "Novo"))
+    await asyncio.sleep(0.2)
+    await confirmacao.confirm(match_id, "Ver1#BR1")
+    await edicao
+
+    _, depois = await partida_no_banco(match_id)
+    assert depois["confirmations"] == ["Ver1#BR1"]
+    assert any(a["championName"] == "Novo" for a in depois["actions"])

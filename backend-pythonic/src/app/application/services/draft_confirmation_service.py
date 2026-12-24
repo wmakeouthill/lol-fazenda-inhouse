@@ -4,9 +4,7 @@ Draft Confirmation Service
 Servico para gerenciar confirmacoes do draft final.
 """
 
-import json
 import logging
-import time
 import asyncio
 from copy import deepcopy
 from dataclasses import dataclass
@@ -94,19 +92,13 @@ class DraftConfirmationService:
         Raises:
             MatchNotFoundError: Partida nao encontrada
         """
-        self._write_debug_log(
-            "H1",
-            "draft_confirmation_service.confirm",
-            "confirm called",
-            {
-                "matchId": match_id,
-                "summonerName": summoner_name,
-            },
-        )
 
         async with AsyncSessionLocal() as session:
             persistence_service = DraftPersistenceService(session)
-            pick_ban_data = await persistence_service.get_pick_ban_data(match_id)
+            # linha travada até o commit: 10 cliques juntos não se sobrescrevem
+            pick_ban_data = await persistence_service.get_pick_ban_data(
+                match_id, for_update=True
+            )
 
             if not pick_ban_data:
                 raise MatchNotFoundError(match_id)
@@ -143,17 +135,6 @@ class DraftConfirmationService:
 
             await persistence_service._update_pick_ban_data(match_id, pick_ban_data)
 
-        self._write_debug_log(
-            "H1",
-            "draft_confirmation_service.confirm",
-            "confirm updated pick_ban_data",
-            {
-                "matchId": match_id,
-                "summonerName": summoner_name,
-                "confirmedCount": confirmed_count,
-                "allConfirmed": pick_ban_data["allConfirmed"],
-            },
-        )
 
         await self._broadcast_confirmation_update(match_id, pick_ban_data)
 
@@ -283,15 +264,6 @@ class DraftConfirmationService:
                     ) or deepcopy(pick_ban_data)
                     match = await match_service.get_by_id(match_id)
 
-                    self._write_debug_log(
-                        "H2",
-                        "draft_confirmation_service._transition_to_in_progress",
-                        "before start_game",
-                        {
-                            "matchId": match_id,
-                            "currentStatus": getattr(match, "status", None),
-                        },
-                    )
 
                     match_status = self._normalize_match_status(match.status)
                     pick_ban_status = self._normalize_pick_ban_status(
@@ -313,6 +285,10 @@ class DraftConfirmationService:
 
                     await match_service.start_game(match_id)
 
+                    # relê com a linha travada para não gravar uma cópia velha
+                    current_pick_ban_data = await persistence_service.get_pick_ban_data(
+                        match_id, for_update=True
+                    ) or current_pick_ban_data
                     current_pick_ban_data["phase"] = "in_game"
                     current_pick_ban_data["status"] = "in_game"
                     await persistence_service._update_pick_ban_data(
@@ -339,12 +315,6 @@ class DraftConfirmationService:
                 match_id,
             )
 
-            self._write_debug_log(
-                "H2",
-                "draft_confirmation_service._transition_to_in_progress",
-                "after start_game and broadcast",
-                {"matchId": match_id},
-            )
 
             return game_data
         except Exception as exc:
@@ -431,6 +401,8 @@ class DraftConfirmationService:
                 "confirmedCount": confirmed_count,
                 "totalPlayers": TOTAL_PLAYERS,
                 "allConfirmed": confirmed_count >= TOTAL_PLAYERS,
+                "version": pick_ban_data.get("version", 0),
+                "actionIndex": pick_ban_data.get("currentIndex"),
                 "recipients": recipients,
             },
         )
@@ -454,10 +426,16 @@ class DraftConfirmationService:
             game_started_payload.get("status"),
         )
         game_started_payload["recipients"] = recipients
+        estado = {
+            "version": pick_ban_data.get("version", 0),
+            "actionIndex": pick_ban_data.get("currentIndex"),
+        }
+        game_started_payload.update(estado)
 
         await event_bus.publish(
             "draft.confirmed",
             {
+                **estado,
                 "match_id": match_id,
                 "matchId": match_id,
                 "gameData": game_data,
@@ -475,6 +453,7 @@ class DraftConfirmationService:
         await event_bus.publish(
             "match.started",
             {
+                **estado,
                 "match_id": match_id,
                 "matchId": match_id,
                 "gameData": game_data,
@@ -608,34 +587,3 @@ class DraftConfirmationService:
                 match.id,
                 exc_info=True,
             )
-
-    def _write_debug_log(
-        self,
-        hypothesis_id: str,
-        location: str,
-        message: str,
-        data: dict[str, Any],
-    ) -> None:
-        """Mantem a instrumentacao atual sem afetar o fluxo principal."""
-        try:
-            with open(
-                r"d:\lol-fazenda-inhouse\.cursor\debug.log",
-                "a",
-                encoding="utf-8",
-            ) as debug_file:
-                debug_file.write(
-                    json.dumps(
-                        {
-                            "sessionId": "debug-session",
-                            "runId": "pre-fix",
-                            "hypothesisId": hypothesis_id,
-                            "location": location,
-                            "message": message,
-                            "data": data,
-                            "timestamp": int(time.time() * 1000),
-                        }
-                    )
-                    + "\n"
-                )
-        except Exception:
-            pass

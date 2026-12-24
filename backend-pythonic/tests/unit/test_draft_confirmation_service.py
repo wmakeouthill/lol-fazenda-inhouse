@@ -48,7 +48,7 @@ async def test_get_pending_bot_confirmations_returns_only_unconfirmed_bots(
         confirmation_module,
         "DraftPersistenceService",
         lambda session: SimpleNamespace(
-            get_pick_ban_data=lambda match_id: _return_pick_ban_data(pick_ban_data),
+            get_pick_ban_data=lambda match_id, **_: _return_pick_ban_data(pick_ban_data),
         ),
     )
 
@@ -77,7 +77,7 @@ async def test_confirm_rejects_confirmation_before_draft_is_complete(
         confirmation_module,
         "DraftPersistenceService",
         lambda session: SimpleNamespace(
-            get_pick_ban_data=lambda match_id: _return_pick_ban_data(pick_ban_data),
+            get_pick_ban_data=lambda match_id, **_: _return_pick_ban_data(pick_ban_data),
         ),
     )
 
@@ -106,7 +106,7 @@ async def test_transition_if_ready_starts_game_when_draft_and_confirmations_are_
         confirmation_module,
         "DraftPersistenceService",
         lambda session: SimpleNamespace(
-            get_pick_ban_data=lambda match_id: _return_pick_ban_data(pick_ban_data),
+            get_pick_ban_data=lambda match_id, **_: _return_pick_ban_data(pick_ban_data),
         ),
     )
     monkeypatch.setattr(
@@ -144,7 +144,7 @@ async def test_transition_to_in_progress_uses_single_session_for_status_and_pick
         def __init__(self, session):
             assert session is shared_session
 
-        async def get_pick_ban_data(self, match_id):
+        async def get_pick_ban_data(self, match_id, *, for_update=False):
             return {
                 "status": "draft_complete",
                 "phase": "draft_complete",
