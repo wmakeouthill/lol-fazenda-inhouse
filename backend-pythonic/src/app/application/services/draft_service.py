@@ -16,6 +16,7 @@ from datetime import datetime, timezone
 from enum import Enum
 from typing import Any, Callable, Optional
 
+from app.domain.bots import is_system_bot
 from app.domain.enums.draft_action_type import DraftActionType, DraftPhase
 from app.domain.enums.lane import Lane
 from app.domain.enums.draft_action_type import TeamSide
@@ -328,7 +329,7 @@ class DraftService:
             MatchNotFoundError: partida nao encontrada
             PlayerNotInMatchError: session_id ausente ou invalido
         """
-        if self._is_bot_player(summoner_name):
+        if is_system_bot(summoner_name):
             return
 
         from app.infrastructure.repositories.match_repository_impl import (
@@ -1192,7 +1193,7 @@ class DraftService:
             )
             return
 
-        if not self._is_bot_player(current_player):
+        if not is_system_bot(current_player):
             logger.info(
                 "[Draft] Bot auto-ação ignorada: jogador humano. match_id=%s player=%s",
                 match_id,
@@ -1487,12 +1488,6 @@ class DraftService:
             return team_players[lane_index].get("summonerName")
         return None
 
-    def _is_bot_player(self, summoner_name: str) -> bool:
-        """Detecta bot pelo nome do invocador."""
-        lower_name = summoner_name.lower()
-        bot_patterns = ["bot", "ai", "computer", "test"]
-        return any(pattern in lower_name for pattern in bot_patterns)
-    
     async def _sync_unavailable_champions_from_db(self, match_id: int, draft: DraftState) -> None:
         """
         Sincroniza unavailable_champions do banco de dados.

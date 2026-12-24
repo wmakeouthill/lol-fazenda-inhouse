@@ -398,20 +398,29 @@ async def test_ca9_clique_junto_com_o_tempo_grava_uma_so(novos) -> None:
         )
 
 
+async def fila_no_banco() -> set[tuple[str, str, str, str, str]]:
+    """(nome, sessão, rota, rota reserva, estado do jogador) de quem está na fila."""
+    linhas = await consultar(
+        "select q.summoner_name, q.custom_session_id, q.primary_lane, q.secondary_lane, p.state"
+        " from queue_players q join players p on p.summoner_name = q.summoner_name"
+        " where q.is_active"
+    )
+    return {tuple(linha) for linha in linhas}
+
+
 async def test_ca10_um_nao_aceita_e_nove_voltam_a_fila(novos) -> None:
     clientes = await novos(*_nomes())
-    await entrar_na_fila(clientes)
+    await clientes[0].entrar_na_fila("mid", "top")
+    await entrar_na_fila(clientes[1:])
     match_id = await partida_encontrada(clientes)
     await aceitar_todos(clientes[:9], match_id)
     assert await esperar(
         lambda: all(c.recebidos("match_cancelled", match_id) for c in clientes), T_ACEITE + 8
     ), f"match_cancelled chegou a {sum(bool(c.recebidos('match_cancelled')) for c in clientes)}"
 
-    fila = await consultar(
-        "select summoner_name, custom_session_id from queue_players where is_active"
-    )
-    assert {(f["summoner_name"], f["custom_session_id"]) for f in fila} == {
-        (c.nome, c.sid) for c in clientes[:9]
+    assert await fila_no_banco() == {
+        (c.nome, c.sid, *(("mid", "top") if c is clientes[0] else ("fill", "fill")), "in_queue")
+        for c in clientes[:9]
     }
 
     (novato,) = await novos(*_nomes(1))
@@ -421,6 +430,47 @@ async def test_ca10_um_nao_aceita_e_nove_voltam_a_fila(novos) -> None:
     await aceitar_todos(segunda, match_id_2)
     assert await esperar(
         lambda: all(c.recebidos("draft_draft_started", match_id_2) for c in segunda), 15
+    )
+
+
+async def test_recusa_devolve_quem_aceitou_a_fila(novos) -> None:
+    clientes = await novos(*_nomes())
+    await entrar_na_fila(clientes)
+    match_id = await partida_encontrada(clientes)
+    await aceitar_todos(clientes[:3], match_id)
+    assert (await clientes[3].recusar(match_id)).status_code == 200
+
+    assert await esperar(
+        lambda: all(c.recebidos("match_cancelled", match_id) for c in clientes), 8
+    )
+    assert {(nome, sid, estado) for nome, sid, _, _, estado in await fila_no_banco()} == {
+        (c.nome, c.sid, "in_queue") for c in clientes[:3]
+    }
+
+
+async def test_fila_avisa_quem_ficou(novos) -> None:
+    clientes = await novos(*_nomes(11))
+    await entrar_na_fila(clientes[:10])
+    await clientes[10].entrar_na_fila()
+    await partida_encontrada(clientes[:10])
+    assert await esperar(
+        lambda: [p["playersInQueue"] for p in clientes[10].recebidos("queue_queue_update")][-1:]
+        == [1],
+        5,
+    ), clientes[10].recebidos("queue_queue_update")[-1:]
+
+
+async def test_reinicio_durante_o_aceite(servidor: Servidor, novos) -> None:
+    clientes = await novos(*_nomes())
+    await entrar_na_fila(clientes)
+    match_id = await partida_encontrada(clientes)
+    await aceitar_todos(clientes[:4], match_id)
+
+    await servidor.reiniciar()
+    await asyncio.gather(*[c.conectar() for c in clientes])
+    await aceitar_todos(clientes[4:], match_id)
+    assert await esperar(
+        lambda: all(c.recebidos("draft_draft_started", match_id) for c in clientes), 15
     )
 
 

@@ -12,6 +12,7 @@ from copy import deepcopy
 from dataclasses import dataclass
 from typing import Any, Optional
 
+from app.domain.bots import is_system_bot
 from app.application.services.active_match_payload_builder import (
     build_active_match_payload,
     build_game_started_event_payload,
@@ -180,7 +181,7 @@ class DraftConfirmationService:
                 raise PlayerNotInMatchError(summoner_name, match_id)
             return
 
-        if not self._is_bot_player(summoner_name):
+        if not is_system_bot(summoner_name):
             raise PlayerNotInMatchError(summoner_name, match_id)
 
     async def get_status(self, match_id: int) -> ConfirmationStatus:
@@ -258,7 +259,7 @@ class DraftConfirmationService:
         return [
             player_name
             for player_name in recipients
-            if self._is_bot_player(player_name)
+            if is_system_bot(player_name)
             and player_name.strip().lower() not in confirmations
         ]
 
@@ -586,15 +587,6 @@ class DraftConfirmationService:
             SQLAlchemyMatchRepository(session),
             SQLAlchemyPlayerRepository(session),
         )
-
-    def _is_bot_player(self, summoner_name: str) -> bool:
-        """Detecta bots usando os mesmos padroes do restante do runtime."""
-        normalized_name = str(summoner_name or "").strip().lower()
-        if not normalized_name:
-            return False
-
-        bot_patterns = ["bot", "ai", "computer", "test"]
-        return any(pattern in normalized_name for pattern in bot_patterns)
 
     async def _start_monitoring(self, match: MatchResponse) -> None:
         """Inicia monitoramento local sem bloquear a transicao principal."""

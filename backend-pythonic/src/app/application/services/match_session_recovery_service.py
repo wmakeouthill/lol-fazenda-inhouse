@@ -54,6 +54,11 @@ class MatchSessionRecoveryService:
                 player_statuses=acceptance_statuses,
                 started_at=self._resolve_acceptance_started_at(match),
                 timeout_seconds=self._resolve_acceptance_timeout_seconds(match),
+                player_session_ids={
+                    entry["summonerName"]: entry["customSessionId"]
+                    for entry in match.participants_data or []
+                    if entry.get("customSessionId")
+                },
             )
             restored_matches.append(
                 {

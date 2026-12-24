@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Optional, Any, cast
 
+from app.domain.bots import is_system_bot
 from app.domain.enums.lane import Lane
 from app.domain.enums.match_status import MatchStatus
 from app.domain.exceptions import (
@@ -90,6 +91,7 @@ class MatchAcceptanceService:
         self._timeout_seconds = timeout_seconds
         self._auto_accept_bots = auto_accept_bots
         self._active_timers: dict[int, asyncio.Task] = {}
+        self._background_tasks: set[asyncio.Task] = set()
         self._lock = asyncio.Lock()
 
     @property
@@ -154,6 +156,7 @@ class MatchAcceptanceService:
         player_statuses: Optional[dict[str, Optional[bool]]] = None,
         started_at: Optional[datetime] = None,
         timeout_seconds: Optional[int] = None,
+        player_session_ids: Optional[dict[str, str]] = None,
     ) -> str:
         """
         Reconstroi sessao de aceitacao em memoria a partir do estado persistido.
@@ -170,15 +173,14 @@ class MatchAcceptanceService:
         declined_by: Optional[str] = None
 
         async with self._lock:
-            existing_timer = self._active_timers.pop(match_id, None)
-            if existing_timer:
-                existing_timer.cancel()
+            self._stop_timer(match_id)
 
             await state_manager.remove_acceptance(match_id)
             state = await state_manager.create_acceptance(
                 match_id=match_id,
                 player_names=player_names,
                 timeout_seconds=timeout,
+                player_session_ids=player_session_ids,
             )
             state.started_at = normalized_started_at
 
@@ -234,25 +236,6 @@ class MatchAcceptanceService:
         Returns:
             Resultado da aceitação
         """
-        # #region agent log
-        try:
-            import json, time as _time
-            with open(r"d:\lol-fazenda-inhouse\.cursor\debug.log", "a", encoding="utf-8") as _f:
-                _f.write(json.dumps({
-                    "sessionId": "debug-session",
-                    "runId": "pre-fix",
-                    "hypothesisId": "A1",
-                    "location": "match_acceptance_service.accept:155",
-                    "message": "accept called",
-                    "data": {
-                        "matchId": match_id,
-                        "summonerName": summoner_name,
-                    },
-                    "timestamp": int(_time.time() * 1000),
-                }) + "\n")
-        except Exception:
-            pass
-        # #endregion agent log
 
         async with self._lock:
             state = await state_manager.get_acceptance_state(match_id)
@@ -310,29 +293,6 @@ class MatchAcceptanceService:
                 any_declined=state.any_declined,
             )
 
-            # #region agent log
-            try:
-                import json, time as _time
-                with open(r"d:\lol-fazenda-inhouse\.cursor\debug.log", "a", encoding="utf-8") as _f:
-                    _f.write(json.dumps({
-                        "sessionId": "debug-session",
-                        "runId": "pre-fix",
-                        "hypothesisId": "A2",
-                        "location": "match_acceptance_service.accept:193",
-                        "message": "accept state after update",
-                        "data": {
-                            "matchId": match_id,
-                            "summonerName": summoner_name,
-                            "acceptedCount": accepted_count,
-                            "totalCount": total_count,
-                            "allAccepted": state.all_accepted,
-                            "pendingPlayers": pending,
-                        },
-                        "timestamp": int(_time.time() * 1000),
-                    }) + "\n")
-            except Exception:
-                pass
-            # #endregion agent log
             
             # CRÍTICO: Notifica atualização de aceitação IMEDIATAMENTE (em tempo real)
             # Isso garante que cada aceitação seja propagada individualmente
@@ -354,8 +314,10 @@ class MatchAcceptanceService:
             if state.all_accepted:
                 # IMPORTANTE: Aguarda sair do lock antes de completar
                 # para evitar deadlock com outros locks (banco, draft, etc)
-                # Task é mantida pelo event loop, não precisa de referência explícita
-                _ = asyncio.create_task(self._complete_acceptance(match_id, success=True))
+                task = asyncio.create_task(self._complete_acceptance(match_id, success=True))
+                # o event loop só guarda referência fraca da task
+                self._background_tasks.add(task)
+                task.add_done_callback(self._background_tasks.discard)
             
             return result
     
@@ -456,7 +418,7 @@ class MatchAcceptanceService:
                 raise PlayerNotInMatchError(summoner_name, match_id)
             return
 
-        if not self._is_bot_player(summoner_name):
+        if not is_system_bot(summoner_name):
             raise PlayerNotInMatchError(summoner_name, match_id)
     
     async def get_status(self, match_id: int) -> Optional[AcceptanceStatus]:
@@ -490,9 +452,7 @@ class MatchAcceptanceService:
     
     async def cancel(self, match_id: int, reason: str = "cancelled") -> bool:
         """Cancela uma sessão de aceitação."""
-        if match_id in self._active_timers:
-            self._active_timers[match_id].cancel()
-            del self._active_timers[match_id]
+        self._stop_timer(match_id)
         
         removed = await state_manager.remove_acceptance(match_id)
         
@@ -529,6 +489,17 @@ class MatchAcceptanceService:
     
     # === Private Methods ===
     
+    def _stop_timer(self, match_id: int) -> None:
+        """
+        Para o timer da partida.
+
+        Quando quem encerra é o próprio timer (tempo esgotado), ele não pode se
+        cancelar: o próximo await morreria antes do aviso de cancelamento sair.
+        """
+        task = self._active_timers.pop(match_id, None)
+        if task and task is not asyncio.current_task():
+            task.cancel()
+
     def _start_timer(self, match_id: int, timeout_seconds: int) -> None:
         """Inicia timer de timeout."""
         task = asyncio.create_task(self._timer_task(match_id, timeout_seconds))
@@ -616,29 +587,6 @@ class MatchAcceptanceService:
             
             not_accepted = declined_players + pending_players
             
-            # Cancela a match no banco
-            from app.infrastructure.database.session import AsyncSessionLocal
-            from app.infrastructure.repositories.match_repository_impl import SQLAlchemyMatchRepository
-            
-            async with AsyncSessionLocal() as session:
-                match_repo = SQLAlchemyMatchRepository(session)
-                match = await match_repo.get_by_id(match_id)
-                if match:
-                    match.cancel()
-                    await match_repo.update(match)
-                    await session.commit()
-                    logger.info(f"[Timeout] Match {match_id} cancelada no banco")
-            
-            # Retorna jogadores que aceitaram à fila
-            if accepted_players:
-                participants_data = match.participants_data if match else None
-                pick_ban_data = match.pick_ban_data if match else None
-                await self._return_players_to_queue(
-                    accepted_players,
-                    participants_data=participants_data,
-                    pick_ban_data=pick_ban_data,
-                )
-            
             # Aplica penalidade
             await self._apply_dodge_penalty(declined_players + pending_players)
             
@@ -675,6 +623,7 @@ class MatchAcceptanceService:
         from app.infrastructure.repositories.player_repository_impl import SQLAlchemyPlayerRepository
         from app.domain.entities.queue_player import QueuePlayer
         from app.domain.enums.player_state import PlayerState
+        from app.application.services.queue_service import QueueService, publish_queue_update
         
         participant_map = self._build_participant_map(
             participants_data,
@@ -714,7 +663,9 @@ class MatchAcceptanceService:
                     secondary_lane=secondary_lane,
                     custom_lp=custom_lp,
                     custom_mmr=custom_mmr,
+                    custom_session_id=entry.get("customSessionId"),
                 )
+                await queue_repo.remove_by_summoner_name(name)
                 await queue_repo.add(queue_player)
                 
                 # Volta estado para IN_QUEUE
@@ -725,6 +676,9 @@ class MatchAcceptanceService:
             logger.info(
                 f"[Timeout] ✅ {len(summoner_names)} jogadores retornados à fila: {summoner_names}"
             )
+
+            state = await QueueService(player_repo, queue_repo).get_queue_state()
+            await publish_queue_update(state, [p.summoner_name for p in state.players])
 
     @staticmethod
     def _normalize_lane(value: object | None) -> str:
@@ -837,7 +791,7 @@ class MatchAcceptanceService:
         que cada aceitação seja propagada individualmente em tempo real.
         """
         base_delay = max(0, int(getattr(settings, "MATCH_ACCEPTANCE_BOT_DELAY_SECONDS", 3)))
-        bot_names = [name for name in player_names if self._is_bot_player(name)]
+        bot_names = [name for name in player_names if is_system_bot(name)]
         
         async def _delayed_accept(bot_name: str, delay: float) -> None:
             try:
@@ -859,12 +813,6 @@ class MatchAcceptanceService:
             # Executa em paralelo mas com delays diferentes
             # Cada aceitação será propagada individualmente via WebSocket
             await asyncio.gather(*tasks, return_exceptions=True)
-
-    def _is_bot_player(self, summoner_name: str) -> bool:
-        """Detecta bot pelo nome do invocador."""
-        lower_name = summoner_name.lower()
-        bot_patterns = ["bot", "ai", "computer", "test"]
-        return any(pattern in lower_name for pattern in bot_patterns)
 
     async def _build_match_found_payload(
         self,
@@ -1005,7 +953,15 @@ class MatchAcceptanceService:
         from app.domain.entities.match_acceptance import MatchAcceptance
         from sqlalchemy.dialects.postgresql import insert
 
+        from app.domain.entities.match import Match
+
         async with AsyncSessionLocal() as session:
+            match_status = await session.scalar(
+                select(Match.status).where(Match.id == match_id).with_for_update()
+            )
+            if match_status != MatchStatus.ACCEPTING.value:
+                raise AcceptanceExpiredError(match_id)
+
             stmt = (
                 insert(MatchAcceptance)
                 .values(
@@ -1065,34 +1021,13 @@ class MatchAcceptanceService:
         state = await state_manager.get_acceptance_state(match_id)
         player_names = list(state.players.keys()) if state else []
 
-        # Cancela timer
-        if match_id in self._active_timers:
-            self._active_timers[match_id].cancel()
-            del self._active_timers[match_id]
+        self._stop_timer(match_id)
         
         if success:
             logger.info(f"[Acceptance] ✅ Match {match_id} - Todos aceitaram! Iniciando draft...")
             
             # PASSO 1: Atualiza banco PRIMEIRO (fonte de verdade)
             await self._update_match_status_to_draft(match_id)
-            # #region agent log
-            try:
-                import json, time as _time
-                with open(r"d:\lol-fazenda-inhouse\.cursor\debug.log", "a", encoding="utf-8") as _f:
-                    _f.write(json.dumps({
-                        "sessionId": "debug-session",
-                        "runId": "pre-fix",
-                        "hypothesisId": "A3",
-                        "location": "match_acceptance_service._complete_acceptance:858",
-                        "message": "after update_match_status_to_draft",
-                        "data": {
-                            "matchId": match_id,
-                        },
-                        "timestamp": int(_time.time() * 1000),
-                    }) + "\n")
-            except Exception:
-                pass
-            # #endregion agent log
             
             # PASSO 2: Notifica que todos aceitaram (via WebSocket)
             await event_bus.publish("match.all_accepted", {
@@ -1114,8 +1049,19 @@ class MatchAcceptanceService:
                 f"Motivo: {reason}, Não aceitaram: {not_accepted or []}"
             )
             
-            # Atualiza banco PRIMEIRO
-            await self._cancel_match_in_db(match_id, reason)
+            # Atualiza banco PRIMEIRO: cancela a partida e só depois devolve à fila,
+            # senão o "todos para IDLE" apagaria o estado de quem voltou
+            match = await self._cancel_match_in_db(match_id, reason)
+            accepted_players = [
+                name for name, accepted in (state.players if state else {}).items()
+                if accepted is True
+            ]
+            if match and accepted_players:
+                await self._return_players_to_queue(
+                    accepted_players,
+                    participants_data=match.participants_data,
+                    pick_ban_data=match.pick_ban_data,
+                )
             
             # Depois propaga via WebSocket
             await event_bus.publish("match.cancelled", {
@@ -1183,33 +1129,33 @@ class MatchAcceptanceService:
                 f"atualizados para DRAFT no banco (fonte de verdade)"
             )
     
-    async def _cancel_match_in_db(self, match_id: int, reason: str) -> None:
-        """Cancela match no banco e retorna jogadores para IDLE."""
+    async def _cancel_match_in_db(self, match_id: int, reason: str) -> Any:
+        """
+        Cancela a partida que ainda está em aceite e devolve os jogadores para IDLE.
+
+        Retorna a partida cancelada, ou None se ela já tinha saído do aceite.
+        """
         from app.infrastructure.database.session import AsyncSessionLocal
-        from app.infrastructure.repositories.match_repository_impl import SQLAlchemyMatchRepository
         from app.infrastructure.repositories.player_repository_impl import SQLAlchemyPlayerRepository
+        from app.domain.entities.match import Match
         from app.domain.enums.player_state import PlayerState
-        from app.domain.enums.match_status import MatchStatus
         
         async with AsyncSessionLocal() as session:
-            match_repo = SQLAlchemyMatchRepository(session)
             player_repo = SQLAlchemyPlayerRepository(session)
             
-            match = await match_repo.get_by_id(match_id)
-            if match:
-                match.match_status = MatchStatus.CANCELLED
-                await match_repo.update(match)
-                
-                # Retorna jogadores para IDLE
-                all_players = (
-                    list(match.team1_players) + 
-                    list(match.team2_players)
-                )
-                for player_name in all_players:
-                    await player_repo.update_state(player_name, PlayerState.IDLE)
-                
-                await session.commit()
-                logger.info(f"[Acceptance] Match {match_id} cancelada no banco: {reason}")
+            match = await session.scalar(
+                select(Match).where(Match.id == match_id).with_for_update()
+            )
+            if not match or match.status != MatchStatus.ACCEPTING.value:
+                return None
+
+            match.cancel()
+            for player_name in [*match.team1_players, *match.team2_players]:
+                await player_repo.update_state(player_name, PlayerState.IDLE)
+            
+            await session.commit()
+            logger.info(f"[Acceptance] Match {match_id} cancelada no banco: {reason}")
+            return match
     
     async def _start_draft_phase(self, match_id: int) -> None:
         """Inicia a fase de draft após todos aceitarem."""

@@ -97,11 +97,11 @@ class Cliente:
             if t == tipo and (match_id is None or p.get("matchId") == match_id)
         ]
 
-    async def entrar_na_fila(self) -> None:
+    async def entrar_na_fila(self, rota: str = "fill", reserva: str = "fill") -> None:
         stub = queue_pb2_grpc.QueueServiceStub(self._canal)
         resposta = await stub.JoinQueue(
             queue_pb2.JoinQueueRequest(
-                summoner_name=self.nome, primary_lane="fill", secondary_lane="fill", region="br1"
+                summoner_name=self.nome, primary_lane=rota, secondary_lane=reserva, region="br1"
             ),
             metadata=self._metadados,
             timeout=20,
@@ -143,6 +143,9 @@ class Cliente:
                 "actionIndex": indice,
             },
         )
+
+    async def recusar(self, match_id: int) -> httpx.Response:
+        return await self.post("match/decline", {"matchId": match_id, "summonerName": self.nome})
 
     async def confirmar(self, match_id: int) -> httpx.Response:
         return await self.post(f"match/{match_id}/confirm-final-draft", {"playerId": self.nome})

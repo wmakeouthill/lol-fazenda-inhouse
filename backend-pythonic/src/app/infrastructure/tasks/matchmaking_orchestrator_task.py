@@ -18,7 +18,7 @@ from app.infrastructure.repositories.player_repository_impl import (
 from app.infrastructure.repositories.match_repository_impl import (
     SQLAlchemyMatchRepository,
 )
-from app.application.services.queue_service import QueueService
+from app.application.services.queue_service import QueueService, publish_queue_update
 from app.application.services.matchmaking_service import MatchmakingService
 from app.application.services.match_acceptance_service import (
     get_match_acceptance_service,
@@ -116,6 +116,10 @@ class MatchmakingOrchestratorTask(BackgroundTask):
                 
                 # Commit antes de sair da sessão
                 await session.commit()
+
+                # quem ficou na fila precisa ver que os 10 saíram
+                remaining = await queue_service.get_queue_state()
+                await publish_queue_update(remaining, [p.summoner_name for p in remaining.players])
                 
                 logger.info(
                     f"[Matchmaking] ✅ Match #{match.id} criada! "

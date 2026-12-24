@@ -9,6 +9,7 @@ import asyncio
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
+from app.domain.bots import BOT_NAME_PREFIX
 from app.domain.entities.player import Player
 from app.domain.entities.queue_player import QueuePlayer
 from app.domain.enums.lane import Lane
@@ -29,6 +30,7 @@ from app.domain.schemas.queue_schema import (
     QueueStateResponse,
     QueueStatus,
 )
+from app.infrastructure.cache.concurrency import event_bus
 from app.infrastructure.cache.memory_store import memory_store
 from sqlalchemy.exc import IntegrityError
 
@@ -48,7 +50,6 @@ class QueueService:
     PLAYERS_FOR_MATCH = 10
     MAX_QUEUE_TIME_MINUTES = 120
     BOT_COUNTER_KEY = "queue_bot_counter"
-    BOT_NAME_PREFIX = "Bot"
     
     def __init__(
         self,
@@ -379,7 +380,7 @@ class QueueService:
 
         for _ in range(max_attempts):
             counter = await memory_store.incr(self.BOT_COUNTER_KEY, 1)
-            bot_name = f"{self.BOT_NAME_PREFIX}{counter}"
+            bot_name = f"{BOT_NAME_PREFIX}{counter}"
 
             lanes = Lane.get_main_lanes()
             primary_lane = random.choice(lanes)
@@ -475,3 +476,36 @@ class QueueService:
                 )
             
             return count
+
+
+async def publish_queue_update(state: QueueStateResponse, recipients: list[str]) -> None:
+    """Manda a fila atual para as telas de quem está nela (e dos `recipients`)."""
+    players = [
+        {
+            "summonerName": player.summoner_name,
+            "customSessionId": player.custom_session_id,
+            "primaryLane": player.primary_lane.value,
+            "secondaryLane": player.secondary_lane.value,
+            "queuePosition": position,
+            "joinTime": player.joined_at.isoformat(),
+            "waitTimeSeconds": player.wait_time_seconds,
+            "isCurrentPlayer": False,
+        }
+        for position, player in enumerate(state.players, start=1)
+    ]
+    await event_bus.publish(
+        "queue.queue_update",
+        {
+            "players": state.total_players,
+            "playersInQueue": state.total_players,
+            "estimatedTime": state.average_wait_time_seconds,
+            "playersList": players,
+            "playersInQueueList": players,
+            "data": players,
+            "isActive": True,
+            "recipients": recipients,
+            "customSessionIds": [
+                player.custom_session_id for player in state.players if player.custom_session_id
+            ],
+        },
+    )

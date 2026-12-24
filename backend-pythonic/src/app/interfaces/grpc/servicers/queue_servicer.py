@@ -2,7 +2,7 @@ import logging
 
 import grpc
 
-from app.application.services.queue_service import QueueService
+from app.application.services.queue_service import QueueService, publish_queue_update
 from app.domain.enums.lane import Lane
 from app.domain.exceptions import (
     DiscordLinkRequiredError,
@@ -179,24 +179,6 @@ def _require_discord_validation() -> bool:
     )
 
 
-def _build_queue_players_payload(state: QueueStateResponse) -> list[dict]:
-    players_data: list[dict] = []
-    for index, player in enumerate(state.players, start=1):
-        players_data.append(
-            {
-                "summonerName": player.summoner_name,
-                "customSessionId": player.custom_session_id,
-                "primaryLane": player.primary_lane.value,
-                "secondaryLane": player.secondary_lane.value,
-                "queuePosition": index,
-                "joinTime": player.joined_at.isoformat(),
-                "waitTimeSeconds": player.wait_time_seconds,
-                "isCurrentPlayer": False,
-            }
-        )
-    return players_data
-
-
 async def _publish_queue_events(
     *,
     summoner_name: str,
@@ -206,7 +188,6 @@ async def _publish_queue_events(
     position: int | None = None,
 ) -> None:
     queue_event = "queue.player_left" if player_left else "queue.player_joined"
-    players_payload = _build_queue_players_payload(state)
     recipients = [player.summoner_name for player in state.players]
     event_recipients = sorted({summoner_name, *recipients})
 
@@ -221,23 +202,5 @@ async def _publish_queue_events(
     if position is not None:
         event_payload["position"] = position
 
-    custom_session_ids = [
-        player.custom_session_id
-        for player in state.players
-        if player.custom_session_id
-    ]
     await event_bus.publish(queue_event, event_payload)
-    await event_bus.publish(
-        "queue.queue_update",
-        {
-            "players": state.total_players,
-            "playersInQueue": state.total_players,
-            "estimatedTime": state.average_wait_time_seconds,
-            "playersList": players_payload,
-            "playersInQueueList": players_payload,
-            "data": players_payload,
-            "isActive": True,
-            "recipients": event_recipients,
-            "customSessionIds": custom_session_ids,
-        },
-    )
+    await publish_queue_update(state, event_recipients)
