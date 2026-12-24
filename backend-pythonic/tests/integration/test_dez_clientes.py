@@ -23,11 +23,15 @@ from typing import Any
 import asyncpg
 import pytest
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from tests.integration.cliente_simulado import Cliente, esperar
 
 import app.domain.entities
+from app.domain.entities.queue_player import QueuePlayer
 from app.infrastructure.database.base import Base
+from app.infrastructure.repositories.queue_player_repository_impl import (
+    SQLAlchemyQueuePlayerRepository,
+)
 
 BACKEND = Path(__file__).resolve().parents[2]
 PG = {"host": "127.0.0.1", "port": 55439, "user": "postgres", "password": "teste",
@@ -75,11 +79,12 @@ def postgres() -> None:
         )
 
 
+URL_DO_BANCO = "postgresql+asyncpg://{user}:{password}@{host}:{port}/{database}".format(**PG)
+
+
 @pytest.fixture
 async def banco(postgres: None) -> None:
-    motor = create_async_engine(
-        "postgresql+asyncpg://{user}:{password}@{host}:{port}/{database}".format(**PG)
-    )
+    motor = create_async_engine(URL_DO_BANCO)
     async with motor.begin() as conexao:
         await conexao.execute(text("drop schema public cascade"))
         await conexao.execute(text("create schema public"))
@@ -335,6 +340,21 @@ async def test_ca2_todos_clicam_e_so_o_da_vez_vale(novos) -> None:
     for c in clientes:
         assert acoes(tela(c, match_id)) == acoes(dados), f"tela de {c.nome} diverge do banco"
         conferir_versoes(c, match_id)
+
+
+async def test_e02_fila_travada_nao_e_lida_por_duas_transacoes(banco: None) -> None:
+    motor = create_async_engine(URL_DO_BANCO)
+    sessoes = async_sessionmaker(motor)
+    async with sessoes() as sessao:
+        sessao.add_all(
+            [QueuePlayer(summoner_name=n, primary_lane="fill", secondary_lane="fill",
+                         active=True) for n in _nomes()]
+        )
+        await sessao.commit()
+    async with sessoes() as primeira, sessoes() as segunda:
+        assert len(await SQLAlchemyQueuePlayerRepository(primeira).get_ready_players()) == 10
+        assert not await SQLAlchemyQueuePlayerRepository(segunda).get_ready_players()
+    await motor.dispose()
 
 
 async def test_ca3_segundo_processo_se_recusa_a_subir(servidor: Servidor, novos) -> None:

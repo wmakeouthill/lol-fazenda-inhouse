@@ -117,12 +117,13 @@ class SQLAlchemyQueuePlayerRepository(QueuePlayerRepository):
         return result.scalars().all()
     
     async def get_ready_players(self, count: int = 10) -> Sequence[QueuePlayer]:
-        """Lista os N primeiros jogadores prontos."""
+        """Trava os N primeiros jogadores prontos até o fim da transação."""
         result = await self._session.execute(
             select(QueuePlayer)
             .where(QueuePlayer.active.is_(True))
             .order_by(QueuePlayer.join_time)
             .limit(count)
+            .with_for_update(skip_locked=True)
         )
         return result.scalars().all()
     

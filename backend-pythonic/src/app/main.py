@@ -31,6 +31,7 @@ from app.application.services.match_session_recovery_service import (
 )
 from app.infrastructure.config.settings import settings
 from app.infrastructure.database.session import AsyncSessionLocal, engine
+from app.infrastructure.database.single_instance import acquire_single_instance_lock
 from app.infrastructure.external.champion_service import get_champion_service
 from app.infrastructure.external.lcu_service import get_lcu_service
 from app.infrastructure.repositories.match_repository_impl import SQLAlchemyMatchRepository
@@ -105,6 +106,9 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     """
     # === STARTUP ===
     print("🚀 Iniciando LoL Matchmaking Backend...")
+
+    # RF1: antes de qualquer recuperação ou tarefa, este é o único processo
+    single_instance = await acquire_single_instance_lock()
     
     # Inicializa cache de campeões
     # champion_service = get_champion_service()
@@ -245,6 +249,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     await stop_grpc_server()
 
     # Fecha pool do banco
+    await single_instance.close()
     await engine.dispose()
     
     print("✅ Backend encerrado com sucesso!")
@@ -371,5 +376,5 @@ if __name__ == "__main__":
         host=settings.HOST,
         port=settings.PORT,
         reload=settings.DEBUG,
-        workers=settings.WORKERS if not settings.DEBUG else 1,
+        workers=1,  # RF1: fila e draft exigem um processo só
     )

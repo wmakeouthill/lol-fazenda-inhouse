@@ -54,4 +54,4 @@ echo "=========================================="
 exec uvicorn app.main:app \
     --host 0.0.0.0 \
     --port "${PORT:-8080}" \
-    --workers "${WORKERS:-4}"
+    --workers 1  # fila, aceite e draft exigem um processo só; WORKERS é ignorado

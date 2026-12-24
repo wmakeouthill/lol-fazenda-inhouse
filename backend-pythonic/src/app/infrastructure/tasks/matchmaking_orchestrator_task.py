@@ -93,9 +93,15 @@ class MatchmakingOrchestratorTask(BackgroundTask):
                 removed_count = await queue_service.remove_players_for_match(
                     summoner_names
                 )
-                logger.info(
-                    f"[Matchmaking] Removidos {removed_count} jogadores da fila"
-                )
+                if removed_count != len(summoner_names):
+                    # alguém saiu entre a leitura e a remoção: tenta no próximo ciclo
+                    await session.rollback()
+                    logger.warning(
+                        "[Matchmaking] Fila mudou (%s de %s); partida não criada",
+                        removed_count,
+                        len(summoner_names),
+                    )
+                    return
                 
                 # 4. Cria a partida (balanceamento)
                 matchmaking_service = MatchmakingService(
