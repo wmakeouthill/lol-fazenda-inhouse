@@ -6,6 +6,7 @@
   "main": "main.js",
   "scripts": {
     "start": "electron .",
+    "test": "node --test test/gateway.test.js",
     "dev": "electron . --dev",
     "electron:angular": "cross-env ELECTRON_FRONTEND_URL=http://localhost:4200 ELECTRON_FRONTEND_NAME=Angular ELECTRON_DEV=1 electron . --dev",
     "electron:react": "cross-env ELECTRON_FRONTEND_URL=http://localhost:3000 ELECTRON_FRONTEND_NAME=React ELECTRON_DEV=1 electron . --dev",

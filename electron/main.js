@@ -1233,16 +1233,24 @@ function buildGrpcEventEnvelope(event, mappedType) {
   };
 }
 
+let gatewayEventChain = Promise.resolve();
+
 function dispatchGrpcGatewayEvent(event) {
   const mappedType = GRPC_EVENT_MAPPING[event.event_type] || event.event_type;
   const handler = WEB_SOCKET_HANDLERS.get(mappedType);
   const json = buildGrpcEventEnvelope(event, mappedType);
 
-  if (handler) {
-    handler(json);
-  } else {
-    sendToRenderer("gateway:event", json, null);
-  }
+  // um de cada vez, na ordem em que chegaram: a tela não recebe o velho depois do novo
+  gatewayEventChain = gatewayEventChain
+    .then(() => (handler ? handler(json) : sendToRenderer("gateway:event", json, null)))
+    .catch((error) => safeLog("[electron] Falha ao tratar evento:", mappedType, error));
+  return gatewayEventChain;
+}
+
+// Único ponto que abre o canal de eventos; reabre quando a sessão muda (troca de conta).
+function ensureGatewayStream(summonerName, customSessionId) {
+  if (GrpcManager.streamState?.customSessionId === customSessionId) return;
+  GrpcManager.startStream(summonerName, customSessionId, dispatchGrpcGatewayEvent);
 }
 
 async function resolveValidatedSummonerName(fallbackSummoner) {
@@ -1455,18 +1463,22 @@ async function requestDraftStateFromBackend(matchId, reason = "manual") {
   };
 }
 
+let streamStartTimer = null;
+
 function startGrpcStreamWhenReady(backendBase) {
+  clearTimeout(streamStartTimer);
   getPreGeneratedSessionInfo().then((sessionInfo) => {
-    if (!sessionInfo || !sessionInfo.summonerName || !sessionInfo.customSessionId) return;
-    if (!GrpcManager.isConnected) {
-      setTimeout(() => startGrpcStreamWhenReady(backendBase), 1000);
+    // o LoL pode demorar a subir: sem isso o app ficava sem canal até reiniciar
+    const summonerKnown = sessionInfo?.summonerName && sessionInfo.customSessionId;
+    if (!summonerKnown || !GrpcManager.isConnected) {
+      streamStartTimer = setTimeout(
+        () => startGrpcStreamWhenReady(backendBase),
+        summonerKnown ? 1000 : 3000
+      );
       return;
     }
-    if (GrpcManager.stream) return; // já tem stream ativo
     console.log("[electron] 🔒 Iniciando gRPC Event Stream para:", sessionInfo.summonerName);
-    GrpcManager.startStream(sessionInfo.summonerName, sessionInfo.customSessionId, (event) => {
-      dispatchGrpcGatewayEvent(event);
-    });
+    ensureGatewayStream(sessionInfo.summonerName, sessionInfo.customSessionId);
   });
 }
 
@@ -2879,6 +2891,9 @@ async function handleMatchFoundEvent(json) {
 
 // ✅ NOVO: Buscar summoner atual do LCU
 async function getCurrentSummonerFromLCU() {
+  // o servidor só manda ao canal o que é deste jogador; com o LoL lento o evento sumia
+  const streamSummoner = GrpcManager.streamState?.summonerName;
+  if (streamSummoner) return streamSummoner;
   try {
     const summoner = await performLcuRequest(
       "GET",
@@ -3936,7 +3951,9 @@ async function handleDraftConfirmedEvent(json) {
     );
 
     // ✅ CORREÇÃO: Usar função específica para draft
-    const isForThisPlayer = await isDraftForThisPlayer(json, currentSummoner);
+    // o servidor manda os times em `session`, não na raiz do evento
+    const withTeams = json.teams || json.team1 ? json : json.session || json.gameData || json;
+    const isForThisPlayer = await isDraftForThisPlayer(withTeams, currentSummoner);
 
     if (!isForThisPlayer) {
       safeLog(
@@ -5091,18 +5108,7 @@ async function identifyPlayerToBackend(lockfileInfo) {
       } catch (httpErr) {
         safeLog("⚠️ [Electron] save-on-login falhou (não crítico):", httpErr.message);
       }
-      if (!GrpcManager.stream && GrpcManager.isConnected) {
-        GrpcManager.startStream(fullName, customSessionId, (event) => {
-          dispatchGrpcGatewayEvent(event);
-          return;
-          const mappedType = GRPC_EVENT_MAPPING[event.event_type] || event.event_type;
-          const handler = WEB_SOCKET_HANDLERS.get(mappedType);
-          const json = { type: mappedType, ...event.payload };
-          if (!json.timestamp) json.timestamp = Date.now();
-          if (handler) handler(json);
-          else sendToRenderer("gateway:event", event, null);
-        });
-      }
+      ensureGatewayStream(fullName, customSessionId);
       setTimeout(() => {
         requestActiveSessionsList();
         enableUnifiedLogs();
@@ -5492,18 +5498,7 @@ ipcMain.handle("lcu:identify", async (_evt, payload) => {
         return { success: false, error: "customSessionId required" };
       }
       await GrpcManager.confirmIdentity(summonerName, token);
-      if (!GrpcManager.stream) {
-        GrpcManager.startStream(summonerName, token, (event) => {
-          dispatchGrpcGatewayEvent(event);
-          return;
-          const mappedType = GRPC_EVENT_MAPPING[event.event_type] || event.event_type;
-          const handler = WEB_SOCKET_HANDLERS.get(mappedType);
-          const json = { type: mappedType, ...event.payload };
-          if (!json.timestamp) json.timestamp = Date.now();
-          if (handler) handler(json);
-          else sendToRenderer("gateway:event", event, null);
-        });
-      }
+      ensureGatewayStream(summonerName, token);
     }
     return { success: true };
   } catch (err) {

@@ -313,6 +313,13 @@ class GrpcManager {
       return;
     }
 
+    // a conta mudou enquanto confirmava: abre o canal da nova
+    if (this.streamState.customSessionId !== customSessionId) {
+      this.isRestoringStream = false;
+      this.scheduleStreamReconnect(`${reason}-session-changed`);
+      return;
+    }
+
     try {
       if (this.stream) {
         try {
