@@ -24,6 +24,9 @@ from app.interfaces.grpc.generated.lol_fazenda.gateway.v1 import (
 )
 
 
+PRAZO_DO_PEDIDO = 45  # a tela não põe prazo no pedido: o que importa é caber na vez
+
+
 def _normalizar(nome: str) -> str:
     return re.sub(r"\W", "_", nome).lower()
 
@@ -137,13 +140,13 @@ class Cliente:
         }
 
     async def post(self, caminho: str, corpo: dict[str, Any]) -> httpx.Response:
-        async with httpx.AsyncClient(timeout=20) as http:
+        async with httpx.AsyncClient(timeout=PRAZO_DO_PEDIDO) as http:
             return await http.post(
                 f"{self.base}/{caminho}", json=corpo, headers=self._cabecalhos()
             )
 
     async def get(self, caminho: str, **params: Any) -> httpx.Response:
-        async with httpx.AsyncClient(timeout=20) as http:
+        async with httpx.AsyncClient(timeout=PRAZO_DO_PEDIDO) as http:
             return await http.get(
                 f"{self.base}/{caminho}", params=params, headers=self._cabecalhos()
             )

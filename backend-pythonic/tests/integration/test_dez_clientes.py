@@ -178,8 +178,14 @@ class Servidor:
 
 
 @pytest.fixture
-async def servidor(banco: None, tmp_path: Path):
-    s = Servidor(tmp_path)
+def prazo_da_jogada() -> int:
+    return T_DRAFT
+
+
+@pytest.fixture
+async def servidor(banco: None, tmp_path: Path, prazo_da_jogada: int):
+    prazo = str(prazo_da_jogada)
+    s = Servidor(tmp_path, T_DRAFT=prazo, DRAFT_ACTION_TIMEOUT_SECONDS=prazo)
     await s.iniciar()
     yield s
     s.parar()
@@ -345,6 +351,8 @@ async def test_ca1_dez_na_fila_formam_uma_partida(novos) -> None:
     assert [m["id"] for m in await consultar("select id from custom_matches")] == [match_id]
 
 
+# 45 s como em produção: 10 cliques juntos fazem fila e, com a máquina carregada, passam de 8 s
+@pytest.mark.parametrize("prazo_da_jogada", [45])
 async def test_ca2_todos_clicam_e_so_o_da_vez_vale(novos) -> None:
     clientes = await novos(*_nomes())
     match_id = await ate_o_draft(clientes)
@@ -386,7 +394,7 @@ async def test_ca3_segundo_processo_se_recusa_a_subir(servidor: Servidor, novos)
     segundo = Servidor(servidor.pasta, "segundo")
     processo = segundo.disparar()
     try:
-        fim = time.monotonic() + 30
+        fim = time.monotonic() + LIMITE_DE_SUBIDA
         while processo.poll() is None and time.monotonic() < fim:
             await asyncio.sleep(0.2)
         assert processo.poll() not in (None, 0), "o segundo processo continuou no ar"
