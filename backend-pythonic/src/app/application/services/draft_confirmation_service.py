@@ -31,6 +31,7 @@ from app.domain.exceptions import (
     InvalidMatchStatusError,
     MatchNotFoundError,
     PlayerNotInMatchError,
+    SessionNotOwnerError,
 )
 from app.domain.schemas.match_schema import MatchResponse
 from app.infrastructure.cache.concurrency import DistributedLock, event_bus
@@ -159,7 +160,7 @@ class DraftConfirmationService:
 
         if expected_session_id:
             if expected_session_id != normalized_session_id:
-                raise PlayerNotInMatchError(summoner_name, match_id)
+                raise SessionNotOwnerError(summoner_name, match_id)
             return
 
         if not is_system_bot(summoner_name):

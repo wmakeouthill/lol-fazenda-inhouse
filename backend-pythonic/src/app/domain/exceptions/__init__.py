@@ -128,6 +128,15 @@ class PlayerNotInMatchError(ValidationError):
         )
 
 
+class SessionNotOwnerError(PlayerNotInMatchError):
+    """Outra sessão do app tentando agir pelo jogador (mesmo código e mesmo 403)."""
+
+    def __init__(self, summoner_name: str, match_id: int):
+        super().__init__(summoner_name, match_id)
+        self.message = f"Esta sessão do app não pode agir por {summoner_name} na partida {match_id}"
+        self.args = (self.message,)
+
+
 class InvalidMatchStatusError(ConflictError):
     """Status da partida não permite a operação."""
     

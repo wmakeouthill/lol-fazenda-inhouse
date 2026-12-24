@@ -34,6 +34,7 @@ from app.domain.exceptions import (
     DraftAlreadyCompleteError,
     MatchNotFoundError,
     PlayerNotInMatchError,
+    SessionNotOwnerError,
 )
 from app.application.services.session_ownership_service import (
     is_custom_session_owner,
@@ -359,7 +360,7 @@ class DraftService:
                 summoner_name,
                 "<vazio>" if not normalized_session else "<mismatch>",
             )
-            raise PlayerNotInMatchError(summoner_name, match_id)
+            raise SessionNotOwnerError(summoner_name, match_id)
 
     async def process_action(
         self,
@@ -431,10 +432,7 @@ class DraftService:
                 if not expected_player or normalize_identity(
                     summoner_name
                 ) != normalize_identity(expected_player):
-                    raise NotYourTurnError(
-                        f"It's {expected_player}'s turn (action {current_index}), "
-                        f"not {summoner_name}'s"
-                    )
+                    raise NotYourTurnError(summoner_name)
 
                 taken = {a.get("championId") for a in pick_ban_data.get("actions") or []}
                 if champion_id in taken:
@@ -760,7 +758,7 @@ class DraftService:
             match_id, action_index=draft.current_action_index
         )
         if normalize_identity(current_player) != normalize_identity(summoner_name):
-            raise NotYourTurnError(f"It's {current_player}'s turn, not {summoner_name}'s")
+            raise NotYourTurnError(summoner_name)
         return await self.auto_pick_random(match_id, action_index=draft.current_action_index)
 
     async def _ensure_champions(self) -> None:
@@ -1036,6 +1034,8 @@ class DraftService:
                 # Se é a primeira iteração, salva action_index inicial
                 if initial_action_index is None:
                     initial_action_index = draft.current_action_index
+                    await asyncio.sleep(1)  # o retrato com o tempo cheio sai antes do 1º tique
+                    continue
                 
                 # Se action_index mudou, cancela timer (foi resetado)
                 if draft.current_action_index != initial_action_index:
