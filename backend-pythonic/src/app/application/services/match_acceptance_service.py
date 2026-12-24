@@ -539,6 +539,7 @@ class MatchAcceptanceService:
         except asyncio.CancelledError:
             raise
         except Exception as e:
+            logger.exception("[Acceptance] Erro no timer. match_id=%s", match_id)
             await event_bus.publish("match.acceptance_error", {
                 "match_id": match_id,
                 "error": str(e),

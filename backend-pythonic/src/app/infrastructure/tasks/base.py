@@ -5,11 +5,14 @@ Classes base para tarefas de background.
 """
 
 import asyncio
+import logging
 from abc import ABC, abstractmethod
 from datetime import datetime
 from typing import Optional
 
 from app.infrastructure.cache.concurrency import event_bus
+
+logger = logging.getLogger(__name__)
 
 
 class BackgroundTask(ABC):
@@ -97,6 +100,7 @@ class BackgroundTask(ABC):
                 break
             except Exception as e:
                 self._error_count += 1
+                logger.exception("Falha na task %s", self.name)
                 await event_bus.publish(f"task.{self.name}.error", {
                     "name": self.name,
                     "error": str(e),

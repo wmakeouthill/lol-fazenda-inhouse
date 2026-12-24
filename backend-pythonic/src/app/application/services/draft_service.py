@@ -20,6 +20,7 @@ from app.domain.bots import is_system_bot
 from app.domain.enums.draft_action_type import DraftActionType, DraftPhase
 from app.domain.enums.lane import Lane
 from app.domain.enums.draft_action_type import TeamSide
+from app.domain.enums.match_status import MatchStatus
 from app.domain.schemas.unified_match_data import DRAFT_PLAYER_MAPPING, DRAFT_SEQUENCE
 from app.application.services.active_match_payload_builder import (
     build_recipients_from_pick_ban_data,
@@ -33,7 +34,11 @@ from app.domain.exceptions import (
     MatchNotFoundError,
     PlayerNotInMatchError,
 )
-from app.application.services.session_ownership_service import is_custom_session_owner
+from app.application.services.session_ownership_service import (
+    is_custom_session_owner,
+    normalize_identity,
+)
+from app.infrastructure.external.champion_service import get_champion_service
 from app.infrastructure.cache.state_manager import (
     DraftState,
     DraftPlayerState,
@@ -299,6 +304,7 @@ class DraftService:
             timer_seconds=timer_seconds,
         )
         draft.current_action_index = current_index
+        draft.version = self._coerce_optional_int(pick_ban_data.get("version"), 0) or 0
         if current_index < self.TOTAL_ACTIONS:
             current_slot = DRAFT_ORDER[current_index]
             draft.phase = current_slot.phase
@@ -364,6 +370,7 @@ class DraftService:
         action_index: Optional[int] = None,
         custom_session_id: Optional[str] = None,
         _bypass_session_check: bool = False,
+        _automatic: bool = False,
     ) -> DraftActionResult:
         """
         Processa uma ação de draft (pick ou ban).
@@ -392,194 +399,109 @@ class DraftService:
             if not draft:
                 raise DraftNotFoundError(match_id)
 
-            if draft.is_complete:
-                raise DraftAlreadyCompleteError(match_id)
-            
-            # Valida turno
-            if action_index is not None and action_index != draft.current_action_index:
-                raise InvalidDraftActionError(
-                    f"Expected action_index {draft.current_action_index}, got {action_index}"
-                )
+            async with AsyncSessionLocal() as session:
+                persistence_service = DraftPersistenceService(session)
+                # o banco é a única verdade: a linha fica travada até o commit
+                locked = await persistence_service.lock_match(match_id)
+                if not locked:
+                    raise MatchNotFoundError(match_id)
+                match_status, pick_ban_data = locked
 
-            current_slot = DRAFT_ORDER[draft.current_action_index]
-            expected_team = current_slot.team
-            expected_action = current_slot.action_type
-            
-            if action_type != expected_action:
-                raise InvalidDraftActionError(
-                    f"Expected {expected_action.value}, got {action_type.value}"
-                )
-            
-            # Verifica se jogador é do time correto
-            player_team = self._get_player_team(draft, summoner_name)
-            if player_team is None:
-                raise InvalidDraftActionError(f"Player {summoner_name} not in draft")
-            
-            if player_team != expected_team:
-                raise NotYourTurnError(
-                    f"It's {expected_team.value} team's turn, not {player_team.value}"
-                )
-            
-            # ✅ CRÍTICO: Valida se é o jogador específico que está na vez
-            expected_player = await self._get_current_player_from_persistence(match_id, draft.current_action_index)
-            if expected_player:
-                # Normalizar nomes para comparação (case-insensitive, sem espaços extras)
-                normalized_summoner = summoner_name.strip().lower()
-                normalized_expected = expected_player.strip().lower()
-                
-                # Comparar também com variações (com/sem tag)
-                summoner_variations = [
-                    normalized_summoner,
-                    normalized_summoner.split('#')[0] if '#' in normalized_summoner else normalized_summoner,  # Sem tag
-                ]
-                expected_variations = [
-                    normalized_expected,
-                    normalized_expected.split('#')[0] if '#' in normalized_expected else normalized_expected,  # Sem tag
-                ]
-                
-                if not any(v in expected_variations for v in summoner_variations):
-                    logger.warning(
-                        "[Draft] Tentativa de ação por jogador incorreto: match_id=%s action_index=%s expected=%s got=%s",
-                        match_id, draft.current_action_index, expected_player, summoner_name
+                current_index = self._resolve_current_action_index(pick_ban_data)
+                if current_index >= self.TOTAL_ACTIONS:
+                    raise DraftAlreadyCompleteError(match_id)
+                if match_status != MatchStatus.DRAFT.value:
+                    raise InvalidDraftActionError(f"Partida {match_id} não está em draft")
+                if action_index is not None and action_index != current_index:
+                    raise InvalidDraftActionError(
+                        f"Expected action_index {current_index}, got {action_index}"
                     )
+
+                current_slot = DRAFT_ORDER[current_index]
+                if action_type != current_slot.action_type:
+                    raise InvalidDraftActionError(
+                        f"Expected {current_slot.action_type.value}, got {action_type.value}"
+                    )
+
+                expected_player = pick_ban_data.get(
+                    "currentPlayer"
+                ) or self._resolve_player_from_pick_ban_data(pick_ban_data, current_index)
+                # nome inteiro, com a tag: "Ana#BR1" não joga por "Ana#123"
+                if not expected_player or normalize_identity(
+                    summoner_name
+                ) != normalize_identity(expected_player):
                     raise NotYourTurnError(
-                        f"It's {expected_player}'s turn (action {draft.current_action_index}), not {summoner_name}'s"
+                        f"It's {expected_player}'s turn (action {current_index}), "
+                        f"not {summoner_name}'s"
                     )
-            
-            # Valida campeão disponível
-            if champion_id in draft.unavailable_champions:
-                raise ChampionNotAvailableError(champion_id)
-            
-            action_index = draft.current_action_index
 
-            # Aplica ação
-            if action_type == DraftActionType.BAN:
-                self._apply_ban(draft, expected_team, champion_id)
-            else:
-                self._apply_pick(draft, summoner_name, expected_team, champion_id, champion_name)
-            
-            # Avança para próxima ação
-            draft.current_action_index += 1
-            
-            # Verifica se completou
-            is_complete = draft.current_action_index >= self.TOTAL_ACTIONS
-            
+                taken = {a.get("championId") for a in pick_ban_data.get("actions") or []}
+                if champion_id in taken:
+                    raise ChampionNotAvailableError(champion_id)
+
+                is_complete = current_index + 1 >= self.TOTAL_ACTIONS
+                await session.execute(
+                    insert(DraftAction)
+                    .values(
+                        match_id=match_id,
+                        action_index=current_index,
+                        summoner_name=expected_player,
+                        action_type=action_type.value,
+                        champion_id=champion_id,
+                        response_body={
+                            "success": True,
+                            "matchId": match_id,
+                            "actionIndex": current_index,
+                            "nextActionIndex": None if is_complete else current_index + 1,
+                            "isComplete": is_complete,
+                        },
+                    )
+                    .on_conflict_do_nothing(index_elements=["match_id", "action_index"])
+                )
+                # grava e faz o commit: se falhar, nada muda e nada é avisado
+                pick_ban_data = await persistence_service.update_draft_action(
+                    match_id=match_id,
+                    action_index=current_index,
+                    champion_id=champion_id,
+                    champion_name=champion_name,
+                    by_player=expected_player,
+                    automatic=_automatic,
+                )
+
+            # a memória só copia o que o banco confirmou
+            draft.version = pick_ban_data["version"]
+            draft.current_action_index = current_index + 1
+            self._hydrate_picks_and_bans(draft, pick_ban_data)
             if not is_complete:
-                # Atualiza fase e time atual
                 await self._update_draft_phase(match_id)
 
-            # CRÍTICO: Atualiza pick_ban_data PRIMEIRO (inclui reset do timer)
-            await self._update_pick_ban_data_for_action(
-                match_id,
-                action_index,
-                champion_id,
-                champion_name,
-                summoner_name,
-            )
+            # o timer da próxima ação começa antes do aviso, que já leva o tempo cheio
+            if not is_complete:
+                await self._restart_timer(match_id)
 
-            # Persistir ação para idempotência por slot antes dos broadcasts finais
-            await self._persist_action(
-                match_id=match_id,
-                action_index=action_index,
-                summoner_name=summoner_name,
-                action_type=action_type.value,
-                champion_id=champion_id,
-                response_body={
-                    "success": True,
-                    "matchId": match_id,
-                    "actionIndex": action_index,
-                    "nextActionIndex": None if is_complete else draft.current_action_index,
-                    "isComplete": is_complete,
-                },
+            await self._broadcast_draft_update(
+                match_id, "draft_completed" if is_complete else "draft_action"
             )
-
+            # depois do retrato completo: uma falha aqui não apaga o aviso aos 10
             if is_complete:
                 await self._complete_draft(match_id)
 
-            # CRÍTICO: Reinicia timer ANTES de notificar
-            # Isso garante que o timer comece imediatamente após a ação
-            if not is_complete:
-                # Cancela timer anterior e bot action pendente
-                await self._cancel_bot_action(match_id)
-                # Reinicia timer para próxima ação
-                await self._restart_timer(match_id)
-
-            # Salva estado
-            await state_manager.update_draft(match_id, lambda d: None)  # Trigger save
-            
-            # CRÍTICO: Notifica atualização IMEDIATAMENTE após resetar timer
-            # Isso garante que frontend receba timer resetado e próxima ação
-            event_type = "draft_completed" if is_complete else "draft_action"
-            await self._broadcast_draft_update(match_id, event_type)
-            
             logger.debug(
-                f"[Draft] Ação processada: match_id={match_id} "
-                f"action_index={action_index} champion_id={champion_id} "
-                f"next_action={draft.current_action_index} timer_reset=True"
+                "[Draft] Ação processada: match_id=%s action_index=%s champion_id=%s",
+                match_id,
+                current_index,
+                champion_id,
             )
-            
+
             return DraftActionResult(
                 success=True,
-                action_index=draft.current_action_index - 1,
-                team=expected_team,
+                action_index=current_index,
+                team=current_slot.team,
                 action_type=action_type,
                 champion_id=champion_id,
                 champion_name=champion_name,
-                next_action_index=None if is_complete else draft.current_action_index,
+                next_action_index=None if is_complete else current_index + 1,
                 is_complete=is_complete,
-            )
-
-    async def _persist_action(
-        self,
-        match_id: int,
-        action_index: int,
-        summoner_name: str,
-        action_type: str,
-        champion_id: int,
-        response_body: dict[str, Any],
-    ) -> None:
-        """Persiste ação do draft com constraint de unicidade por slot."""
-        async with AsyncSessionLocal() as session:
-            stmt = (
-                insert(DraftAction)
-                .values(
-                    match_id=match_id,
-                    action_index=action_index,
-                    summoner_name=summoner_name,
-                    action_type=action_type,
-                    champion_id=champion_id,
-                    response_body=response_body,
-                )
-                .on_conflict_do_nothing(
-                    index_elements=["match_id", "action_index"],
-                )
-            )
-            await session.execute(stmt)
-            await session.commit()
-
-    async def _update_pick_ban_data_for_action(
-        self,
-        match_id: int,
-        action_index: int,
-        champion_id: int,
-        champion_name: Optional[str],
-        summoner_name: str,
-    ) -> None:
-        try:
-            async with AsyncSessionLocal() as session:
-                persistence_service = DraftPersistenceService(session)
-                await persistence_service.update_draft_action(
-                    match_id=match_id,
-                    action_index=action_index,
-                    champion_id=champion_id,
-                    champion_name=champion_name,
-                    by_player=summoner_name,
-                )
-        except Exception:
-            logger.exception(
-                "[Draft] Falha ao persistir ação do draft. match_id=%s action_index=%s",
-                match_id,
-                action_index,
             )
 
     async def _update_pick_ban_data_for_draft_start(
@@ -614,6 +536,9 @@ class DraftService:
                 pick_ban_data["lastActionStartMs"] = int(time.time() * 1000)
 
                 await persistence_service._update_pick_ban_data(match_id, pick_ban_data)
+                draft = await state_manager.get_draft_state(match_id)
+                if draft:
+                    draft.version = pick_ban_data["version"]
         except Exception:
             logger.exception(
                 "[Draft] Falha ao atualizar pick_ban_data no início do draft. match_id=%s",
@@ -715,7 +640,6 @@ class DraftService:
                 
                 # Busca nome do campeão se não fornecido
                 if not champion_name:
-                    from app.infrastructure.external.champion_service import get_champion_service
                     champion_service = get_champion_service()
                     champion = await champion_service.get_by_id(champion_id)
                     champion_name = champion.name if champion else f"Champion_{champion_id}"
@@ -761,6 +685,7 @@ class DraftService:
                 # Recalcula unavailable_champions (já está atualizado no draft state)
                 # Atualiza pick_ban_data
                 await persistence_service._update_pick_ban_data(match_id, pick_ban_data)
+                draft.version = pick_ban_data["version"]
                 
                 # Salva estado do draft
                 await state_manager.update_draft(match_id, lambda d: None)
@@ -775,7 +700,9 @@ class DraftService:
                 
                 return pick_ban_data
     
-    async def auto_pick_random(self, match_id: int) -> DraftActionResult:
+    async def auto_pick_random(
+        self, match_id: int, action_index: Optional[int] = None
+    ) -> Optional[DraftActionResult]:
         """
         Faz pick/ban automático quando timer expira.
         Seleciona campeão aleatório disponível.
@@ -783,8 +710,12 @@ class DraftService:
         draft = await state_manager.get_draft_state(match_id)
         if not draft or draft.is_complete:
             raise DraftNotFoundError(match_id)
+        if action_index is not None and action_index != draft.current_action_index:
+            return None  # o jogador agiu antes: a escolha automática venceu
+        action_index = draft.current_action_index
+        await self._ensure_champions()
         
-        current_slot = DRAFT_ORDER[draft.current_action_index]
+        current_slot = DRAFT_ORDER[action_index]
         team = current_slot.team
         action_type = current_slot.action_type
 
@@ -817,8 +748,17 @@ class DraftService:
             action_type=action_type,
             champion_id=champion["id"],
             champion_name=champion.get("name"),
+            action_index=action_index,
             _bypass_session_check=True,
+            _automatic=True,
         )
+
+    async def _ensure_champions(self) -> None:
+        """Carrega a lista quando ninguém carregou ainda (ex.: logo após reiniciar)."""
+        if self._all_champions:
+            return
+        champions = await get_champion_service().get_all()
+        self._all_champions = [{"id": c.id, "name": c.name, "key": c.key} for c in champions]
 
     def _select_auto_player(
         self,
@@ -910,13 +850,11 @@ class DraftService:
         broadcast: bool = True,
     ) -> bool:
         """Cancela um draft em andamento."""
-        if match_id in self._active_timers:
-            self._active_timers[match_id].cancel()
-            del self._active_timers[match_id]
-
+        await self._stop_task(self._active_timers, match_id)
         await self._cancel_bot_action(match_id)
         await self._cancel_bot_confirmation(match_id)
         
+        draft = await state_manager.get_draft_state(match_id)
         removed = await state_manager.remove_draft(match_id)
         
         if removed and broadcast:
@@ -925,6 +863,8 @@ class DraftService:
                 "match_id": match_id,
                 "matchId": match_id,
                 "reason": reason,
+                "version": draft.version,
+                "actionIndex": draft.current_action_index,
                 "players": recipients,
                 "recipients": recipients,
             })
@@ -999,10 +939,8 @@ class DraftService:
         if not draft:
             return
         
-        # Para o timer
-        if match_id in self._active_timers:
-            self._active_timers[match_id].cancel()
-            del self._active_timers[match_id]
+        # Para o timer (o último pick por tempo chega aqui de dentro dele)
+        await self._stop_task(self._active_timers, match_id)
 
         await self._cancel_bot_action(match_id)
         await self._cancel_bot_confirmation(match_id)
@@ -1013,6 +951,8 @@ class DraftService:
             "matchId": match_id,
             "blue_picks": draft.blue_picks,
             "red_picks": draft.red_picks,
+            "version": draft.version,
+            "actionIndex": draft.current_action_index,
             "recipients": recipients,
         })
         await DraftConfirmationService().transition_if_ready(match_id)
@@ -1048,15 +988,7 @@ class DraftService:
         
         CRÍTICO: Cancela timer anterior e bot action, depois inicia novo timer.
         """
-        # Cancela timer anterior
-        if match_id in self._active_timers:
-            old_timer = self._active_timers.pop(match_id, None)
-            if old_timer:
-                old_timer.cancel()
-                with suppress(asyncio.CancelledError):
-                    await old_timer
-        
-        # Cancela bot action pendente (se houver)
+        await self._stop_task(self._active_timers, match_id)
         await self._cancel_bot_action(match_id)
         
         # CRÍTICO: Atualiza timer_started_at no draft state antes de iniciar
@@ -1117,16 +1049,26 @@ class DraftService:
                     "seconds": remaining,
                     "timeRemaining": remaining,
                     "action_index": draft.current_action_index,
+                    "actionIndex": draft.current_action_index,
+                    "version": draft.version,
                     "recipients": recipients,
                 })
                 
                 await asyncio.sleep(1)
             
-            # Timer expirou - verifica novamente se ainda é a mesma ação
-            draft = await state_manager.get_draft_state(match_id)
-            if draft and draft.current_action_index == initial_action_index:
-                # Auto-pick apenas se ainda for a mesma ação
-                await self.auto_pick_random(match_id)
+            # Tempo esgotado: insiste enquanto a ação for a mesma, senão o draft para
+            while True:
+                draft = await state_manager.get_draft_state(match_id)
+                if not draft or draft.current_action_index != initial_action_index:
+                    return
+                try:
+                    await self.auto_pick_random(match_id, action_index=initial_action_index)
+                    return
+                except InvalidDraftActionError:
+                    return  # o clique chegou junto e venceu
+                except Exception:
+                    logger.exception("[Draft] Escolha automática falhou. match_id=%s", match_id)
+                    await asyncio.sleep(1)
             
         except asyncio.CancelledError:
             raise
@@ -1139,21 +1081,21 @@ class DraftService:
                 "recipients": await self._get_event_recipients(match_id),
             })
 
-    async def _cancel_bot_action(self, match_id: int) -> None:
-        """Cancela ação automática de bot pendente (se existir)."""
-        task = self._active_bot_actions.pop(match_id, None)
-        if task:
+    async def _stop_task(self, tasks: dict[int, asyncio.Task], match_id: int) -> None:
+        """Tira e cancela a task, menos quando é ela mesma que está agindo."""
+        task = tasks.pop(match_id, None)
+        if task and task is not asyncio.current_task():
             task.cancel()
             with suppress(asyncio.CancelledError):
                 await task
 
+    async def _cancel_bot_action(self, match_id: int) -> None:
+        """Cancela ação automática de bot pendente (se existir)."""
+        await self._stop_task(self._active_bot_actions, match_id)
+
     async def _cancel_bot_confirmation(self, match_id: int) -> None:
         """Cancela auto-confirmacao de bots pendente (se existir)."""
-        task = self._active_bot_confirmations.pop(match_id, None)
-        if task:
-            task.cancel()
-            with suppress(asyncio.CancelledError):
-                await task
+        await self._stop_task(self._active_bot_confirmations, match_id)
 
     async def _schedule_bot_confirmation(self, match_id: int) -> None:
         """Agenda a auto-confirmacao final de bots quando o draft termina."""
@@ -1201,34 +1143,6 @@ class DraftService:
             )
             return
 
-        # #region agent log
-        try:
-            # Pequena instrumentação para entender agendamentos de bot
-            import json, time
-            from pathlib import Path
-
-            log_path = Path("d:/lol-fazenda-inhouse/.cursor/debug.log")
-            payload = {
-                "sessionId": "debug-session",
-                "runId": "pre-fix",
-                "hypothesisId": "H1",
-                "location": "draft_service.py:_schedule_bot_action",
-                "message": "schedule_bot_action",
-                "data": {
-                    "match_id": match_id,
-                    "action_index": draft.current_action_index,
-                    "current_player": current_player,
-                    "phase": getattr(draft, "phase", None),
-                },
-                "timestamp": int(time.time() * 1000),
-            }
-            log_path.parent.mkdir(parents=True, exist_ok=True)
-            with log_path.open("a", encoding="utf-8") as f:
-                f.write(json.dumps(payload, ensure_ascii=False) + "\n")
-        except Exception:
-            # Instrumentação não deve quebrar fluxo principal
-            pass
-        # #endregion agent log
 
         delay_seconds = max(0, int(getattr(settings, "DRAFT_BOT_ACTION_DELAY_SECONDS", 3)))
         action_index = draft.current_action_index
@@ -1254,32 +1168,6 @@ class DraftService:
         try:
             await asyncio.sleep(delay_seconds)
 
-            # #region agent log
-            try:
-                import json, time
-                from pathlib import Path
-
-                log_path = Path("d:/lol-fazenda-inhouse/.cursor/debug.log")
-                payload = {
-                    "sessionId": "debug-session",
-                    "runId": "pre-fix",
-                    "hypothesisId": "H2",
-                    "location": "draft_service.py:_delayed_bot_action",
-                    "message": "before_should_execute_bot_action",
-                    "data": {
-                        "match_id": match_id,
-                        "action_index": action_index,
-                        "summoner_name": summoner_name,
-                        "delay_seconds": delay_seconds,
-                    },
-                    "timestamp": int(time.time() * 1000),
-                }
-                log_path.parent.mkdir(parents=True, exist_ok=True)
-                with log_path.open("a", encoding="utf-8") as f:
-                    f.write(json.dumps(payload, ensure_ascii=False) + "\n")
-            except Exception:
-                pass
-            # #endregion agent log
 
             if not await self._should_execute_bot_action(match_id, action_index, summoner_name):
                 logger.info(
@@ -1296,6 +1184,8 @@ class DraftService:
                 logger.warning(f"[Draft] Draft state não encontrado para match {match_id}")
                 return
             
+            await self._ensure_champions()
+
             # CRÍTICO: Atualiza unavailable_champions do banco ANTES de escolher campeão
             # Isso garante que temos a lista mais atualizada de campeões banidos/pickados
             await self._sync_unavailable_champions_from_db(match_id, draft)
@@ -1374,6 +1264,7 @@ class DraftService:
                 action_type=current_slot.action_type,
                 champion_id=champion["id"],
                 champion_name=champion.get("name"),
+                action_index=action_index,
                 _bypass_session_check=True,
             )
         except asyncio.CancelledError:
@@ -1403,34 +1294,6 @@ class DraftService:
             if latest_player and latest_player != summoner_name:
                 result = False
 
-        # #region agent log
-        try:
-            import json, time
-            from pathlib import Path
-
-            log_path = Path("d:/lol-fazenda-inhouse/.cursor/debug.log")
-            payload = {
-                "sessionId": "debug-session",
-                "runId": "pre-fix",
-                "hypothesisId": "H3",
-                "location": "draft_service.py:_should_execute_bot_action",
-                "message": "should_execute_bot_action_result",
-                "data": {
-                    "match_id": match_id,
-                    "expected_action_index": action_index,
-                    "draft_current_action_index": getattr(draft, "current_action_index", None) if draft else None,
-                    "summoner_name": summoner_name,
-                    "latest_player": latest_player if 'latest_player' in locals() else None,
-                    "result": result,
-                },
-                "timestamp": int(time.time() * 1000),
-            }
-            log_path.parent.mkdir(parents=True, exist_ok=True)
-            with log_path.open("a", encoding="utf-8") as f:
-                f.write(json.dumps(payload, ensure_ascii=False) + "\n")
-        except Exception:
-            pass
-        # #endregion agent log
 
         return result
 
@@ -1783,6 +1646,7 @@ class DraftService:
             "currentAction": state.current_action_index,
             "currentActionIndex": state.current_action_index,
             "currentIndex": state.current_action_index,
+            "actionIndex": state.current_action_index,
             "currentActionType": (
                 state.current_action_type.value
                 if hasattr(state.current_action_type, "value")

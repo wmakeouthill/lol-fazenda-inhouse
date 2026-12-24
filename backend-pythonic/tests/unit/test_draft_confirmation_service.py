@@ -216,7 +216,9 @@ async def test_complete_draft_schedules_bot_confirmations(monkeypatch) -> None:
     published_events: list[tuple[str, dict]] = []
 
     async def fake_get_draft_state(match_id: int):
-        return SimpleNamespace(blue_picks={"Bot1": 1}, red_picks={"Bot2": 2})
+        return SimpleNamespace(
+            blue_picks={"Bot1": 1}, red_picks={"Bot2": 2}, version=1, current_action_index=20
+        )
 
     async def fake_publish(event_name: str, payload: dict) -> None:
         published_events.append((event_name, payload))
@@ -279,6 +281,8 @@ async def test_complete_draft_schedules_bot_confirmations(monkeypatch) -> None:
                 "matchId": 77,
                 "blue_picks": {"Bot1": 1},
                 "red_picks": {"Bot2": 2},
+                "version": 1,
+                "actionIndex": 20,
                 "recipients": ["Bot1", "Bot2"],
             },
         )

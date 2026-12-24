@@ -13,6 +13,7 @@ from typing import Optional
 import httpx
 
 from app.infrastructure.cache.concurrency import event_bus
+from app.infrastructure.external.champion_fallback import CHAMPION_ID_TO_KEY
 
 logger = logging.getLogger(__name__)
 
@@ -84,6 +85,7 @@ class ChampionService:
         self._version: Optional[str] = None
         self._last_refresh: Optional[datetime] = None
         self._lock = asyncio.Lock()
+        self._load_lock = asyncio.Lock()
         self._refresh_task: Optional[asyncio.Task] = None
         self._background_refresh_task: Optional[asyncio.Task] = None
     
@@ -105,7 +107,7 @@ class ChampionService:
         """
         async with self._lock:
             try:
-                async with httpx.AsyncClient(timeout=30.0) as client:
+                async with httpx.AsyncClient(timeout=5.0) as client:
                     # Busca versão mais recente
                     versions_resp = await client.get(self.VERSIONS_URL)
                     versions_resp.raise_for_status()
@@ -144,6 +146,7 @@ class ChampionService:
                     return len(self._champions)
                     
             except Exception as e:
+                logger.warning("Falha ao buscar campeões no Data Dragon: %s", e)
                 await event_bus.publish("champions.refresh_error", {
                     "error": str(e),
                 })
@@ -282,13 +285,37 @@ class ChampionService:
     async def _ensure_loaded(self) -> None:
         """Garante que os dados foram carregados."""
         if not self._champions:
-            await self.refresh()
+            # os 10 pedem a lista juntos: só o primeiro espera a rede
+            async with self._load_lock:
+                if not self._champions:
+                    try:
+                        await self.refresh()
+                    except Exception:
+                        self._load_fallback()
         elif self._last_refresh:
             elapsed = datetime.now(UTC) - self._last_refresh
             if elapsed > timedelta(seconds=self._cache_ttl):
                 # Refresh em background para não bloquear
                 if self._background_refresh_task is None or self._background_refresh_task.done():
                     self._background_refresh_task = asyncio.create_task(self.refresh())
+    
+    def _load_fallback(self) -> None:
+        """Lista local, para o draft não depender do Data Dragon."""
+        for champion_id, key in CHAMPION_ID_TO_KEY.items():
+            champion = Champion(
+                id=champion_id,
+                key=key,
+                name=key,
+                title="",
+                tags=[],
+                image_url="",
+                splash_url=self.SPLASH_URL_TEMPLATE.format(base=self.DATA_DRAGON_BASE, key=key),
+            )
+            self._champions[champion_id] = champion
+            self._champions_by_key[key.lower()] = champion
+            self._champions_by_name[key.lower()] = champion
+        # vence o cache em 1 minuto, para tentar o Data Dragon de novo
+        self._last_refresh = datetime.now(UTC) - timedelta(seconds=self._cache_ttl - 60)
     
     async def _auto_refresh_task(self) -> None:
         """Task de atualização automática."""

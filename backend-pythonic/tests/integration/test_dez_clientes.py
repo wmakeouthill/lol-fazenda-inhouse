@@ -17,6 +17,7 @@ import subprocess
 import sys
 import time
 import uuid
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -26,8 +27,14 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from tests.integration.cliente_simulado import Cliente, esperar
 
+import app.application.services.draft_service as modulo_do_draft
 import app.domain.entities
+from app.application.services.draft_persistence_service import DraftPersistenceService
+from app.domain.entities.match import Match
 from app.domain.entities.queue_player import QueuePlayer
+from app.domain.enums.draft_action_type import DraftActionType
+from app.domain.exceptions import InvalidDraftActionError, NotYourTurnError
+from app.infrastructure.cache.state_manager import DraftState, state_manager
 from app.infrastructure.database.base import Base
 from app.infrastructure.repositories.queue_player_repository_impl import (
     SQLAlchemyQueuePlayerRepository,
@@ -341,6 +348,13 @@ async def test_ca2_todos_clicam_e_so_o_da_vez_vale(novos) -> None:
         assert acoes(tela(c, match_id)) == acoes(dados), f"tela de {c.nome} diverge do banco"
         conferir_versoes(c, match_id)
 
+    retrato = (await clientes[0].get(f"match/{match_id}/draft-session")).json()
+    assert isinstance(retrato["version"], int) and retrato["actionIndex"] == 20, retrato
+    sem_indice = await clientes[0].post("match/draft-action", {
+        "matchId": match_id, "playerId": clientes[0].nome, "championId": 1, "action": "ban",
+    })
+    assert sem_indice.status_code in (400, 422), sem_indice.text
+
 
 async def test_e02_fila_travada_nao_e_lida_por_duas_transacoes(banco: None) -> None:
     motor = create_async_engine(URL_DO_BANCO)
@@ -377,8 +391,8 @@ async def test_ca3_segundo_processo_se_recusa_a_subir(servidor: Servidor, novos)
 async def test_ca9_clique_junto_com_o_tempo_grava_uma_so(novos) -> None:
     clientes = await novos(*_nomes())
     match_id = await ate_o_draft(clientes)
-    # o servidor dispara a escolha automática quando o tempo inteiro chega a zero (~T-1)
-    for indice, folga in enumerate((-1.10, -1.04, -1.00, -0.97, -0.94, -0.90)):
+    # cliques logo antes, em cima e logo depois do prazo
+    for indice, folga in enumerate((-0.10, -0.03, 0.0, 0.02, 0.05, 0.12)):
         dados = await no_indice(match_id, indice)
         da_vez = next(c for c in clientes if c.nome == dados["currentPlayer"])
         tipo = dados["actions"][indice]["type"]
@@ -545,3 +559,133 @@ async def test_ca14_caio_tem_o_tempo_inteiro(novos) -> None:
     )
     assert resposta.status_code == 200, resposta.text
 
+
+async def test_acoes_seguidas_por_tempo_avisam_os_10(novos) -> None:
+    clientes = await novos(*_nomes())
+    match_id = await ate_o_draft(clientes)
+    await no_indice(match_id, 2, limite=2 * T_DRAFT + 6)
+    assert await esperar(
+        lambda: all(tela(c, match_id).get("currentIndex") == 2 for c in clientes), 3
+    ), [tela(c, match_id).get("currentIndex") for c in clientes]
+    _, dados = await partida_no_banco(match_id)
+    assert [a.get("automatic") for a in dados["actions"][:2]] == [True, True]
+
+
+async def test_data_dragon_fora_do_ar_nao_trava_o_draft(banco: None, tmp_path: Path) -> None:
+    servidor = Servidor(tmp_path, CAMPEOES_FORA="1")
+    await servidor.iniciar()
+    clientes = [Cliente(n, servidor.porta, servidor.porta_grpc) for n in _nomes()]
+    try:
+        await asyncio.gather(*[c.conectar() for c in clientes])
+        match_id = await ate_o_draft(clientes)
+        await jogar(clientes, match_id, fim=2)
+        dados = await no_indice(match_id, 4, limite=2 * T_DRAFT + 6)
+        campeoes = [a["championId"] for a in dados["actions"][:4]]
+        assert len(set(campeoes)) == 4, campeoes
+    finally:
+        await asyncio.gather(*[c.fechar() for c in clientes], return_exceptions=True)
+        servidor.parar()
+
+
+# --- o serviço do draft direto no banco (corridas que o teste de fora não força) ------
+
+
+@pytest.fixture
+async def servico(banco: None, monkeypatch: pytest.MonkeyPatch):
+    motor = create_async_engine(URL_DO_BANCO)
+    sessoes = async_sessionmaker(motor, expire_on_commit=False)
+    monkeypatch.setattr(modulo_do_draft, "AsyncSessionLocal", sessoes)
+    azul = ["Ana#123", "Ana#BR1", "Edu#BR1", "Gil#BR1", "Ivo#BR1"]
+    vermelho = [f"Ver{i}#BR1" for i in range(5)]
+    async with sessoes() as sessao:
+        partida = Match(status="draft", team1_players_json=azul, team2_players_json=vermelho)
+        sessao.add(partida)
+        await sessao.commit()
+        dados = await DraftPersistenceService(sessao).create_initial_pick_ban_data(
+            partida.id, azul, vermelho, phase="draft"
+        )
+    draft = modulo_do_draft.DraftService(timer_seconds=45)
+    await draft.restore_draft(partida.id, dados)
+    yield draft, partida.id, dados
+    await draft.cancel_draft(partida.id, broadcast=False)
+    await motor.dispose()
+
+
+async def _banir(draft, match_id: int, nome: str, campeao: int, indice: int | None = 0):
+    return await draft.process_action(
+        match_id, nome, DraftActionType.BAN, campeao, action_index=indice,
+        _bypass_session_check=True,
+    )
+
+
+async def test_nome_igual_com_outra_tag_nao_passa(servico) -> None:
+    draft, match_id, dados = servico
+    da_vez = dados["actions"][0]["byPlayer"]
+    outro = "Ana#BR1" if da_vez == "Ana#123" else "Ana#123"
+    with pytest.raises(NotYourTurnError):
+        await _banir(draft, match_id, outro, 10)
+
+
+async def test_escolha_automatica_vencida_e_descartada(servico) -> None:
+    draft, match_id, dados = servico
+    await _banir(draft, match_id, dados["actions"][0]["byPlayer"], 10)
+    await draft.auto_pick_random(match_id, action_index=0)
+    _, depois = await partida_no_banco(match_id)
+    assert depois["currentIndex"] == 1
+    assert depois["actions"][1]["championId"] is None
+
+
+async def test_clique_e_automatica_juntos_gravam_uma_so(servico) -> None:
+    draft, match_id, dados = servico
+    da_vez = dados["actions"][0]["byPlayer"]
+    resultados = await asyncio.gather(
+        _banir(draft, match_id, da_vez, 10),
+        draft.auto_pick_random(match_id, action_index=0),
+        return_exceptions=True,
+    )
+    assert all(not isinstance(r, Exception) or isinstance(r, InvalidDraftActionError)
+               for r in resultados), resultados
+    _, depois = await partida_no_banco(match_id)
+    assert depois["currentIndex"] == 1
+    assert depois["actions"][1]["championId"] is None
+
+
+async def test_falha_ao_gravar_nao_avanca_o_draft(servico, monkeypatch) -> None:
+    draft, match_id, dados = servico
+
+    async def falhar(*_args, **_kwargs):
+        raise ConnectionError("banco caiu")
+
+    monkeypatch.setattr(DraftPersistenceService, "_update_pick_ban_data", falhar)
+    with pytest.raises(ConnectionError):
+        await _banir(draft, match_id, dados["actions"][0]["byPlayer"], 10)
+    assert (await draft.get_draft_state(match_id)).current_action_index == 0
+    _, depois = await partida_no_banco(match_id)
+    assert depois["currentIndex"] == 0
+
+
+async def test_tempo_so_vence_no_prazo_cheio() -> None:
+    inicio = datetime.now(UTC) - timedelta(milliseconds=500)
+    estado = DraftState(match_id=1, timer_seconds=1, timer_started_at=inicio)
+    assert estado.timer_remaining == 1
+
+
+async def test_escolha_automatica_que_falha_tenta_de_novo(servico, monkeypatch) -> None:
+    draft, match_id, _ = servico
+    gravar = DraftPersistenceService._update_pick_ban_data
+    falhas = []
+
+    async def falhar_uma_vez(*args, **kwargs):
+        if not falhas:
+            falhas.append(1)
+            raise ConnectionError("banco caiu")
+        return await gravar(*args, **kwargs)
+
+    monkeypatch.setattr(DraftPersistenceService, "_update_pick_ban_data", falhar_uma_vez)
+    estado = await state_manager.get_draft_state(match_id)
+    estado.timer_started_at = datetime.now(UTC) - timedelta(seconds=60)
+    await draft._activate_timer_task(match_id)
+    assert await esperar(lambda: estado.current_action_index == 1, 6), falhas
+    assert falhas
+    _, dados = await partida_no_banco(match_id)
+    assert dados["currentIndex"] == 1, "a memória avançou sem o banco"

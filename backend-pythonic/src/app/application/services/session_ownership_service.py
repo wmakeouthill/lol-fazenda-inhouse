@@ -17,13 +17,13 @@ PLAYER_NAME_KEYS = {
 
 def find_player_custom_session_id(source: Any, summoner_name: str) -> str:
     """Return the custom session id bound to a player in match payload data."""
-    normalized_summoner = _normalize_identity(summoner_name)
+    normalized_summoner = normalize_identity(summoner_name)
     if not normalized_summoner:
         return ""
 
     for node in _iter_dicts(source):
         node_summoner = _extract_player_name(node)
-        if _normalize_identity(node_summoner) != normalized_summoner:
+        if normalize_identity(node_summoner) != normalized_summoner:
             continue
 
         session_id = _extract_custom_session_id(node)
@@ -86,7 +86,7 @@ def _extract_custom_session_id(node: dict[str, Any]) -> str:
     return ""
 
 
-def _normalize_identity(value: Any) -> str:
+def normalize_identity(value: Any) -> str:
     return str(value or "").strip().lower().replace(" ", "")
 
 

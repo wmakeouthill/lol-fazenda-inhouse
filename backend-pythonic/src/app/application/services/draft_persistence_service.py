@@ -183,6 +183,8 @@ class DraftPersistenceService:
         champion_id: int,
         champion_name: Optional[str] = None,
         by_player: Optional[str] = None,
+        *,
+        automatic: bool = False,
     ) -> dict[str, Any]:
         """
         Atualiza uma ação do draft (pick ou ban).
@@ -210,6 +212,11 @@ class DraftPersistenceService:
             champion_name=champion_name,
             by_player=by_player,
         )
+        
+        if automatic:
+            next(a for a in pick_ban_data["actions"] if a.get("index") == action_index)[
+                "automatic"
+            ] = True
         
         # CRÍTICO: Garantir que 'phases' está sincronizado com 'actions' (frontend espera 'phases')
         if "actions" in pick_ban_data and pick_ban_data["actions"]:
@@ -384,7 +391,21 @@ class DraftPersistenceService:
         
         return pick_ban_data
     
-    async def get_pick_ban_data(self, match_id: int) -> Optional[dict[str, Any]]:
+    async def lock_match(self, match_id: int) -> Optional[tuple[str, dict[str, Any]]]:
+        """Trava a linha da partida até o commit e devolve (status, pick_ban_data)."""
+        stmt = (
+            select(Match.status, Match.pick_ban_data)
+            .where(Match.id == match_id)
+            .with_for_update()
+        )
+        row = (await self._session.execute(stmt)).one_or_none()
+        if row is None:
+            return None
+        return row[0], row[1] if isinstance(row[1], dict) else {}
+    
+    async def get_pick_ban_data(
+        self, match_id: int, *, for_update: bool = False
+    ) -> Optional[dict[str, Any]]:
         """
         Recupera pick_ban_data de uma partida.
         
@@ -395,6 +416,8 @@ class DraftPersistenceService:
             pick_ban_data dict ou None
         """
         stmt = select(Match.pick_ban_data).where(Match.id == match_id)
+        if for_update:
+            stmt = stmt.with_for_update()
         result = await self._session.execute(stmt)
         row = result.scalar_one_or_none()
         
@@ -506,7 +529,9 @@ class DraftPersistenceService:
         match_id: int,
         pick_ban_data: dict[str, Any],
     ) -> None:
-        """Atualiza pick_ban_data no banco."""
+        """Atualiza pick_ban_data no banco; cada gravação soma 1 em `version`."""
+        atual = await self.get_pick_ban_data(match_id, for_update=True)
+        pick_ban_data["version"] = int((atual or {}).get("version") or 0) + 1
         stmt = (
             update(Match)
             .where(Match.id == match_id)

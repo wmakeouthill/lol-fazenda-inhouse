@@ -6,6 +6,7 @@ Mantém estado de filas, partidas ativas, drafts em memória.
 """
 
 import asyncio
+import math
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Optional
@@ -109,6 +110,7 @@ class DraftState:
     timer_started_at: Optional[datetime] = None
     timer_seconds: int = 45  # ✅ Aumentado de 30 para 45 segundos (consistência com DEFAULT_TIMER_SECONDS)
     current_action_started_at: Optional[datetime] = None  # Para verificação de timeout
+    version: int = 0  # última `version` gravada no pick_ban_data
     
     # Jogadores por time
     blue_team: dict[str, DraftPlayerState] = field(default_factory=dict)
@@ -150,7 +152,8 @@ class DraftState:
         if self.timer_started_at is None:
             return self.timer_seconds
         elapsed = (_utcnow() - self.timer_started_at).total_seconds()
-        return max(0, int(self.timer_seconds - elapsed))
+        # arredonda para cima: truncar fazia o prazo vencer até 1 s antes
+        return max(0, math.ceil(self.timer_seconds - elapsed))
 
 
 class StateManager:

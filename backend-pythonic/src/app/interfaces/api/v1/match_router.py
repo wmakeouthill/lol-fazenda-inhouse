@@ -504,7 +504,7 @@ class DraftActionRequest(BaseModel):
     playerId: str = Field(..., alias="playerId")
     championId: int = Field(..., alias="championId", ge=1)
     action: str = Field(..., description="Tipo da ação: 'ban' ou 'pick'")
-    actionIndex: Optional[int] = Field(None, alias="actionIndex", description="Índice da ação (0-19)")
+    actionIndex: int = Field(..., alias="actionIndex", description="Índice da ação (0-19)")
     confirmed: Optional[bool] = Field(False, description="Se a ação foi confirmada")
     
     model_config = {"populate_by_name": True}
@@ -534,6 +534,8 @@ async def process_draft_action(
         InvalidDraftActionError,
         NotYourTurnError,
         ChampionNotAvailableError,
+        DraftAlreadyCompleteError,
+        MatchNotFoundError,
     )
     
     try:
@@ -619,10 +621,15 @@ async def process_draft_action(
         )
 
         return result_payload
-    except DraftNotFoundError as exc:
+    except (DraftNotFoundError, MatchNotFoundError) as exc:
         logger.error(f"[DraftAction] Draft não encontrado: {exc}")
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
-    except (InvalidDraftActionError, NotYourTurnError, ChampionNotAvailableError) as exc:
+    except (
+        InvalidDraftActionError,
+        NotYourTurnError,
+        ChampionNotAvailableError,
+        DraftAlreadyCompleteError,
+    ) as exc:
         logger.warning(
             f"[DraftAction] Erro de validação: match_id={payload.matchId} "
             f"player={payload.playerId} error={exc}"
@@ -951,22 +958,6 @@ async def get_draft_session(match_id: int):
     - timeRemaining/timerSeconds
     - teams/players com picks/bans
     """
-    # #region agent log
-    try:
-        import json, time as _time
-        with open(r"d:\lol-fazenda-inhouse\.cursor\debug.log", "a", encoding="utf-8") as _f:
-            _f.write(json.dumps({
-                "sessionId": "debug-session",
-                "runId": "pre-fix",
-                "hypothesisId": "DS1",
-                "location": "match_router.get_draft_session:640",
-                "message": "get_draft_session called",
-                "data": {"matchId": match_id},
-                "timestamp": int(_time.time() * 1000),
-            }) + "\n")
-    except Exception:
-        pass
-    # #endregion agent log
 
     async with AsyncSessionLocal() as session:
         persistence_service = DraftPersistenceService(session)
@@ -988,52 +979,14 @@ async def get_draft_session(match_id: int):
             else:
                 pick_ban_data["actions"] = []
 
-    def _sync_current_action_fields(action_index: int | None) -> None:
-        if action_index is None:
-            return
-        actions = pick_ban_data.get("actions") or pick_ban_data.get("phases") or []
-        current_action = next((a for a in actions if a.get("index") == action_index), None)
-        if current_action:
-            pick_ban_data["currentPlayer"] = current_action.get("byPlayer")
-            pick_ban_data["currentActionType"] = current_action.get("type")
-            pick_ban_data["currentPhase"] = current_action.get("phase")
-            team_value = current_action.get("team")
-            if team_value == 1:
-                pick_ban_data["currentTeam"] = "blue"
-            elif team_value == 2:
-                pick_ban_data["currentTeam"] = "red"
-        elif action_index >= len(actions):
-            pick_ban_data["currentPlayer"] = None
-
-    # Enriquecer com estado volátil do draft (timer, ação atual)
+    # índice e version vêm do banco; da memória, só o relógio da mesma ação
+    action_index = pick_ban_data.get("currentIndex", 0)
+    pick_ban_data["matchId"] = match_id
+    pick_ban_data.setdefault("version", 0)
+    pick_ban_data["actionIndex"] = action_index
     draft_state = await state_manager.get_draft_state(match_id)
-    if draft_state:
+    if draft_state and draft_state.current_action_index == action_index:
         pick_ban_data["timeRemaining"] = draft_state.timer_remaining
         pick_ban_data["timerSeconds"] = draft_state.timer_seconds
-        pick_ban_data["currentAction"] = draft_state.current_action_index
-        pick_ban_data["currentIndex"] = draft_state.current_action_index
-        _sync_current_action_fields(draft_state.current_action_index)
-
-    # #region agent log
-    try:
-        import json, time as _time
-        with open(r"d:\lol-fazenda-inhouse\.cursor\debug.log", "a", encoding="utf-8") as _f:
-            _f.write(json.dumps({
-                "sessionId": "debug-session",
-                "runId": "pre-fix",
-                "hypothesisId": "DS2",
-                "location": "match_router.get_draft_session:678",
-                "message": "get_draft_session returning",
-                "data": {
-                    "matchId": match_id,
-                    "hasDraftState": draft_state is not None,
-                    "currentAction": pick_ban_data.get("currentAction"),
-                    "phasesCount": len(pick_ban_data.get("phases", [])),
-                },
-                "timestamp": int(_time.time() * 1000),
-            }) + "\n")
-    except Exception:
-        pass
-    # #endregion agent log
 
     return pick_ban_data
