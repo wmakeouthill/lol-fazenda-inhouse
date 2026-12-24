@@ -415,8 +415,14 @@ class DraftService:
                 if match_status != MatchStatus.DRAFT.value:
                     raise InvalidDraftActionError(f"Partida {match_id} não está em draft")
                 if action_index is not None and action_index != current_index:
+                    logger.info(
+                        "Partida %s: ação atrasada ou repetida (esperado action_index %s, veio %s)",
+                        match_id,
+                        current_index,
+                        action_index,
+                    )
                     raise InvalidDraftActionError(
-                        f"Expected action_index {current_index}, got {action_index}"
+                        "O tempo dessa escolha acabou ou ela já foi feita."
                     )
 
                 current_slot = DRAFT_ORDER[current_index]
