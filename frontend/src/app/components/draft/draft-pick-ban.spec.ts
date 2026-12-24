@@ -262,6 +262,7 @@ describe('Draft: estado vindo do servidor', () => {
     await create(5, real(serverState(1, { timeRemaining: 17 })));
     component.showChampionModal.set(true);
     settle();
+    expect(text('.current-action-text')).toContain('Banir Campeão'); // o topo da tela também
     const header = () => text('app-draft-champion-modal .modal-header');
     expect(header()).toContain('Banir Campeão');
     expect(header()).toContain(`${NAMES[5]} - Time Vermelho (Você)`);

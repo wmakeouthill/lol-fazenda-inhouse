@@ -1476,7 +1476,7 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
     const currentPhase = currentSession.phases[currentSession.currentAction];
     if (!currentPhase) return '';
 
-    return currentPhase.action === 'ban' ? 'Banir Campeão' : 'Escolher Campeão';
+    return (currentPhase.type ?? currentPhase.action) === 'ban' ? 'Banir Campeão' : 'Escolher Campeão';
   }
 
   getCurrentActionIcon(): string {
@@ -1487,7 +1487,7 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
     const currentPhase = currentSession.phases[currentSession.currentAction];
     if (!currentPhase) return '';
 
-    return currentPhase.action === 'ban' ? '🚫' : '⭐';
+    return (currentPhase.type ?? currentPhase.action) === 'ban' ? '🚫' : '⭐';
   }
 
   isPlayerBot(player: any): boolean {
