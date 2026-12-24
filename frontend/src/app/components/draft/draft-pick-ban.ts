@@ -32,6 +32,9 @@ function saveLogToRoot(message: string, filename: string = 'draft-debug.log') {
 // ✅ NOVO: Instância GLOBAL de áudio para evitar múltiplas músicas tocando simultaneamente
 // Audio is now managed by AudioService
 
+/** Sem resposta nisso, a tela volta a aceitar cliques; o retrato mostra o que valeu. */
+const REQUEST_TIMEOUT_MS = 15_000;
+
 @Component({
   selector: 'app-draft-pick-ban',
   standalone: true,
@@ -370,12 +373,13 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
     }
   }
 
-  /** Três segundos sem notícia do servidor no meio do draft é sinal de evento perdido. */
+  /**
+   * Três segundos sem notícia do servidor é sinal de evento perdido. Vale até a partida começar
+   * (aí a tela é destruída): placar e troca de campeão vêm depois da última ação.
+   */
   private watchServer(): void {
     this.serverWatch = setInterval(() => {
-      const session = this.session();
-      const drafting = !!session?.phases?.length && session.currentAction < session.phases.length;
-      if (drafting && Date.now() - this.lastServerAt >= 3000) void this.refreshSnapshot();
+      if (this.session()?.phases?.length && Date.now() - this.lastServerAt >= 3000) void this.refreshSnapshot();
     }, 1000);
   }
 
@@ -941,13 +945,19 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
     this.cdr.markForCheck();
   }
 
+  /** Nome de quem está na vez, como o servidor o escreve. */
+  private turnName(): string | undefined {
+    const session = this.session();
+    return session?.currentPlayer ?? session?.phases?.[session.currentAction]?.byPlayer;
+  }
+
   /** É a minha vez só quando o nome que o servidor diz é o meu. */
   private checkIfMyTurn(): boolean {
     const session = this.session();
     const me = this.currentPlayer();
     if (!session || !me) return false;
 
-    const turn = session.currentPlayer ?? session.phases?.[session.currentAction]?.byPlayer;
+    const turn = this.turnName();
     const myNames = [
       me.gameName && me.tagLine ? `${me.gameName}#${me.tagLine}` : null,
       me.summonerName,
@@ -1122,11 +1132,9 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
     return laneNames[lane] || laneNames['unknown'];
   }
 
+  /** A vaga de quem está na vez (não a de quem está olhando). */
   isCurrentPlayer(player: any): boolean {
-    // ✅ SIGNALS: Obter valor atual do currentPlayer
-    const currentPlayerData = this.currentPlayer();
-    if (!currentPlayerData || !player) return false;
-    return this.botService.comparePlayers(currentPlayerData, player);
+    return sameName(player?.summonerName, this.turnName());
   }
 
   isCurrentPlayerForPick(team: 'blue' | 'red', pickIndex: number): boolean {
@@ -1508,7 +1516,7 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
     // ✅ SIGNALS: Obter valor atual da sessão
     const currentSession = this.session();
     if (!currentSession?.phases?.length) return false;
-    return currentSession.currentAction >= currentSession.phases.length - 1;
+    return currentSession.currentAction >= currentSession.phases.length;
   }
 
   // ✅ MÉTODOS DE INTERFACE
@@ -1651,8 +1659,15 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
     logDraft('🎯 [onanySelected] === CAMPEÃO SELECIONADO ===');
     logDraft('🎯 [onanySelected] Campeão selecionado:', champion.name);
 
-    // ✅ PROTEÇÃO: Marcar ação como em progresso
     this.isActionInProgress = true;
+    try {
+      await this.sendChoice(champion);
+    } finally {
+      this.isActionInProgress = false; // solta em qualquer saída
+    }
+  }
+
+  private async sendChoice(champion: any): Promise<void> {
 
     // ✅ SIGNALS: Obter valores atuais
     const currentSession = this.session();
@@ -1676,7 +1691,6 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
     if (!currentSession) {
       logDraft('❌ [onanySelected] Session não existe');
       saveLogToRoot(`❌ [onanySelected] Session não existe`);
-      this.isActionInProgress = false;
       return;
     }
 
@@ -1689,7 +1703,6 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
       saveLogToRoot(`🔄 [onanySelected] Editando pick de ${editingPlayer.playerId} para ${champion.name}`);
 
       await this.updatePlayerPick(editingPlayer.playerId, champion);
-      this.isActionInProgress = false;
 
       // ✅ SIGNALS: Resetar modo de edição (modal será reaberto por updatePlayerPick)
       this.isEditingMode.set(false);
@@ -1705,7 +1718,6 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
 
     // draft completo: só a edição (acima) troca campeão
     if (this.isDraftReadyForConfirmation(currentSession)) {
-      this.isActionInProgress = false;
       return;
     }
 
@@ -1713,7 +1725,6 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
     if (!currentPhase) {
       logDraft('❌ [onanySelected] Fase atual não existe');
       saveLogToRoot(`❌ [onanySelected] Fase atual não existe para currentAction=${currentSession.currentAction}`);
-      this.isActionInProgress = false;
       return;
     }
 
@@ -1728,7 +1739,6 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
       logDraft(`❌ [onanySelected] Fase atual não tem tipo de ação válido: ${JSON.stringify(currentPhase)}`);
       saveLogToRoot(`❌ [onanySelected] Fase atual não tem tipo de ação válido. action=${currentPhase.action}, type=${currentPhase.type}`);
       this.isWaitingBackend.set(false);
-      this.isActionInProgress = false;
       return;
     }
 
@@ -1742,64 +1752,13 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
     if (effectiveMatchId) {
       saveLogToRoot(`🎯 [onanySelected] Usando matchId: ${effectiveMatchId}`);
       try {
-        // 🔍 DEBUG: Mostrar TODO o conteúdo de currentPlayer
-        saveLogToRoot(`🔍 [onanySelected] currentPlayer COMPLETO: ${JSON.stringify(currentPlayerData, null, 2)}`);
-        saveLogToRoot(`🔍 [onanySelected] currentPhase.playerName: ${currentPhase.playerName}`);
-        saveLogToRoot(`🔍 [onanySelected] currentPhase.playerId: ${currentPhase.playerId}`);
-
-        // ✅ CORREÇÃO CRÍTICA: Buscar dados do LCU diretamente para garantir identificação correta
-        let playerIdentifier = '';
-
-        try {
-          // ✅ PRIORIDADE 1: Buscar do LCU via Electron (mais confiável)
-          if ((globalThis.window as any).electronAPI?.lcu?.getCurrentSummoner) {
-            const lcuSummoner = await (globalThis.window as any).electronAPI.lcu.getCurrentSummoner();
-            if (lcuSummoner?.gameName && lcuSummoner?.tagLine) {
-              playerIdentifier = `${lcuSummoner.gameName}#${lcuSummoner.tagLine}`;
-              saveLogToRoot(`🎯 [onanySelected] Usando LCU gameName#tagLine: ${playerIdentifier}`);
-            } else if (lcuSummoner?.displayName) {
-              playerIdentifier = lcuSummoner.displayName;
-              saveLogToRoot(`🎯 [onanySelected] Usando LCU displayName: ${playerIdentifier}`);
-            }
-          }
-        } catch (lcuError) {
-          saveLogToRoot(`⚠️ [onanySelected] Erro ao buscar LCU: ${lcuError}`);
-        }
-
-        // ✅ PRIORIDADE 2: Se não conseguiu do LCU, tentar outras fontes
-        if (!playerIdentifier) {
-          // Prioridade 2a: gameName#tagLine do currentPlayerData
-          if (currentPlayerData?.gameName && currentPlayerData?.tagLine) {
-            playerIdentifier = `${currentPlayerData.gameName}#${currentPlayerData.tagLine}`;
-            saveLogToRoot(`🎯 [onanySelected] Usando currentPlayerData gameName#tagLine: ${playerIdentifier}`);
-          } else if (currentPlayerData?.displayName) {
-            // Prioridade 2b: displayName (pode incluir tag)
-            playerIdentifier = currentPlayerData.displayName;
-            saveLogToRoot(`🎯 [onanySelected] Usando currentPlayerData displayName: ${playerIdentifier}`);
-          } else if (currentPhase.playerName) {
-            // Prioridade 2c: playerName da fase (vem do backend com formato correto)
-            playerIdentifier = currentPhase.playerName;
-            saveLogToRoot(`🎯 [onanySelected] Usando playerName da fase: ${playerIdentifier}`);
-          } else if (currentPhase.playerId) {
-            // Prioridade 2d: playerId da fase
-            playerIdentifier = currentPhase.playerId;
-            saveLogToRoot(`🎯 [onanySelected] Usando playerId da fase: ${playerIdentifier}`);
-          } else if (currentPlayerData?.summonerName) {
-            // Prioridade 2e: summonerName (pode não ter tag)
-            playerIdentifier = currentPlayerData.summonerName;
-            saveLogToRoot(`🎯 [onanySelected] Usando summonerName: ${playerIdentifier}`);
-          } else if (currentPlayerData?.puuid) {
-            // Última opção: PUUID
-            playerIdentifier = currentPlayerData.puuid;
-            saveLogToRoot(`🎯 [onanySelected] Usando PUUID como fallback: ${playerIdentifier}`);
-          }
-        }
+        // o nome é o que o servidor diz ser da vez (a sessão é conferida lá): nada espera o LoL
+        const playerIdentifier = this.turnName();
 
         if (!playerIdentifier) {
           logDraft('❌ [onanySelected] Não foi possível identificar o jogador');
           saveLogToRoot(`❌ [onanySelected] Não foi possível identificar o jogador - abortando`);
           this.isWaitingBackend.set(false);
-          this.isActionInProgress = false;
           return;
         }
 
@@ -1812,7 +1771,6 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
           logDraft(`❌ [onanySelected] Champion ID inválido: ${champion.key || champion.id}`);
           saveLogToRoot(`❌ [onanySelected] Champion ID inválido: ${champion.key || champion.id} - abortando`);
           this.isWaitingBackend.set(false);
-          this.isActionInProgress = false;
           return;
         }
 
@@ -1823,7 +1781,6 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
           logDraft(`❌ [onanySelected] Tipo de ação inválido ou ausente: ${actionType}`);
           saveLogToRoot(`❌ [onanySelected] Tipo de ação inválido ou ausente: ${actionType} - abortando`);
           this.isWaitingBackend.set(false);
-          this.isActionInProgress = false;
           return;
         }
 
@@ -1860,17 +1817,15 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
           headers['Idempotency-Key'] = `draft-action:${effectiveMatchId}:${actionType}:${championIdNumber}:${keyBase}:${uniqueSuffix}`;
         }
 
-        await firstValueFrom(this.http.post(url, requestData, { headers }));
+        await firstValueFrom(this.http.post(url, requestData, { headers }).pipe(timeout(REQUEST_TIMEOUT_MS)));
         saveLogToRoot(`✅ [onanySelected] Ação aceita pelo servidor`);
         void this.refreshSnapshot();
         this.isWaitingBackend.set(false);
-        this.isActionInProgress = false;
       } catch (error: any) {
         logDraft('❌ [onanySelected] Servidor recusou a ação:', error);
         saveLogToRoot(`❌ [onanySelected] Recusada: ${error?.status} ${JSON.stringify(error?.error)}`);
         this.showActionError(error);
         this.isWaitingBackend.set(false);
-        this.isActionInProgress = false;
         this.updateDraftState(); // ainda é a minha vez: reabre a escolha
         void this.refreshSnapshot();
       }
@@ -1878,7 +1833,6 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
       logDraft('❌ [onanySelected] Nenhum matchId disponível');
       saveLogToRoot(`❌ [onanySelected] Nenhum matchId disponível`);
       this.isWaitingBackend.set(false);
-      this.isActionInProgress = false;
     }
   }
 
@@ -2105,7 +2059,7 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
             ...this.apiService.getAuthenticatedHeaders(),
             'Idempotency-Key': `draft-change:${matchId}:${championId}:${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
           }
-        }));
+        }).pipe(timeout(REQUEST_TIMEOUT_MS)));
       void this.refreshSnapshot();
     } catch (error: any) {
       logDraft('❌ [updatePlayerPick] Servidor recusou a troca:', error);

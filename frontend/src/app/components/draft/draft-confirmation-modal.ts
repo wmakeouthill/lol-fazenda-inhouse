@@ -1306,38 +1306,16 @@ export class DraftConfirmationModalComponent implements OnInit, OnDestroy {
       return;
     }
 
-    // ✅ PASSO 1: Buscar dados do jogador LOGADO via LCU (Electron Gateway)
-    const electronAPI = (globalThis.window as any).electronAPI;
-    if (!electronAPI || !electronAPI.lcu || !electronAPI.lcu.getCurrentSummoner) {
-      console.error('❌ [EDITAR MEU PICK] Electron API não disponível');
-      logConfirmationModal('❌ [startEditingCurrentPlayer] Electron API não disponível');
+    // o app já sabe quem é: nada espera o LoL responder
+    const me = this.currentPlayer();
+    const playerIdentifier: string | undefined =
+      me?.gameName && me?.tagLine ? `${me.gameName}#${me.tagLine}` : me?.summonerName;
+    if (!playerIdentifier) {
+      logConfirmationModal('❌ [startEditingCurrentPlayer] Jogador não identificado');
       return;
     }
 
     try {
-      console.log('🔍 [EDITAR MEU PICK] Buscando jogador atual do LCU...');
-      const lcuSummoner = await electronAPI.lcu.getCurrentSummoner();
-
-      if (!lcuSummoner) {
-        console.error('❌ [EDITAR MEU PICK] Não foi possível obter dados do LCU');
-        logConfirmationModal('❌ [startEditingCurrentPlayer] LCU summoner não encontrado');
-        return;
-      }
-
-      console.log('✅ [EDITAR MEU PICK] Dados do LCU:', {
-        gameName: lcuSummoner.gameName,
-        tagLine: lcuSummoner.tagLine,
-        displayName: lcuSummoner.displayName
-      });
-
-      // ✅ PASSO 2: Construir identificador gameName#tagLine
-      const gameName = lcuSummoner.gameName || lcuSummoner.displayName;
-      const tagLine = lcuSummoner.tagLine || '';
-      const playerIdentifier = tagLine ? `${gameName}#${tagLine}` : gameName;
-
-      console.log('🎯 [EDITAR MEU PICK] Identificador do jogador:', playerIdentifier);
-      logConfirmationModal('🎯 [startEditingCurrentPlayer] playerIdentifier:', playerIdentifier);
-
       // ✅ DEBUG: Mostrar TODAS as phases disponíveis
       const currentSession = this.session();
       if (!currentSession) {

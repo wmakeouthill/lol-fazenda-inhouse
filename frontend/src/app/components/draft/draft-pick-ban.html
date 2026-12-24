@@ -239,7 +239,8 @@
 
   <!-- Modals -->
   <app-draft-champion-modal [session]="session()" [currentPlayer]="currentPlayer()" [isVisible]="showChampionModal()"
-    [isEditingMode]="isEditingMode()" (onClose)="showChampionModal.set(false)"
+    [isEditingMode]="isEditingMode()" [editingPhaseIndex]="currentEditingPlayer()?.phaseIndex ?? null"
+    [timeRemaining]="timeRemaining()" (onClose)="showChampionModal.set(false)"
     (onanySelected)="onanySelected($event)">
   </app-draft-champion-modal>
 

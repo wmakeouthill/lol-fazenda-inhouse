@@ -25,10 +25,10 @@
         </div>
       </div>
 
-      <!-- Timer do Modal -->
-      <div class="modal-timer-section">
-        <div class="modal-timer" [class.warning]="getDraftTimer() <= 10">
-          ⏱️ {{ getDraftTimer() }}s
+      <!-- Timer do Modal (a edição, depois do draft, não tem prazo) -->
+      <div class="modal-timer-section" *ngIf="!isEditingMode">
+        <div class="modal-timer" [class.warning]="timeRemaining <= 10">
+          ⏱️ {{ timeRemaining }}s
         </div>
       </div>
 

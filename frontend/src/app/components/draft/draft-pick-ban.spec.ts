@@ -87,6 +87,7 @@ describe('Draft: estado vindo do servidor', () => {
   });
 
   afterEach(() => {
+    delete (window as any).electronAPI;
     fixture?.destroy();
     jasmine.clock().uninstall();
   });
@@ -200,5 +201,85 @@ describe('Draft: estado vindo do servidor', () => {
       http.expectOne((r) => r.url.endsWith('/draft/7/changePick')).flush(serverState(20, { version: 22 + turn }));
       await click;
     }
+  });
+
+  /** O servidor manda o time como número. */
+  const real = (state: any) => {
+    const actions = state.actions.map((a: any) => ({ ...a, team: a.team === 'blue' ? 1 : 2 }));
+    return { ...state, actions, phases: actions };
+  };
+  const text = (selector: string) => fixture.nativeElement.querySelector(selector)?.textContent.replace(/\s+/g, ' ');
+  const hangingLol = () => (window as any).electronAPI = { lcu: { getCurrentSummoner: () => new Promise(() => {}) } };
+  const annie = { id: 'Annie', key: '1', name: 'Annie' };
+  const action = () => http.expectOne((r) => r.url.endsWith('/match/draft-action'));
+
+  it('E51: o clique não espera o LoL responder', async () => {
+    hangingLol();
+    await create(0);
+    void component.onanySelected(annie);
+    await micro();
+    expect(action().request.body.playerId).toBe(NAMES[0]);
+  });
+
+  it('E51: pedido sem resposta solta a tela para o próximo clique', async () => {
+    await create(0);
+    const first = component.onanySelected(annie);
+    action();
+    jasmine.clock().tick(16000);
+    await first;
+    void component.onanySelected(annie);
+    await micro();
+    action();
+  });
+
+  it('E51: editar o próprio pick também não espera o LoL', async () => {
+    hangingLol();
+    await create(0, serverState(20));
+    ([...fixture.nativeElement.querySelectorAll('button')] as HTMLButtonElement[])
+      .find((b) => b.textContent!.includes('Editar Minha Seleção'))!.click();
+    await micro();
+    expect(component.showChampionModal()).toBeTrue();
+  });
+
+  it('E52: depois da última ação a tela de confirmação se corrige sozinha', async () => {
+    await create(0, serverState(20));
+    jasmine.clock().tick(4100);
+    const pending = snapshots();
+    expect(pending.length).toBe(1);
+    pending[0].flush(serverState(20, { version: 22, confirmations: [NAMES[1]] }));
+    await micro();
+    expect(component.confirmationData()?.confirmations).toEqual([NAMES[1]]);
+  });
+
+  it('E56: o destaque é da vaga de quem está na vez, não de quem olha', async () => {
+    await create(0, serverState(1));
+    const slots = [...fixture.nativeElement.querySelectorAll('.pick-slot.current-turn')] as HTMLElement[];
+    expect(slots.length).toBe(1);
+    expect(slots[0].textContent).toContain(NAMES[5]);
+  });
+
+  it('E57: a escolha mostra jogador, time, ação e tempo reais, também na edição', async () => {
+    await create(5, real(serverState(1, { timeRemaining: 17 })));
+    component.showChampionModal.set(true);
+    settle();
+    const header = () => text('app-draft-champion-modal .modal-header');
+    expect(header()).toContain('Banir Campeão');
+    expect(header()).toContain(`${NAMES[5]} - Time Vermelho (Você)`);
+    expect(header()).toMatch(/1[5-7]s/);
+
+    component.showChampionModal.set(false);
+    updated(real(serverState(20)));
+    component.onConfirmationModalEditPick({ playerId: NAMES[0], phaseIndex: 10 });
+    settle();
+    expect(header()).toContain('Escolher Campeão');
+    expect(header()).toContain(`${NAMES[0]} - Time Azul`);
+    expect(header()).not.toContain('⏱');
+  });
+
+  it('E60: "Ir para Confirmação" só aparece depois do último pick', async () => {
+    await create(0, serverState(19));
+    expect(fixture.nativeElement.textContent).not.toContain('Ir para Confirmação');
+    updated(serverState(20));
+    expect(fixture.nativeElement.textContent).toContain('Ir para Confirmação');
   });
 });

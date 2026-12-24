@@ -5,6 +5,7 @@ import { DataDragonService } from '../../services/data-dragon.service';
 import { AudioService } from '../../services/audio.service';
 import { Subject } from 'rxjs';
 import { debounceTime, distinctUntilChanged } from 'rxjs/operators';
+import { sameName } from './draft-state';
 
 interface PickBanPhase {
   team: 'blue' | 'red';
@@ -44,8 +45,8 @@ export class DraftanyModalComponent implements OnInit, OnDestroy, OnChanges {
   @Input() currentPlayer: any = null;
   @Input() isVisible: boolean = false;
   @Input() isEditingMode: boolean = false; // ✅ NOVO: Receber modo de edição
-  // ✅ REMOVIDO: Timer não é mais @Input, vem do globalThis.window.appComponent
-  // @Input() timeRemaining: number = 30;
+  @Input() editingPhaseIndex: number | null = null;
+  @Input() timeRemaining = 30;
   @Output() onClose = new EventEmitter<void>();
   @Output() onanySelected = new EventEmitter<unknown>();
 
@@ -119,9 +120,6 @@ export class DraftanyModalComponent implements OnInit, OnDestroy, OnChanges {
     if (changes['currentPlayer'] && changes['currentPlayer'].currentValue !== changes['currentPlayer'].previousValue) {
       this.invalidateCache();
     }
-
-    // ✅ REMOVIDO: Timer não é mais @Input, não precisa detectar mudanças aqui
-    // O timer vem direto do globalThis.window.appComponent.draftTimer
   }
 
   private async loadanys() {
@@ -138,11 +136,6 @@ export class DraftanyModalComponent implements OnInit, OnDestroy, OnChanges {
             this.organizeChampionsByRole();
             // ✅ CORREÇÃO: Usar setTimeout para forçar detecção de mudanças
             setTimeout(() => { }, 0);
-
-            // ✅ CORREÇÃO: Verificar status do timer após carregar campeões
-            setTimeout(() => {
-              this.checkTimerStatus();
-            }, 100);
           }
         },
         error: (error: any) => {
@@ -177,41 +170,6 @@ export class DraftanyModalComponent implements OnInit, OnDestroy, OnChanges {
     // ✅ CORREÇÃO: Forçar atualização após organizar por role
     // ✅ CORREÇÃO: Usar setTimeout para forçar detecção de mudanças
     setTimeout(() => { }, 0);
-  }
-
-  // MÉTODOS PARA COMPARAÇÃO DE JOGADORES
-  private comparePlayerWithId(player: any, targetId: string): boolean {
-    if (!player || !targetId) {
-      return false;
-    }
-
-    const playerId = player.id?.toString();
-    const playerName = player.summonerName || player.name || '';
-
-    if (playerId === targetId) {
-      return true;
-    }
-
-    if (playerName === targetId) {
-      return true;
-    }
-
-    if (playerName.includes('#')) {
-      const gameName = playerName.split('#')[0];
-      if (gameName === targetId) {
-        return true;
-      }
-    }
-
-    // ✅ NOVO: Verificar teamIndex
-    if (player.teamIndex !== undefined && player.teamIndex !== null) {
-      const teamIndexStr = player.teamIndex.toString();
-      if (teamIndexStr === targetId) {
-        return true;
-      }
-    }
-
-    return false;
   }
 
   // MÉTODOS PARA VERIFICAR ESTADO DOS CAMPEÕES
@@ -707,85 +665,42 @@ export class DraftanyModalComponent implements OnInit, OnDestroy, OnChanges {
   }
 
   // MÉTODOS PARA INFORMAÇÕES DO JOGADOR ATUAL
+  /** A ação mostrada: a da vez ou, na edição, a que está sendo trocada. */
+  private modalPhase(): any {
+    const index = this.isEditingMode ? this.editingPhaseIndex : this.session?.currentAction;
+    return index == null ? undefined : this.session?.phases[index];
+  }
+
   getCurrentPlayerNameForModal(): string {
-    if (!this.session) return '';
-
-    const currentPhase = this.session.phases[this.session.currentAction];
-    if (!currentPhase) return '';
-
-    return currentPhase.playerName || 'Jogador Desconhecido';
+    return this.modalPhase()?.byPlayer ?? '';
   }
 
   getCurrentPlayerTeamForModal(): string {
-    if (!this.session) return '';
-
-    const currentPhase = this.session.phases[this.session.currentAction];
-    if (!currentPhase) return '';
-
-    return currentPhase.team === 'blue' ? 'Time Azul' : 'Time Vermelho';
+    const team = this.modalPhase()?.team;
+    if (!team) return '';
+    return team === 1 || team === 'blue' ? 'Time Azul' : 'Time Vermelho';
   }
 
   isCurrentPlayerForModal(): boolean {
-    if (!this.currentPlayer || !this.session) return false;
-
-    const currentPhase = this.session.phases[this.session.currentAction];
-    if (!currentPhase) {
-      return false;
-    }
-
-    let isCurrent = false;
-
-    // 1. Tentar por playerId
-    if (currentPhase.playerId) {
-      isCurrent = this.comparePlayerWithId(this.currentPlayer, currentPhase.playerId);
-      if (isCurrent) {
-        return true;
-      }
-    }
-
-    // 2. Tentar por teamIndex se disponível
-    if (currentPhase.playerIndex !== undefined && this.currentPlayer.teamIndex !== undefined) {
-      if (this.currentPlayer.teamIndex === currentPhase.playerIndex) {
-        return true;
-      }
-    }
-
-    // 3. Tentar por nome do jogador
-    if (currentPhase.playerName) {
-      const currentPlayerName = this.currentPlayer.summonerName || this.currentPlayer.name;
-      if (currentPlayerName === currentPhase.playerName) {
-        return true;
-      }
-    }
-
-    return false;
+    const me = this.currentPlayer;
+    const fullName = me?.gameName && me?.tagLine ? `${me.gameName}#${me.tagLine}` : me?.summonerName;
+    return sameName(fullName, this.modalPhase()?.byPlayer);
   }
 
   getCurrentActionText(): string {
-    if (!this.session) return '';
-
-    const currentPhase = this.session.phases[this.session.currentAction];
-    if (!currentPhase) return '';
-
-    return currentPhase.action === 'ban' ? 'Banir Campeão' : 'Escolher Campeão';
+    const phase = this.modalPhase();
+    if (!phase) return '';
+    return (phase.type ?? phase.action) === 'ban' ? 'Banir Campeão' : 'Escolher Campeão';
   }
 
   getCurrentActionIcon(): string {
-    if (!this.session) return '';
-
-    const currentPhase = this.session.phases[this.session.currentAction];
-    if (!currentPhase) return '';
-
-    return currentPhase.action === 'ban' ? '🚫' : '⭐';
+    const phase = this.modalPhase();
+    if (!phase) return '';
+    return (phase.type ?? phase.action) === 'ban' ? '🚫' : '⭐';
   }
 
   getCurrentTeamColor(): string {
-    if (!this.session) return '#5bc0de';
-
-    const currentPhase = this.session.phases[this.session.currentAction];
-    if (!currentPhase) return '#5bc0de';
-
-    return currentPhase.team === 'blue' ? '#5bc0de' : '#d9534f';
+    return this.getCurrentPlayerTeamForModal() === 'Time Vermelho' ? '#d9534f' : '#5bc0de';
   }
 
   // MÉTODOS PARA CACHE
@@ -814,8 +729,6 @@ export class DraftanyModalComponent implements OnInit, OnDestroy, OnChanges {
   onModalShow(): void {
     if (this.isVisible) {
       console.log('🔄 [DraftanyModal] Modal aberto - recarregando campeões...');
-      console.log('⏰ [DraftanyModal] Timer atual no modal:', this.getDraftTimer());
-
       // ✅ NOVO: Tocar som "your turn" quando modal de seleção de campeão abre (ANTES de tudo)
       this.playYourTurnSound();
 
@@ -823,45 +736,7 @@ export class DraftanyModalComponent implements OnInit, OnDestroy, OnChanges {
       this.loadanys(); // ✅ CORREÇÃO: Recarregar campeões quando modal abrir
       // ✅ CORREÇÃO: Usar setTimeout para forçar detecção de mudanças
       setTimeout(() => { }, 0);
-
-      // ✅ CORREÇÃO: Forçar atualização adicional para garantir que o timer seja exibido
-      setTimeout(() => {
-        // ✅ CORREÇÃO: Usar setTimeout para forçar detecção de mudanças
-        setTimeout(() => { }, 0);
-        console.log('⏰ [DraftanyModal] Timer após timeout:', this.getDraftTimer());
-      }, 100);
-
-      // ✅ CORREÇÃO: Verificar status do timer
-      setTimeout(() => {
-        this.checkTimerStatus();
-      }, 200);
     }
-  }
-
-  // ✅ NOVO: Método para forçar atualização do timer
-  forceTimerUpdate(): void {
-    console.log('⏰ [DraftanyModal] Forçando atualização do timer:', this.getDraftTimer());
-    // ✅ CORREÇÃO: Usar setTimeout para forçar detecção de mudanças
-    setTimeout(() => { }, 0);
-    // ✅ CORREÇÃO: Usar setTimeout para forçar detecção de mudanças
-    setTimeout(() => { }, 0);
-  }
-
-  // ✅ NOVO: Método para verificar se o timer está funcionando
-  checkTimerStatus(): void {
-    console.log('⏰ [DraftanyModal] Status do timer:', {
-      timeRemaining: this.getDraftTimer(),
-      isVisible: this.isVisible,
-      session: !!this.session,
-      currentAction: this.session?.currentAction
-    });
-  }
-
-  /**
-   * ✅ TIMER: Pega timer do app.ts (variável separada)
-   */
-  getDraftTimer(): number {
-    return (globalThis.window as any).appComponent?.draftTimer || 30;
   }
 
   /**
