@@ -190,4 +190,15 @@ describe('Draft: estado vindo do servidor', () => {
     await changing;
     expect(snapshots().length).toBeGreaterThan(0);
   });
+
+  it('E41: depois de editar um pick a tela continua aceitando cliques', async () => {
+    await create(0, serverState(20));
+    for (let turn = 0; turn < 2; turn++) {
+      component.isEditingMode.set(true);
+      component.currentEditingPlayer.set({ playerId: NAMES[0], phaseIndex: 10 });
+      const click = component.onanySelected({ id: 'Zed', key: '238', name: 'Zed' });
+      http.expectOne((r) => r.url.endsWith('/draft/7/changePick')).flush(serverState(20, { version: 22 + turn }));
+      await click;
+    }
+  });
 });
