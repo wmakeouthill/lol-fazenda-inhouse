@@ -193,7 +193,6 @@ export class DraftConfirmationModalComponent implements OnInit, OnDestroy {
 
         // ✅ Executar em microtask para não bloquear o effect
         Promise.resolve().then(() => {
-          this.identifyCurrentUser();
           this.initializeConfirmationStatuses();
           this.setupWebSocketListeners();
 
@@ -1495,47 +1494,6 @@ export class DraftConfirmationModalComponent implements OnInit, OnDestroy {
   // ✅ NOVO: Métodos para status e blur dos jogadores
 
   /**
-   * Identifica o usuário atual via LCU
-   */
-  private identifyCurrentUser(): void {
-    // Tentar obter dados do usuário atual do globalThis.window.appComponent
-    const appComponent = (globalThis.window as any).appComponent;
-    if (appComponent?.currentPlayer) {
-      const currentUser = appComponent.currentPlayer;
-      logConfirmationModal('🔍 [ConfirmationModal] Usuário atual identificado via LCU:', {
-        displayName: currentUser.displayName,
-        summonerName: currentUser.summonerName,
-        gameName: currentUser.gameName,
-        tagLine: currentUser.tagLine
-      });
-
-      this.markCurrentUserInPlayers(currentUser);
-    } else {
-      logConfirmationModal('⚠️ [ConfirmationModal] Usuário atual não disponível via LCU');
-    }
-  }
-
-  /**
-   * Marca o jogador atual nos dados da partida
-   */
-  private markCurrentUserInPlayers(currentUser: any): void {
-    const currentSession = this.session();
-    if (!currentSession) return;
-
-    const allPlayers = [
-      ...(currentSession.blueTeam || []),
-      ...(currentSession.redTeam || [])
-    ];
-
-    allPlayers.forEach(player => {
-      if (this.isPlayerCurrentUser(player, currentUser)) {
-        player.isCurrentUser = true;
-        logConfirmationModal('✅ [ConfirmationModal] Jogador marcado como usuário atual:', player.summonerName);
-      }
-    });
-  }
-
-  /**
    * Verifica se um jogador é o usuário atual baseado nos dados do LCU
    * ✅ FIX: Comparação case-insensitive para evitar problemas com capitalização
    */
@@ -1581,7 +1539,8 @@ export class DraftConfirmationModalComponent implements OnInit, OnDestroy {
    * Verifica se um jogador é o usuário atual (para uso no template)
    */
   isCurrentUser(player: any): boolean {
-    return player?.isCurrentUser === true;
+    // sai do input a cada vez: o estado novo do servidor traz objetos novos, sem marca
+    return this.isPlayerCurrentUser(player, this.currentPlayer());
   }
 
   /**

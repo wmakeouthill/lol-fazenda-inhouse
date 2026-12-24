@@ -251,6 +251,14 @@ describe('Draft: estado vindo do servidor', () => {
     expect(component.confirmationData()?.confirmations).toEqual([NAMES[1]]);
   });
 
+  it('E52: a marca "(Você)" continua depois que o placar é atualizado', async () => {
+    await create(0, serverState(20));
+    const me = () => text('app-draft-confirmation-modal .you-indicator');
+    expect(me()).toContain('Você');
+    updated(serverState(20, { version: 22, confirmations: [NAMES[1]] }));
+    expect(me()).toContain('Você');
+  });
+
   it('E56: o destaque é da vaga de quem está na vez, não de quem olha', async () => {
     await create(0, serverState(1));
     const slots = [...fixture.nativeElement.querySelectorAll('.pick-slot.current-turn')] as HTMLElement[];
