@@ -90,7 +90,6 @@ export class DraftConfirmationModalComponent implements OnInit, OnDestroy {
 
   // ✅ SIGNALS: Outputs convertidos para a nova API
   closed = output<void>();
-  confirmed = output<void>();
   cancelled = output<void>();
   editPick = output<{ playerId: string, phaseIndex: number }>();
   refreshDraft = output<void>();
@@ -1193,30 +1192,6 @@ export class DraftConfirmationModalComponent implements OnInit, OnDestroy {
     logConfirmationModal('❌ [cancelFinalDraft] === CANCELANDO DRAFT ===');
     this.cancelled.emit();
   }
-
-  // ✅ NOVO: Método para atualizar estado da confirmação
-  updateConfirmationState(confirmed: boolean, allConfirmed: boolean): void {
-    if (confirmed) {
-      this.confirmationMessage.set(allConfirmed
-        ? 'Todos confirmaram! Iniciando partida...'
-        : 'Sua confirmação foi registrada! Aguardando outros jogadores...');
-
-      if (allConfirmed) {
-        // Todos confirmaram, modal será fechado automaticamente
-        setTimeout(() => {
-          this.isConfirming.set(false);
-          this.confirmationMessage.set('');
-        }, 2000);
-      } else {
-        // Resetar estado de carregamento, mas manter mensagem
-        this.isConfirming.set(false);
-      }
-    } else {
-      this.isConfirming.set(false);
-      this.confirmationMessage.set('Erro ao confirmar. Tente novamente.');
-    }
-  }
-
 
   // ✅ NOVO: Método para atualizar estado do draft
   refreshDraftState(): void {

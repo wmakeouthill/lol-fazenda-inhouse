@@ -225,7 +225,7 @@
     </button>
 
     <!-- ✅ NOVO: Botão Espectadores -->
-    <button class="btn btn-info btn-compact" (click)="openSpectatorsModal()">
+    <button class="btn btn-secondary btn-compact" (click)="openSpectatorsModal()">
       <span class="btn-icon">👥</span>
       <span class="btn-text">Espectadores</span>
     </button>
@@ -246,7 +246,7 @@
 
   <app-draft-confirmation-modal #confirmationModal [session]="session()" [currentPlayer]="currentPlayer()"
     [confirmationData]="confirmationData()" [isVisible]="showConfirmationModal()" (closed)="onConfirmationModalClose()"
-    (confirmed)="onConfirmationModalConfirm()" (cancelled)="onConfirmationModalCancel()"
+    (cancelled)="onConfirmationModalCancel()"
     (editPick)="onConfirmationModalEditPick($event)" (refreshDraft)="onConfirmationModalRefresh()">
   </app-draft-confirmation-modal>
 
