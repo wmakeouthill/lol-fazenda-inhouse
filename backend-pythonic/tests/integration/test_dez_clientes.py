@@ -33,6 +33,7 @@ import app.application.services.draft_confirmation_service as modulo_da_confirma
 import app.application.services.draft_service as modulo_do_draft
 import app.domain.entities
 from app.application.services.draft_persistence_service import DraftPersistenceService
+from app.application.services.match_history_service import MatchHistoryService
 from app.domain.entities.match import Match
 from app.domain.entities.queue_player import QueuePlayer
 from app.domain.enums.draft_action_type import DraftActionType
@@ -208,7 +209,8 @@ async def novos(servidor: Servidor):
 
 def _nomes(quantos: int = 10) -> list[str]:
     marca = uuid.uuid4().hex[:4]
-    return [f"Jog{marca}n{i}#BR1" for i in range(quantos)]
+    # um dos nomes tem acento: o JSON do banco o guarda escapado
+    return [f"{'João' if i == 1 else 'Jog'}{marca}n{i}#BR1" for i in range(quantos)]
 
 
 # --- passos ---------------------------------------------------------------------------
@@ -801,6 +803,44 @@ async def test_ca4_reabrir_no_mesmo_pc_retoma_a_vaga(novos) -> None:
         lambda: any(a.get("actionIndex") == 1
                     for a in da_vez.recebidos("draft_draft_action", match_id)), 5
     ), "o app reaberto não recebe os eventos"
+
+
+async def test_e49_nome_com_acento_continua_na_partida(novos) -> None:
+    clientes = await novos("João#BR1", *_nomes(9))
+    joao = clientes[0]
+    await entrar_na_fila(clientes)
+    match_id = await partida_encontrada(clientes)
+
+    async def continua_na_partida(estado: str) -> None:
+        await joao.reabrir()
+        assert await joao.confirmar_identidade() is True
+        retrato = await joao.partida_ativa()
+        assert retrato and (retrato["matchId"], retrato["status"]) == (match_id, estado), retrato
+        with pytest.raises(grpc.aio.AioRpcError) as fila:  # não volta à fila
+            await joao.entrar_na_fila()
+        assert fila.value.code() == grpc.StatusCode.FAILED_PRECONDITION
+
+    await continua_na_partida("accepting")
+    await aceitar_todos(clientes, match_id)
+    assert await esperar(
+        lambda: all(c.recebidos("draft_draft_started", match_id) for c in clientes), 15
+    )
+    await continua_na_partida("draft")
+
+
+async def test_e49_buscas_por_nome_acham_o_acento(banco: None) -> None:
+    motor = create_async_engine(URL_DO_BANCO)
+    async with async_sessionmaker(motor)() as sessao:
+        sessao.add(Match(
+            status="completed", completed_at=datetime.now(UTC),
+            team1_players_json=["João#BR1"], team2_players_json=["Ana#BR1"],
+        ))
+        await sessao.commit()
+        historico = MatchHistoryService(sessao)
+        assert len(await SQLAlchemyMatchRepository(sessao).get_by_player("joão#br1")) == 1
+        assert (await historico.get_player_history("João#BR1")).total == 1
+        assert (await historico.get_stats("João#BR1"))["total_games"] == 1
+    await motor.dispose()
 
 
 async def test_ca5_outra_instalacao_nao_age(servidor: Servidor, novos) -> None:

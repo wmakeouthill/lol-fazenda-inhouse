@@ -12,7 +12,7 @@ from dataclasses import asdict, is_dataclass
 from fastapi.encoders import jsonable_encoder
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, status
 from pydantic import BaseModel, Field
-from sqlalchemy import cast, func, or_, select, String
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.application.services.match_service import MatchService
@@ -60,7 +60,10 @@ from app.infrastructure.cache.concurrency import event_bus
 from app.infrastructure.database.session import get_session, AsyncSessionLocal
 from app.application.services.draft_persistence_service import DraftPersistenceService
 from app.infrastructure.cache.state_manager import state_manager
-from app.infrastructure.repositories.match_repository_impl import SQLAlchemyMatchRepository
+from app.infrastructure.repositories.match_repository_impl import (
+    SQLAlchemyMatchRepository,
+    player_name_filter,
+)
 
 router = APIRouter()
 compat_router = APIRouter()
@@ -660,7 +663,7 @@ async def get_custom_matches(
     session: AsyncSession = Depends(get_session),
 ):
     """Retorna partidas customizadas do jogador (compatibilidade frontend)."""
-    player_filter = _custom_matches_player_filter(summoner_name)
+    player_filter = player_name_filter(summoner_name)
     result = await session.execute(
         select(Match)
         .where(Match.status == MatchStatus.COMPLETED.value, player_filter)
@@ -670,7 +673,6 @@ async def get_custom_matches(
     )
     matches = result.scalars().all()
 
-    # Usar cast para text + LIKE porque JSON.contains não funciona com texto no PostgreSQL
     count_result = await session.execute(
         select(func.count()).select_from(Match).where(
             Match.status == MatchStatus.COMPLETED.value,
@@ -700,11 +702,10 @@ async def get_custom_matches_count(
     session: AsyncSession = Depends(get_session),
 ):
     """Retorna contagem de partidas customizadas do jogador."""
-    # Usar cast para text + LIKE porque JSON.contains não funciona com texto no PostgreSQL
     count_result = await session.execute(
         select(func.count()).select_from(Match).where(
             Match.status == MatchStatus.COMPLETED.value,
-            _custom_matches_player_filter(summoner_name),
+            player_name_filter(summoner_name),
         )
     )
     total = count_result.scalar() or 0
@@ -712,13 +713,6 @@ async def get_custom_matches_count(
         "success": True,
         "count": total,
     }
-
-
-def _custom_matches_player_filter(summoner_name: str):
-    return or_(
-        cast(Match.team1_players_json, String).ilike(f"%{summoner_name}%"),
-        cast(Match.team2_players_json, String).ilike(f"%{summoner_name}%"),
-    )
 
 
 def _serialize_custom_match(match: MatchResponse) -> dict[str, Any]:

@@ -28,7 +28,7 @@ PRAZO_DO_PEDIDO = 45  # a tela não põe prazo no pedido: o que importa é caber
 
 
 def _normalizar(nome: str) -> str:
-    return re.sub(r"\W", "_", nome).lower()
+    return re.sub(r"\W", "_", nome, flags=re.ASCII).lower()  # como o Electron
 
 
 async def esperar(condicao, limite: float, intervalo: float = 0.05) -> bool:
@@ -132,11 +132,11 @@ class Cliente:
         )
         assert resposta.success, f"{self.nome} não entrou na fila: {resposta.message}"
 
-    def _cabecalhos(self) -> dict[str, str]:
+    def _cabecalhos(self) -> dict[str, str | bytes]:
         return {
             "Idempotency-Key": uuid.uuid4().hex,
             "X-Custom-Session-Id": self.sid,
-            "X-Summoner-Name": self.nome,
+            "X-Summoner-Name": self.nome.encode("latin-1"),  # como o navegador
         }
 
     async def post(self, caminho: str, corpo: dict[str, Any]) -> httpx.Response:

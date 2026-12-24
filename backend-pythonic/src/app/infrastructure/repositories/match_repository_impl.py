@@ -7,12 +7,22 @@ Implementação concreta do MatchRepository usando SQLAlchemy async.
 from datetime import datetime, timedelta, timezone
 from typing import Optional, Sequence
 
-from sqlalchemy import cast, func, or_, select, String, update
+from sqlalchemy import cast, ColumnElement, func, or_, select, String, update
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domain.entities.match import Match
 from app.domain.enums.match_status import MatchStatus
 from app.domain.repositories.match_repository import MatchRepository
+
+
+def player_name_filter(summoner_name: str) -> ColumnElement[bool]:
+    """Partidas com o nome em um dos times. O JSON guarda "ã" como \\u00e3: só o jsonb o desfaz."""
+    pattern = f"%{summoner_name}%"
+    return or_(
+        cast(cast(Match.team1_players_json, JSONB), String).ilike(pattern),
+        cast(cast(Match.team2_players_json, JSONB), String).ilike(pattern),
+    )
 
 
 class SQLAlchemyMatchRepository(MatchRepository):
@@ -102,10 +112,7 @@ class SQLAlchemyMatchRepository(MatchRepository):
         result = await self._session.execute(
             select(Match)
             .where(
-                or_(
-                    cast(Match.team1_players_json, String).ilike(f"%{summoner_name}%"),
-                    cast(Match.team2_players_json, String).ilike(f"%{summoner_name}%"),
-                )
+                player_name_filter(summoner_name)
             )
             .order_by(Match.created_at.desc())
             .limit(limit)
@@ -121,10 +128,7 @@ class SQLAlchemyMatchRepository(MatchRepository):
             select(Match)
             .where(
                 Match.status.in_(self.ACTIVE_STATUSES),
-                or_(
-                    cast(Match.team1_players_json, String).ilike(f"%{summoner_name}%"),
-                    cast(Match.team2_players_json, String).ilike(f"%{summoner_name}%"),
-                ),
+                player_name_filter(summoner_name),
             )
             .order_by(Match.created_at.desc())
         )
