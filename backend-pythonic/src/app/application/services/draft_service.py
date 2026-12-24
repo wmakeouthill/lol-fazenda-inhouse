@@ -22,6 +22,7 @@ from app.domain.enums.lane import Lane
 from app.domain.enums.draft_action_type import TeamSide
 from app.domain.enums.match_status import MatchStatus
 from app.domain.schemas.unified_match_data import DRAFT_PLAYER_MAPPING, DRAFT_SEQUENCE
+from app.domain.schemas.unified_match_data_mapper import UnifiedMatchDataMapper
 from app.application.services.active_match_payload_builder import (
     build_recipients_from_pick_ban_data,
 )
@@ -666,25 +667,15 @@ class DraftService:
                         picks[summoner_name] = old_champion_id
                     raise ChampionNotAvailableError(champion_id)
                 
-                # Atualiza ação no pick_ban_data
-                player_action["championId"] = champion_id
-                player_action["championName"] = champion_name
+                UnifiedMatchDataMapper.replace_champion(
+                    pick_ban_data, player_action, champion_id, champion_name
+                )
                 
                 # Atualiza pick no estado do draft
                 team = self._get_player_team(draft, summoner_name)
                 if team:
                     picks = draft.blue_picks if team == TeamSide.BLUE else draft.red_picks
                     picks[summoner_name] = champion_id
-                
-                # Atualiza player no teams
-                teams = pick_ban_data.get("teams", {})
-                team_key = "blue" if team == TeamSide.BLUE else "red"
-                team_players = teams.get(team_key, {}).get("players", [])
-                for player in team_players:
-                    if player.get("summonerName") == summoner_name:
-                        player["championId"] = champion_id
-                        player["championName"] = champion_name
-                        break
                 
                 # Recalcula unavailable_champions (já está atualizado no draft state)
                 # Atualiza pick_ban_data

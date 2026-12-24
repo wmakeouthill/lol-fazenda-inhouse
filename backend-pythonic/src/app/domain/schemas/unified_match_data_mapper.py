@@ -503,6 +503,20 @@ class UnifiedMatchDataMapper:
         return pick_ban_data
     
     @staticmethod
+    def replace_champion(
+        pick_ban_data: dict, action: dict, champion_id: int, champion_name: Optional[str]
+    ) -> None:
+        """Troca o campeão de uma ação já feita em todos os lugares que a tela lê."""
+        action["championId"] = champion_id
+        action["championName"] = champion_name
+        action.pop("automatic", None)  # agora foi o jogador que escolheu
+        UnifiedMatchDataMapper._update_team_aggregates(pick_ban_data)
+        UnifiedMatchDataMapper._update_player_actions(
+            pick_ban_data, action["index"], champion_id, champion_name, action.get("byPlayer")
+        )
+        pick_ban_data["phases"] = list(pick_ban_data["actions"])
+
+    @staticmethod
     def _categorize_action(action: dict) -> Optional[tuple[str, int, int]]:
         """Categoriza uma ação retornando (tipo, team, champion_id) ou None se inválida."""
         if action.get("status") != "completed" or not action.get("championId"):

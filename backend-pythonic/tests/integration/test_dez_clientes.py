@@ -547,6 +547,15 @@ async def test_e39_trocar_o_campeao_pela_rota_da_tela(novos) -> None:
     _, depois = await partida_no_banco(match_id)
     assert str(depois["actions"][19]["championId"]) == str(novo)
     assert depois["version"] > antes["version"]
+    # a tela lê o campeão em quatro lugares do retrato: todos têm de acompanhar
+    retrato = (await dono.get(f"match/{match_id}/draft-session")).json()
+    lado = next(
+        t for t in retrato["teams"].values() if any(j["summonerName"] == nome for j in t["players"])
+    )
+    jogador = next(j for j in lado["players"] if j["summonerName"] == nome)
+    assert [str(a["championId"]) for a in jogador["actions"] if a["type"] == "pick"] == [str(novo)]
+    assert str(retrato["phases"][19]["championId"]) == str(novo), "phases ficou velho"
+    assert str(novo) in [str(c) for c in lado["allPicks"]], "allPicks ficou velho"
 
 
 async def test_ca13_reinicio_no_meio_do_draft(servidor: Servidor, novos) -> None:
