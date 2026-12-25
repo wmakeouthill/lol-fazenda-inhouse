@@ -224,11 +224,7 @@
       <span class="btn-text">Cancelar Draft</span>
     </button>
 
-    <!-- ✅ NOVO: Botão Espectadores -->
-    <button class="btn btn-outline btn-compact" (click)="openSpectatorsModal()">
-      <span class="btn-icon">👥</span>
-      <span class="btn-text">Espectadores</span>
-    </button>
+    <!-- Espectadores volta quando o servidor tiver a rota /discord/match/{id}/spectators (E146) -->
 
     <!-- Botão só aparece na última ação (vigésima) caso o modal não abra -->
     <button *ngIf="isLastAction()" class="btn btn-secondary btn-compact" (click)="openConfirmationModal()">
@@ -245,7 +241,7 @@
   </app-draft-champion-modal>
 
   <app-draft-confirmation-modal #confirmationModal [session]="session()" [currentPlayer]="currentPlayer()"
-    [confirmationData]="confirmationData()" [isVisible]="showConfirmationModal()" (closed)="onConfirmationModalClose()"
+    [confirmationData]="confirmationData()" [deadline]="confirmationDeadline()" [isVisible]="showConfirmationModal()" (closed)="onConfirmationModalClose()"
     (cancelled)="onConfirmationModalCancel()"
     (editPick)="onConfirmationModalEditPick($event)" (refreshDraft)="onConfirmationModalRefresh()">
   </app-draft-confirmation-modal>

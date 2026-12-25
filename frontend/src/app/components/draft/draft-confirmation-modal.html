@@ -24,6 +24,9 @@
         </div>
       </div>
       <div class="header-right">
+        @if (timeLeft()) {
+          <div class="confirmation-deadline">⏱️ Prazo {{ timeLeft() }}</div>
+        }
         <div class="progress-status-header">
           {{ getConfirmationCount().confirmed }}/{{ getConfirmationCount().total
           }} ({{ getConfirmationProgress() }}%)

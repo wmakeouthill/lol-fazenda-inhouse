@@ -100,50 +100,6 @@ class MatchService:
         match = await self._match_repo.get_current_match_for_player(summoner_name)
         return self._to_response(match) if match else None
     
-    async def start_draft(self, match_id: int) -> MatchResponse:
-        """
-        Inicia fase de draft da partida.
-        
-        Transição: ACCEPTING -> DRAFT
-        
-        Raises:
-            MatchNotFoundError: Partida não encontrada
-            InvalidMatchStatusError: Status não permite transição
-        """
-        match = await self._match_repo.get_by_id(match_id)
-        
-        if not match:
-            raise MatchNotFoundError(match_id)
-        
-        if match.match_status != MatchStatus.ACCEPTING:
-            raise InvalidMatchStatusError(
-                match_id,
-                str(match.status),
-                MatchStatus.ACCEPTING.value,
-            )
-
-        match.match_status = MatchStatus.DRAFT
-        updated = await self._match_repo.update(match)
-
-        # Limpa estados voláteis relacionados (aceitação/draft)
-        try:
-            from app.application.services.match_acceptance_service import (
-                get_match_acceptance_service,
-            )
-            from app.infrastructure.cache.state_manager import state_manager
-
-            acceptance_service = get_match_acceptance_service()
-            await acceptance_service.cancel(match_id, "draft_started")
-            await state_manager.remove_draft(match_id)
-        except Exception:
-            # Não bloqueia cancelamento se cache falhar
-            pass
-        
-        # Atualiza estado dos jogadores
-        await self._update_players_state(match, PlayerState.IN_DRAFT)
-        
-        return self._to_response(updated)
-    
     async def start_game(self, match_id: int) -> MatchResponse:
         """
         Inicia a partida (após draft).

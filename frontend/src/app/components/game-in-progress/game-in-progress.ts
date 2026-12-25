@@ -1,5 +1,5 @@
 import { fullName, sameName } from '../../utils/names';
-import { Component, input, output, OnInit, OnDestroy, OnChanges, SimpleChanges, ChangeDetectionStrategy, ChangeDetectorRef, signal } from '@angular/core';
+import { Component, inject, input, output, OnInit, OnDestroy, OnChanges, SimpleChanges, ChangeDetectionStrategy, ChangeDetectorRef, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { ApiService } from '../../services/api';
 import { ChampionService } from '../../services/champion.service';
@@ -12,6 +12,7 @@ import { WinnerConfirmationModalComponent } from '../winner-confirmation-modal/w
 import { SpectatorsModalComponent } from '../spectators-modal/spectators-modal.component';
 import { ElectronEventsService } from '../../services/electron-events.service';
 import { ElectronGameActionsService } from '../../services/electron-game-actions.service';
+import { ConfirmService } from '../confirm-dialog/confirm-dialog';
 
 type TeamColor = 'blue' | 'red';
 
@@ -73,6 +74,7 @@ export class GameInProgressComponent implements OnInit, OnDestroy, OnChanges {
   // ✅ SIGNALS: Converter @Input → input<T>()
   gameData = input<GameData | null>(null);
   currentPlayer = input<any>(null);
+  private readonly confirmation = inject(ConfirmService);
 
   // ✅ SIGNALS: Converter @Output → output<T>()
   onGameComplete = output<GameResult>();
@@ -858,12 +860,13 @@ export class GameInProgressComponent implements OnInit, OnDestroy, OnChanges {
 
     if (!matchIdValue) {
       logGameInProgress('⚠️ [GameInProgress] Nenhum ID de partida encontrado (id, matchId e originalMatchId ausentes)');
-      alert('Erro: ID da partida não encontrado');
+      void this.confirmation.ask('Erro: ID da partida não encontrado', 'OK', '');
       return;
     }
 
     // Confirmar cancelamento
-    const confirmed = confirm('Tem certeza que deseja cancelar esta partida? Todos os jogadores serão redirecionados para a tela inicial.');
+    const confirmed = await this.confirmation.ask(
+      'Tem certeza que deseja cancelar esta partida? Todos os jogadores serão redirecionados para a tela inicial.', 'Cancelar partida');
     if (!confirmed) {
       logGameInProgress('🚫 [GameInProgress] Cancelamento abortado pelo usuário');
       return;
@@ -891,11 +894,11 @@ export class GameInProgressComponent implements OnInit, OnDestroy, OnChanges {
         this.onGameCancel.emit();
       } else {
         logGameInProgress('⚠️ [GameInProgress] Resposta de cancelamento sem sucesso:', response);
-        alert('Erro ao cancelar partida: ' + (response?.error || 'Erro desconhecido'));
+        void this.confirmation.ask('Erro ao cancelar partida: ' + (response?.error || 'Erro desconhecido'), 'OK', '');
       }
     } catch (error) {
       logGameInProgress('❌ [GameInProgress] Erro ao cancelar partida:', error);
-      alert('Erro ao cancelar partida. Verifique os logs.');
+      void this.confirmation.ask('Erro ao cancelar partida. Verifique os logs.', 'OK', '');
     }
   }
 
@@ -2005,17 +2008,17 @@ export class GameInProgressComponent implements OnInit, OnDestroy, OnChanges {
   // ✅ NOVO: Método para formatar nome da lane
   getLaneName(lane: string): string {
     const laneNames: { [key: string]: string } = {
-      'top': 'Top',
-      'jungle': 'Jungle',
-      'mid': 'Mid',
-      'adc': 'ADC',
-      'bot': 'ADC',      // ✅ CORRIGIDO: Adicionar "bot" como alias de "ADC"
-      'bottom': 'ADC',   // ✅ CORRIGIDO: Adicionar "bottom" como alias de "ADC"
-      'support': 'Support',
-      'fill': 'Fill'
+      'top': 'Topo',
+      'jungle': 'Selva',
+      'mid': 'Meio',
+      'adc': 'Atirador',
+      'bot': 'Atirador',
+      'bottom': 'Atirador',
+      'support': 'Suporte',
+      'fill': 'Autofill'
     };
 
-    return laneNames[lane?.toLowerCase()] || lane || 'Fill';
+    return laneNames[lane?.toLowerCase()] || lane || 'Autofill';
   }
 
   // ❌ REMOVIDO: Old LCU Match Confirmation Modal Handlers

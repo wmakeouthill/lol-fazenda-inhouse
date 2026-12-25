@@ -30,7 +30,8 @@ interface CustomPickBanSession {
 }
 
 /** "Cho'Gath", "Dr. Mundo" e "Nunu & Willump" são achados só pelas letras. */
-const searchKey = (text: string | undefined) => (text ?? '').toLowerCase().replaceAll(/[^\p{L}\p{N}]/gu, '');
+// NFD separa o acento da letra, e o filtro de letras e números descarta o acento
+const searchKey = (text: string | undefined) => (text ?? '').normalize('NFD').toLowerCase().replaceAll(/[^\p{L}\p{N}]/gu, '');
 
 @Component({
   selector: 'app-draft-champion-modal',
@@ -674,6 +675,10 @@ export class DraftanyModalComponent implements OnInit, OnChanges {
     const phase = this.modalPhase();
     if (!phase) return '';
     return (phase.type ?? phase.action) === 'ban' ? 'Banir Campeão' : 'Escolher Campeão';
+  }
+
+  getConfirmLabel(): string {
+    return this.getCurrentActionText() === 'Banir Campeão' ? 'Confirmar Ban' : 'Confirmar Escolha';
   }
 
   getCurrentActionIcon(): string {

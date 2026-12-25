@@ -7,6 +7,7 @@ Endpoints para gerenciamento de partidas.
 from typing import Optional, Any
 import logging
 import math
+import time
 from dataclasses import asdict, is_dataclass
 
 from fastapi.encoders import jsonable_encoder
@@ -15,6 +16,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.infrastructure.config.settings import settings
 from app.interfaces.api.v1.dependencies.names import summoner_name_header
 from app.domain.names import stored_name
 from app.application.services.match_service import MatchService
@@ -927,5 +929,10 @@ async def get_draft_session(match_id: int):
     if draft_state and draft_state.current_action_index == action_index:
         pick_ban_data["timeRemaining"] = draft_state.timer_remaining
         pick_ban_data["timerSeconds"] = draft_state.timer_seconds
+
+    # o prazo dos 10 conta da última escolha, o mesmo começo que a retomada usa
+    if pick_ban_data.get("isComplete") and pick_ban_data.get("lastActionStartMs"):
+        fim = pick_ban_data["lastActionStartMs"] / 1000 + settings.DRAFT_CONFIRMATION_TIMEOUT_SECONDS
+        pick_ban_data["confirmationSecondsLeft"] = max(0, round(fim - time.time()))
 
     return pick_ban_data

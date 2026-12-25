@@ -112,14 +112,8 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     # RF1: antes de qualquer recuperação ou tarefa, este é o único processo
     single_instance = await acquire_single_instance_lock()
     
-    # Inicializa cache de campeões
-    # champion_service = get_champion_service()
-    # try:
-    #     count = await champion_service.initialize()
-    #     print(f"✅ Cache de campeões carregado: {count} campeões")
-    #     champion_service.start_auto_refresh()
-    # except Exception as e:
-    #     print(f"⚠️ Erro ao carregar campeões: {e}")
+    # antes de retomar os drafts: com a lista lenta, ninguém perde tempo de vez esperando por ela
+    await get_champion_service().get_all()
     
     # Verifica conexão com banco
     # async with engine.connect() as connection:

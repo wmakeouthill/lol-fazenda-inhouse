@@ -71,6 +71,7 @@ class ChampionService:
     
     DEFAULT_LOCALE = "pt_BR"
     CACHE_TTL_SECONDS = 3600  # 1 hora
+    LOAD_TIMEOUT_SECONDS = 8  # a tela desiste do pedido em 15 s
     
     def __init__(
         self,
@@ -293,7 +294,7 @@ class ChampionService:
             async with self._load_lock:
                 if not self._champions:
                     try:
-                        await self.refresh()
+                        await asyncio.wait_for(self.refresh(), self.LOAD_TIMEOUT_SECONDS)
                     except Exception:
                         self._load_fallback()
         elif self._last_refresh:

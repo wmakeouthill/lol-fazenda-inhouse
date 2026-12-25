@@ -27,6 +27,7 @@ import { ElectronGameActionsService } from './services/electron-game-actions.ser
 import { Player, QueueStatus, LCUStatus, QueuePreferences } from './interfaces';
 import type { Notification } from './interfaces';
 import { logApp } from './utils/app-logger';
+import { ConfirmService } from './components/confirm-dialog/confirm-dialog';
 
 @Component({
   selector: 'app-root',
@@ -198,6 +199,7 @@ export class App implements OnInit, OnDestroy {
   private readonly audioService = inject(AudioService);
   public readonly dataDragon = inject(DataDragonService);
   private readonly electronGameActions = inject(ElectronGameActionsService);
+  private readonly confirmation = inject(ConfirmService);
 
   constructor() {
     console.log(`[App] Constructor`);
@@ -4608,7 +4610,8 @@ export class App implements OnInit, OnDestroy {
   async exitDraft(): Promise<void> {
     console.log('❌ [App] exitDraft() chamado - cancelando draft');
 
-    const confirmed = window.confirm('Tem certeza que deseja cancelar o draft? Isso cancelará a partida para todos os jogadores.');
+    const confirmed = await this.confirmation.ask(
+      'Tem certeza que deseja cancelar o draft? Isso cancelará a partida para todos os jogadores.', 'Cancelar partida');
     if (!confirmed) {
       console.log('🚫 [App] Cancelamento do draft abortado pelo usuário');
       return;

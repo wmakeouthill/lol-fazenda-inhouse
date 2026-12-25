@@ -75,6 +75,7 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
   showConfirmationModal = signal<boolean>(false);
   confirmationData = signal<any>(null);
   isMyTurn = signal<boolean>(false);
+  confirmationDeadline = signal<number | null>(null);
   isWaitingBackend = signal<boolean>(false);
   // ✅ PROTEÇÃO: Flag para bloquear duplo clique/envio
   private isActionInProgress = false;
@@ -292,6 +293,10 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
 
   /** Único ponto que grava a sessão do draft: eventos, retrato e entrada do app passam aqui. */
   private applyServerState(state: any): void {
+    // antes da junção: o retrato repetido traz o prazo que os eventos não trazem
+    if (typeof state?.confirmationSecondsLeft === 'number') {
+      this.confirmationDeadline.set(Date.now() + state.confirmationSecondsLeft * 1000);
+    }
     const next = mergeDraftState(this.session(), state);
     if (!next) return; // velho ou repetido
 

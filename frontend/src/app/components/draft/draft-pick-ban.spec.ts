@@ -251,6 +251,20 @@ describe('Draft: estado vindo do servidor', () => {
     expect(component.confirmationData()?.confirmations).toEqual([NAMES[1]]);
   });
 
+  it('E154: a confirmação mostra quanto falta, pelo tempo que o servidor mandou', async () => {
+    await create(0, serverState(20, { confirmationSecondsLeft: 200 }));
+    expect(text('app-draft-confirmation-modal .confirmation-deadline')).toContain('3:20');
+    jasmine.clock().tick(2000);
+    fixture.detectChanges();
+    expect(text('app-draft-confirmation-modal .confirmation-deadline')).toMatch(/3:1[89]/);
+  });
+
+  it('E146: o draft não oferece Espectadores enquanto não há rota', async () => {
+    await create(0, serverState(1));
+    expect(text('.draft-control-buttons')).toContain('Cancelar Draft');
+    expect(text('.draft-control-buttons')).not.toContain('Espectadores');
+  });
+
   it('E52: a marca "(Você)" continua depois que o placar é atualizado', async () => {
     await create(0, serverState(20));
     const me = () => text('app-draft-confirmation-modal .you-indicator');

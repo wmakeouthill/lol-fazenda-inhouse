@@ -446,3 +446,86 @@ async def test_e122_o_draft_sai_da_memoria_quando_o_jogo_comeca(api: Api) -> Non
     servico = get_draft_service()
     assert partida not in servico._active_timers
     assert partida not in servico._active_bot_actions
+
+
+async def test_e149_a_lista_de_campeoes_vem_antes_das_vezes_e_nao_passa_do_prazo(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import app.main as main
+    from app.application.services.match_session_recovery_service import (
+        MatchSessionRecoveryService,
+    )
+    from app.infrastructure.external import champion_service
+    from app.interfaces.grpc import server
+    from app.interfaces.grpc.event_emitter import grpc_event_emitter
+
+    ordem: list = []
+
+    async def nada(*_: Any) -> list:
+        return []
+
+    async def retomou(self) -> list:
+        servico = champion_service.get_champion_service()
+        ordem.append(("retomada dos drafts", len(servico._champions)))
+        return []
+
+    class _Basta(Exception):
+        pass
+
+    async def parar(*_: Any) -> None:
+        raise _Basta
+
+    async def trava() -> Any:
+        return SimpleNamespace(close=nada)
+
+    async def parada(self) -> int:  # o Data Dragon não responde
+        await asyncio.sleep(60)
+        return 0
+
+    monkeypatch.setattr(champion_service, "_champion_service", None)  # servidor recém-ligado
+    monkeypatch.setattr(champion_service.ChampionService, "refresh", parada)
+    monkeypatch.setattr(champion_service.ChampionService, "LOAD_TIMEOUT_SECONDS", 0.2, raising=False)
+    monkeypatch.setattr(main, "acquire_single_instance_lock", trava)
+    monkeypatch.setattr(main, "register_realtime_event_bridges", lambda: None)
+    monkeypatch.setattr(main, "register_discord_event_bridges", lambda: None)
+    monkeypatch.setattr(grpc_event_emitter, "subscribe_to_event_bus", lambda: None)
+    monkeypatch.setattr(MatchSessionRecoveryService, "restore_accepting_matches", nada)
+    monkeypatch.setattr(MatchSessionRecoveryService, "restore_draft_matches", retomou)
+    monkeypatch.setattr(
+        "app.application.services.match_monitoring_recovery_service."
+        "MatchMonitoringRecoveryService.restore_in_progress_matches",
+        nada,
+    )
+    monkeypatch.setattr(server, "start_grpc_server", parar)
+    monkeypatch.setattr(
+        main,
+        "get_task_manager",
+        lambda: SimpleNamespace(
+            get_task=lambda _: None, register=lambda _: None, start_all=nada, stop_all=nada
+        ),
+    )
+
+    inicio = time.monotonic()
+    with pytest.raises(_Basta):
+        async with main.lifespan(main.app):
+            pass
+
+    assert time.monotonic() - inicio < 5
+    assert ordem and ordem[0][1] > 100  # a vez só volta a contar com a lista pronta
+
+
+async def test_e154_o_retrato_diz_quanto_falta_para_confirmar(
+    api: Api, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.infrastructure.config.settings import settings
+
+    monkeypatch.setattr(settings, "DRAFT_CONFIRMATION_TIMEOUT_SECONDS", 120)
+    dez = nomes()
+    partida = await api.ate_o_draft(dez)
+
+    async def retrato() -> dict:
+        return (await api.pedir(f"match/{partida}/draft-session", None, dez[0], metodo="GET")).json()
+
+    assert "confirmationSecondsLeft" not in await retrato()
+    await api.jogar(partida)
+    assert 110 <= (await retrato())["confirmationSecondsLeft"] <= 120

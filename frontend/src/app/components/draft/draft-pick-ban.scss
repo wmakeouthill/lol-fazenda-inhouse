@@ -6,7 +6,7 @@
 
 // ✅ TEMA RETRO GAMER / CYBERPUNK PIXELIZADO COM CORES DO LEAGUE OF LEGENDS
 $pixel-font: 'Press Start 2P', 'Courier New', monospace;
-$base-font-size: 0.36rem; // ✅ Tamanho base para UI geral
+$base-font-size: 0.5rem; // ✅ Tamanho base para UI geral
 $player-card-font-size: 0.50rem; // ✅ MENOR para dados dos jogadores nos cards
 $cyber-blue: #00f3ff;
 $cyber-pink: #ff00ff;
@@ -316,12 +316,10 @@ $dark-panel: #1a1a2e;
 .banned-champions-row {
   display: flex;
   flex-direction: row;
-  gap: 12px;
-  flex-wrap: wrap;
+  gap: 4px;
   flex: 1;
   justify-content: space-evenly;
   align-items: flex-start; // o ban com aviso não desalinha os outros
-  padding: 0 8px;
 }
 
 .banned-champion {
@@ -329,7 +327,7 @@ $dark-panel: #1a1a2e;
   flex-direction: column;
   align-items: center;
   gap: 4px;
-  min-width: 60px;
+  min-width: 0;
   flex: 1;
   max-width: 90px;
 
@@ -360,7 +358,7 @@ $dark-panel: #1a1a2e;
   flex-direction: column;
   align-items: center;
   gap: 4px;
-  min-width: 60px;
+  min-width: 0;
   flex: 1;
   max-width: 90px;
 
@@ -1077,6 +1075,20 @@ $dark-panel: #1a1a2e;
 }
 
 // ========== RESPONSIVIDADE ==========
+// com o rótulo ao lado, os 5 nomes não cabem na coluna de um time
+@media (max-width: 1200px) {
+  .team-bans {
+    flex-direction: column;
+    align-items: stretch;
+    padding: 10px 6px;
+    gap: 8px;
+
+    h4 {
+      text-align: center;
+    }
+  }
+}
+
 @media (max-width: 1024px) {
   .header-content {
     flex-direction: column;
@@ -1095,19 +1107,6 @@ $dark-panel: #1a1a2e;
   .draft-control-buttons {
     flex-wrap: wrap;
     gap: 10px;
-  }
-
-  .team-bans {
-    flex-direction: column;
-    gap: 8px;
-
-    h4 {
-      text-align: center;
-    }
-
-    .banned-champions-row {
-      justify-content: center;
-    }
   }
 
   .status-section {

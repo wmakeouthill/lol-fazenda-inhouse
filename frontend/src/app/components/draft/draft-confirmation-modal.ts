@@ -89,6 +89,16 @@ export class DraftConfirmationModalComponent implements OnInit, OnDestroy {
   currentPlayer = input<any>(null);
   isVisible = input<boolean>(false);
   confirmationData = input<any>(null);
+  /** Quando vence o prazo dos 10, no relógio deste PC. */
+  deadline = input<number | null>(null);
+  private readonly now = signal(Date.now());
+  private readonly clock = setInterval(() => this.now.set(Date.now()), 1000);
+  timeLeft = computed(() => {
+    const deadline = this.deadline();
+    if (deadline === null) return '';
+    const seconds = Math.max(0, Math.ceil((deadline - this.now()) / 1000));
+    return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+  });
 
   // ✅ SIGNALS: Outputs convertidos para a nova API
   closed = output<void>();
@@ -228,6 +238,7 @@ export class DraftConfirmationModalComponent implements OnInit, OnDestroy {
 
   // ✅ NOVO: Cleanup de subscrições (OnDestroy necessário para limpar subscrições)
   ngOnDestroy(): void {
+    clearInterval(this.clock);
     this.subscriptions.forEach(sub => sub.unsubscribe());
     this.subscriptions = [];
     this.cleanupWebSocketListeners();
@@ -981,6 +992,9 @@ export class DraftConfirmationModalComponent implements OnInit, OnDestroy {
     console.log('🟢 [CONFIRM-FINAL-DRAFT] CurrentPlayer:', current);
 
     logConfirmationModal('✅ [confirmFinalDraft] === CONFIRMANDO DRAFT FINAL ===');
+
+    // a tela redesenha no quadro seguinte: sem isto o clique duplo manda dois pedidos
+    if (this.isConfirming() || this.isMeConfirmed()) return;
 
     // ✅ Validar dados necessários
     if (!currentSession?.id) {

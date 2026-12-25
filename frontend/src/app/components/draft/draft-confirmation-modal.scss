@@ -6,7 +6,7 @@
 
 // ✅ TEMA RETRO GAMER / CYBERPUNK PIXELIZADO COM CORES DO LEAGUE OF LEGENDS
 $pixel-font: 'Press Start 2P', 'Courier New', monospace;
-$base-font-size: 0.36rem; // ✅ Tamanho base para UI geral
+$base-font-size: 0.5rem; // ✅ Tamanho base para UI geral
 $player-card-font-size: 0.50rem; // ✅ MENOR para dados dos jogadores nos cards
 $cyber-blue: #00f3ff;
 $cyber-pink: #ff00ff;
@@ -411,6 +411,18 @@ $dark-panel: #1a1a2e;
   }
 
   .header-right {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    align-items: center;
+    gap: 8px;
+
+    .confirmation-deadline {
+      color: $lol-gold;
+      font-size: $base-font-size;
+      white-space: nowrap;
+    }
+
     .progress-status-header {
       color: #c9aa71;
       font-size: 14px;
@@ -482,9 +494,8 @@ $dark-panel: #1a1a2e;
   border-radius: 4px;
   border: 2px solid rgba(255, 0, 85, 0.3);
   display: flex;
-  gap: 6px;
+  gap: 4px;
   justify-content: center;
-  flex-wrap: wrap;
   transition: all 0.3s ease;
 }
 
@@ -493,7 +504,14 @@ $dark-panel: #1a1a2e;
   flex-direction: column;
   align-items: center;
   gap: 3px;
-  min-width: 45px;
+  flex: 1;
+  min-width: 0;
+  max-width: 90px;
+
+  .auto-choice {
+    font-size: $base-font-size;
+    line-height: 1.5;
+  }
 
   .ban-img {
     width: 36px;
@@ -565,7 +583,7 @@ $dark-panel: #1a1a2e;
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 8px;
+  padding: 8px 34px 8px 8px;
   transition: all 0.3s ease;
 
   // ✅ NOVO: Estilos para confirmação
@@ -686,6 +704,21 @@ $dark-panel: #1a1a2e;
   flex-wrap: wrap;
   position: relative; // ✅ CRÍTICO: Garante que botões ficam acima do ::after do modal
   z-index: 10; // ✅ CRÍTICO: Acima do background grid (z-index: 0)
+}
+
+.confirmation-actions {
+  .confirmation-message {
+    flex-basis: 100%;
+    margin: 0;
+    text-align: center;
+    font-size: $base-font-size;
+    line-height: 1.6;
+  }
+
+  .btn.btn-lg {
+    font-size: $base-font-size;
+    white-space: nowrap;
+  }
 }
 
 // ✅ NOVO: Estilos para status de confirmação
@@ -827,7 +860,7 @@ $dark-panel: #1a1a2e;
   }
 
   .team {
-    padding: 20px;
+    padding: 12px;
   }
 }
 
@@ -864,8 +897,6 @@ $dark-panel: #1a1a2e;
   }
 
   .ban-slot {
-    min-width: 50px;
-
     .ban-img {
       width: 40px;
       height: 40px;
@@ -878,7 +909,7 @@ $dark-panel: #1a1a2e;
   }
 
   .slot-content {
-    padding: 12px;
+    padding: 12px 34px 12px 12px;
     gap: 10px;
   }
 
@@ -918,15 +949,7 @@ $dark-panel: #1a1a2e;
   }
 
   .confirmation-actions {
-    padding: 20px;
-    flex-direction: column;
-    align-items: center;
-    gap: 15px;
-  }
-
-  .btn {
-    width: 100%;
-    max-width: 420px; // "Confirmar Draft Final" numa linha só
+    padding: 16px 12px;
   }
 }
 
