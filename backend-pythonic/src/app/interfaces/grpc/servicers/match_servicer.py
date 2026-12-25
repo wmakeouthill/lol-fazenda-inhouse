@@ -130,6 +130,7 @@ class MatchServicer(match_pb2_grpc.MatchServiceServicer):
                 context.set_details(f"Partida {match_id} não encontrada")
                 return match_pb2.CancelMatchResponse(success=False)
             if not is_custom_session_owner(match, summoner_name, custom_session_id):
+                await session.commit()  # solta a conexão antes de abrir a da lista (E268)
                 try:
                     await require_special_user(custom_session_id, summoner_name)
                 except AccessDenied:

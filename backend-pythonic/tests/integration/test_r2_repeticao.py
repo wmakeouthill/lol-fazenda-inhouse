@@ -5,11 +5,10 @@ from __future__ import annotations
 import asyncio
 from collections import Counter
 
-import pytest
-
+from app.application.services.match_acceptance_service import get_match_acceptance_service
+from app.infrastructure.cache.concurrency import DistributedLock
 from app.infrastructure.database import session as sessao_do_app
-from sqlalchemy.exc import TimeoutError as PoolTimeoutError
-from tests.integration.conftest import Api, consultar, nomes, sessao_de
+from tests.integration.conftest import Api, ate, consultar, nomes, sessao_de
 
 
 def _codigos(respostas) -> Counter:
@@ -44,56 +43,45 @@ async def test_e66_aceite_repetido_devolve_a_mesma_resposta(api: Api) -> None:
     assert (repetida.status_code, repetida.json()) == (200, primeira.json())
 
 
-def _vigiar_conexoes(monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """Cada vez que alguém desiste de esperar uma vaga no banco, mesmo que o erro seja engolido."""
+async def _em_fila_da_trava(trava: asyncio.Lock, pedidos: list) -> list:
+    """Segura a trava até todos os pedidos esperarem por ela: nenhum pode prender conexão."""
     pool = sessao_do_app.AsyncSessionLocal.kw["bind"].sync_engine.pool
-    esgotou: list[str] = []
-    pegar = pool._do_get
 
-    def vigiado():
-        try:
-            return pegar()
-        except PoolTimeoutError as erro:
-            esgotou.append(str(erro))
-            raise
+    async def todos_esperando() -> bool:
+        return len(trava._waiters or ()) == len(pedidos)
 
-    monkeypatch.setattr(pool, "_do_get", vigiado)
-    return esgotou
-
-
-async def test_e89_vinte_aceites_juntos_nao_esgotam_as_conexoes(
-    api: Api, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    um, dois = nomes(10, "Um"), nomes(10, "Dois")
-    await api.enfileirar(um)
-    partida_um = await api.formar()
-    await api.enfileirar(dois)
-    partida_dois = await api.formar()
-
-    esgotou = _vigiar_conexoes(monkeypatch)
-    respostas = await asyncio.gather(
-        *[api.aceitar(partida_um, n) for n in um],
-        *[api.aceitar(partida_dois, n) for n in dois],
-    )
-
-    assert _codigos(respostas) == {200: 20}, _codigos(respostas)
-    assert not esgotou, esgotou[:1]
+    async with trava:
+        tarefas = [asyncio.create_task(pedido) for pedido in pedidos]
+        esperando = await ate(todos_esperando)
+        presas = pool.checkedout()
+    respostas = await asyncio.gather(*tarefas)
+    assert esperando, "nem todos chegaram à trava"
+    assert presas == 0, f"{presas} conexões presas na espera"
+    return respostas
 
 
-async def test_e89_vinte_entradas_juntas_nao_esgotam_as_conexoes(
-    api: Api, monkeypatch: pytest.MonkeyPatch
-) -> None:
+async def test_e89_aceites_esperando_a_trava_nao_prendem_conexao(api: Api) -> None:
+    dez = nomes()
+    await api.enfileirar(dez)
+    partida = await api.formar()
+
+    trava = get_match_acceptance_service()._lock
+    respostas = await _em_fila_da_trava(trava, [api.aceitar(partida, n) for n in dez])
+
+    assert _codigos(respostas) == {200: 10}, _codigos(respostas)
+
+
+async def test_e89_entradas_esperando_a_trava_nao_prendem_conexao(api: Api) -> None:
     vinte = nomes(20)
     # quem ficou com estado velho obriga a conferir a partida ativa, em outra consulta
     await api.enfileirar(vinte)
     await consultar("delete from queue_players")
     await consultar("update players set state = 'in_match'")
 
-    esgotou = _vigiar_conexoes(monkeypatch)
-    respostas = await asyncio.gather(*[api.entrar(n) for n in vinte])
+    trava = await DistributedLock._get_lock("queue")
+    respostas = await _em_fila_da_trava(trava, [api.entrar(n) for n in vinte])
 
     assert _codigos(respostas) == {201: 20}, _codigos(respostas)
-    assert not esgotou, esgotou[:1]
 
 
 async def test_e86_entrar_duas_vezes_juntas_nao_da_erro_interno(api: Api) -> None:

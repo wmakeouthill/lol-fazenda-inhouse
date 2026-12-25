@@ -666,7 +666,6 @@ export class MatchFoundComponent implements OnInit, OnDestroy {
     console.log('[MatchFound] 🔍 identifyCurrentUser chamado');
     // Tentar obter dados do usuário atual do globalThis.appComponent
     const appComponent = (globalThis as any).appComponent;
-    console.log('[MatchFound] appComponent:', appComponent);
     if (appComponent?.currentPlayer) {
       const currentUser = appComponent.currentPlayer;
       console.log('🔍 [MatchFound] Usuário atual identificado via LCU:', {

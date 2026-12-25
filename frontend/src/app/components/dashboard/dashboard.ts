@@ -1,3 +1,4 @@
+import { nameKey } from '../../utils/names';
 import { Component, Input, Output, EventEmitter, OnInit, OnDestroy, OnChanges, ChangeDetectorRef, ChangeDetectionStrategy } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
@@ -1037,9 +1038,9 @@ export class DashboardComponent implements OnInit, OnDestroy, OnChanges {
       let playerStats = null;
 
       // Identificadores do jogador atual
-      const currentPlayerName = this.player?.summonerName?.toLowerCase() || '';
-      const currentGameName = this.player?.gameName?.toLowerCase() || '';
-      const currentDisplayName = this.player?.displayName?.toLowerCase() || '';
+      const currentPlayerName = nameKey(this.player?.summonerName);
+      const currentGameName = nameKey(this.player?.gameName);
+      const currentDisplayName = nameKey(this.player?.displayName);
 
       console.log(`🎯 [Dashboard] Looking for player:`, {
         summonerName: currentPlayerName,
@@ -1067,9 +1068,9 @@ export class DashboardComponent implements OnInit, OnDestroy, OnChanges {
 
         // Buscar o participante atual nos dados já processados
         playerStats = match.participants_data.find((participant: any) => {
-          const participantRiotId = (participant.riotIdGameName || '').toLowerCase();
-          const participantGameName = (participant.gameName || '').toLowerCase();
-          const participantSummonerName = (participant.summonerName || '').toLowerCase();
+          const participantRiotId = nameKey(participant.riotIdGameName);
+          const participantGameName = nameKey(participant.gameName);
+          const participantSummonerName = nameKey(participant.summonerName);
 
           const isMatch = participantRiotId === currentGameName ||
             participantGameName === currentGameName ||
@@ -1127,9 +1128,9 @@ export class DashboardComponent implements OnInit, OnDestroy, OnChanges {
             const picks = playerTeam === 1 ? pickBanData.team1Picks : pickBanData.team2Picks;
 
             if (picks && picks.length > 0) {
-              const currentPlayerName = this.player?.summonerName?.toLowerCase() || '';
+              const currentPlayerName = nameKey(this.player?.summonerName);
               let playerPick = picks.find((pick: any) =>
-                pick.player && pick.player.toString().toLowerCase().includes(currentPlayerName)
+                pick.player && nameKey(pick.player).includes(currentPlayerName)
               );
 
               if (!playerPick && picks.length > 0) {

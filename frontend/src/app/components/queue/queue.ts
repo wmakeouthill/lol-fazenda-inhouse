@@ -9,6 +9,7 @@ import { DiscordIntegrationService } from '../../services/discord-integration.se
 import { LaneSelectorComponent } from '../lane-selector/lane-selector';
 import { ApiService } from '../../services/api';
 import { ProfileIconService } from '../../services/profile-icon.service';
+import { ConfirmService } from '../confirm-dialog/confirm-dialog';
 
 @Component({
   selector: 'app-queue',
@@ -25,6 +26,7 @@ export class QueueComponent implements OnInit, OnDestroy {
   public readonly discordService = inject(DiscordIntegrationService);
   private readonly apiService = inject(ApiService);
   private readonly profileIconService = inject(ProfileIconService);
+  private readonly confirmation = inject(ConfirmService);
   private readonly cdr = inject(ChangeDetectorRef);
   private readonly ngZone = inject(NgZone);
 
@@ -330,6 +332,11 @@ export class QueueComponent implements OnInit, OnDestroy {
   onJoinQueue(): void {
     const queueStatusValue = this.queueStatus();
     if (!queueStatusValue.isActive) return;
+    // o botão diz o motivo antes de pedir rota (E264)
+    if (this.apiService.isRefusedAccount(this.currentPlayer()?.displayName ?? '')) {
+      void this.confirmation.tell('Esta conta já está aberta em outro computador.');
+      return;
+    }
     console.log('🎮 [Queue] Abrindo seletor de lanes...');
     console.log('🎮 [Queue] Estado antes de abrir modal:', {
       showLaneSelector: this.showLaneSelector(),
@@ -429,12 +436,12 @@ export class QueueComponent implements OnInit, OnDestroy {
 
     // Validações básicas (backend fará validações completas)
     if (!currentPlayerValue?.displayName) {
-      alert('Erro: Dados do Riot ID não disponíveis. Certifique-se de que o League of Legends está aberto.');
+      void this.confirmation.tell('Erro: Dados do Riot ID não disponíveis. Certifique-se de que o League of Legends está aberto.');
       return;
     }
 
     if (!this.isDiscordConnected()) {
-      alert('Erro: Discord não conectado. Verifique a conexão.');
+      void this.confirmation.tell('Erro: Discord não conectado. Verifique a conexão.');
       return;
     }
 
@@ -710,7 +717,7 @@ export class QueueComponent implements OnInit, OnDestroy {
   inviteToLink(user: any): void {
     const player = this.currentPlayer();
     if (!player?.displayName) {
-      alert('Abra o League of Legends e faça login para vincular sua conta.');
+      void this.confirmation.tell('Abra o League of Legends e faça login para vincular sua conta.');
       return;
     }
 
@@ -718,7 +725,7 @@ export class QueueComponent implements OnInit, OnDestroy {
     const discordUsername: string = user?.displayName || user?.username || discordId;
 
     if (!discordId) {
-      alert('Não foi possível identificar o usuário Discord. Tente novamente.');
+      void this.confirmation.tell('Não foi possível identificar o usuário Discord. Tente novamente.');
       return;
     }
 
@@ -749,7 +756,7 @@ export class QueueComponent implements OnInit, OnDestroy {
           console.error('[vincular] Falhou:', detail);
           // Reverter optimistic update em caso de erro
           this.discordService.requestDiscordUsers();
-          alert(`Erro ao vincular: ${detail}`);
+          void this.confirmation.tell(`Erro ao vincular: ${detail}`);
         }
       });
   }

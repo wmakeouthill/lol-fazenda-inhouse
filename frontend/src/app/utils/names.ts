@@ -1,5 +1,5 @@
 /** A forma em que dois nomes são comparados: caixa, espaços e acento composto não mudam quem é. */
-function nameKey(value: unknown): string {
+export function nameKey(value: unknown): string {
   return String(value ?? '').normalize('NFC').toLowerCase().replaceAll('ς', 'σ').replaceAll(/\s+/g, '');
 }
 

@@ -655,6 +655,8 @@ export class ApiService {
       url += `?${params.toString()}`;
     }
 
+    // conta recusada: este PC não está na fila, e o botão precisa dizer o motivo (E264)
+    const refused = !!currentPlayerDisplayName && this.isRefusedAccount(currentPlayerDisplayName);
     // sem sessão o servidor não sabe quem pergunta: a resposta "fora" não vale (E142)
     const blind = this.isElectron() && !this.getCurrentCustomSessionId();
 
@@ -665,7 +667,7 @@ export class ApiService {
         map(response => {
           // Converter resposta do novo backend para formato esperado
           return {
-            isCurrentPlayerInQueue: blind ? undefined : response.isCurrentPlayerInQueue,
+            isCurrentPlayerInQueue: refused ? false : blind ? undefined : response.isCurrentPlayerInQueue,
             playersInQueue: response.playersInQueue || 0,
             playersInQueueList: response.playersInQueueList || [],
             averageWaitTime: response.averageWaitTime || 0,

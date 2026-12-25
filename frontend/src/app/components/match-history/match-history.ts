@@ -1,3 +1,4 @@
+import { nameKey } from '../../utils/names';
 import { Component, Input, OnInit, OnDestroy, ChangeDetectorRef, Inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { ApiService } from '../../services/api';
@@ -224,14 +225,14 @@ export class MatchHistoryComponent implements OnInit, OnDestroy {
   private isCurrentPlayer(participantName: string): boolean {
     if (!this.player) return false;
 
-    const currentPlayerName = this.player.summonerName?.toLowerCase().trim() || '';
+    const currentPlayerName = nameKey(this.player.summonerName);
     const currentPlayerTagLine = this.player.tagLine || '';
     const fullPlayerName = currentPlayerTagLine ? `${currentPlayerName}#${currentPlayerTagLine}` : currentPlayerName;
 
-    const participantNameLower = participantName?.toLowerCase().trim() || '';
+    const participantNameLower = nameKey(participantName);
 
     // Comparar por nome completo (gameName#tagLine) ou apenas gameName
-    return participantNameLower === fullPlayerName.toLowerCase() ||
+    return participantNameLower === nameKey(fullPlayerName) ||
       participantNameLower === currentPlayerName;
   }
 
@@ -471,19 +472,19 @@ export class MatchHistoryComponent implements OnInit, OnDestroy {
       });
 
       // Encontrar dados do jogador atual
-      const currentPlayerName = this.player?.summonerName?.toLowerCase().trim() || '';
+      const currentPlayerName = nameKey(this.player?.summonerName);
       const currentPlayerTagLine = this.player?.tagLine || '';
       const fullPlayerName = currentPlayerTagLine ? `${currentPlayerName}#${currentPlayerTagLine}` : currentPlayerName;
 
       // Função auxiliar para verificar se é o jogador atual
       const isCurrentPlayer = (p: any): boolean => {
-        const pName = p.summonerName?.toLowerCase().trim() || '';
+        const pName = nameKey(p.summonerName);
         const pRiotId = p.riotIdGameName && p.riotIdTagline ?
-          `${p.riotIdGameName}#${p.riotIdTagline}`.toLowerCase() : '';
+          nameKey(`${p.riotIdGameName}#${p.riotIdTagline}`) : '';
         return pName === currentPlayerName ||
           pName.includes(currentPlayerName) ||
-          pRiotId === fullPlayerName.toLowerCase() ||
-          pRiotId.includes(fullPlayerName.toLowerCase());
+          pRiotId === nameKey(fullPlayerName) ||
+          pRiotId.includes(nameKey(fullPlayerName));
       };
 
       const playerData = participantsData.find(isCurrentPlayer);
@@ -1603,10 +1604,10 @@ export class MatchHistoryComponent implements OnInit, OnDestroy {
     }
 
     // Tentar variações do nome (com/sem tagline)
-    const summonerNameLower = summonerName.toLowerCase();
+    const summonerNameLower = nameKey(summonerName);
     for (const [playerName, lpValue] of Object.entries(lpChanges)) {
-      if (playerName.toLowerCase() === summonerNameLower ||
-        playerName.toLowerCase().includes(summonerNameLower)) {
+      if (nameKey(playerName) === summonerNameLower ||
+        nameKey(playerName).includes(summonerNameLower)) {
         console.log('✅ [getParticipantLpChange] Found fuzzy match:', {
           searchedName: summonerName,
           foundName: playerName,
@@ -2179,7 +2180,7 @@ export class MatchHistoryComponent implements OnInit, OnDestroy {
       // Try to find player data
       let playerData = null;
       const currentPlayerPuuid = this.player?.puuid;
-      const currentPlayerName = this.player?.summonerName?.toLowerCase();
+      const currentPlayerName = nameKey(this.player?.summonerName);
 
       console.log('🔍 [mapLCUMatchToModel] Current player info:', {
         puuid: currentPlayerPuuid,
@@ -2211,8 +2212,8 @@ export class MatchHistoryComponent implements OnInit, OnDestroy {
 
         if (!playerData && currentPlayerName) {
           const identity = lcuMatch.participantIdentities.find((id: any) => {
-            const playerSummonerName = id.player?.summonerName?.toLowerCase();
-            const playerGameName = id.player?.gameName?.toLowerCase();
+            const playerSummonerName = nameKey(id.player?.summonerName);
+            const playerGameName = nameKey(id.player?.gameName);
             return playerSummonerName === currentPlayerName || playerGameName === currentPlayerName;
           });
           if (identity) {
@@ -2233,8 +2234,8 @@ export class MatchHistoryComponent implements OnInit, OnDestroy {
 
         const isCurrentPlayerByPuuid = identity?.player?.puuid === currentPlayerPuuid;
         const isCurrentPlayerByName = currentPlayerName &&
-          (identity?.player?.summonerName?.toLowerCase() === currentPlayerName ||
-            identity?.player?.gameName?.toLowerCase() === currentPlayerName);
+          (nameKey(identity?.player?.summonerName) === currentPlayerName ||
+            nameKey(identity?.player?.gameName) === currentPlayerName);
         const isCurrentPlayer = isCurrentPlayerByPuuid || isCurrentPlayerByName;
 
         // Create a proper display name combining gameName and tagLine

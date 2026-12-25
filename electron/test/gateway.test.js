@@ -55,9 +55,9 @@ function carregar({ lcu, grpc = {} } = {}) {
     [
       "var gatewayEventChain = Promise.resolve(); var streamStartTimer = null;",
       "var lastIdentifiedSession = null, lastIdentificationTimestamp = 0, IDENTIFICATION_COOLDOWN = 30000;",
-      "var lastKnownPuuid = null, lastKnownSummoner = null, lastKnownCustomSessionId = null, refusedSummoner = null;",
-      "var eloDaConta = null, lendoElo = false;",
-      "var currentBackendBaseUrl = 'http://falso', refusedSession = null, refusedUntil = 0;",
+      "var eloDaConta = null, lendoElo = false, currentBackendBaseUrl = 'http://falso';",
+      bloco("const SEM_CONTA", "\n});"),
+      "var contaAtual = SEM_CONTA;",
       funcoes,
       bloco("const GRPC_EVENT_MAPPING", "\n};"),
       bloco("const CRITICAL_RENDERER_ACK_BY_CHANNEL", "\n};"),
@@ -140,6 +140,11 @@ const assentar = async () => {
   for (let i = 0; i < 30; i++) await new Promise((resolver) => setImmediate(resolver));
 };
 
+const contasNaTela = (app) =>
+  app.tela
+    .filter((i) => i.canal === "lol-account-changed" && i.dados.situacao !== "confirmando")
+    .map((i) => [i.dados.situacao, i.dados.recusada ?? i.dados.summonerName]);
+
 function comLol(grpc = {}) {
   const lol = { conta: null };
   const confirmados = [];
@@ -176,7 +181,7 @@ test("E68: a identidade é tentada até dar certo, e só uma vez depois disso", 
   await app.passo();
   await app.passo();
   assert.deepStrictEqual(app.confirmados, ["Eu#BR1"]);
-  assert.strictEqual(app.contexto.lastKnownCustomSessionId, "player_Eu#BR1__inst__proc");
+  assert.strictEqual(app.contexto.contextoDaSessao().customSessionId, "player_Eu#BR1__inst__proc");
 });
 
 test("E69: trocar de conta leva canal, contexto e tela para a nova", async () => {
@@ -190,11 +195,8 @@ test("E69: trocar de conta leva canal, contexto e tela para a nova", async () =>
   app.lol.conta = "Nova";
   await app.passo();
   assert.deepStrictEqual(app.aberturas.map(([nome]) => nome), ["Antiga#BR1", "Nova#BR1"]);
-  assert.strictEqual(app.contexto.lastKnownSummoner, "Nova#BR1");
-  assert.deepStrictEqual(
-    app.tela.filter((i) => i.canal === "lol-account-changed").map((i) => i.dados.summonerName),
-    ["Antiga#BR1", "Nova#BR1"]
-  );
+  assert.strictEqual(app.contexto.contextoDaSessao().summonerName, "Nova#BR1");
+  assert.deepStrictEqual(contasNaTela(app), [["aceita", "Antiga#BR1"], ["aceita", "Nova#BR1"]]);
 });
 
 test("E83: conta aberta em outro PC avisa uma vez e espera antes de insistir", async () => {
@@ -211,7 +213,7 @@ test("E83: conta aberta em outro PC avisa uma vez e espera antes de insistir", a
   await app.passo();
   assert.strictEqual(tentativas, 1);
   assert.strictEqual(app.aberturas.length, 0);
-  assert.strictEqual(app.tela.filter((i) => i.canal === "lol-account-conflict").length, 1);
+  assert.deepStrictEqual(contasNaTela(app), [["recusada", "Eu#BR1"]]);
 });
 
 function carregarCanal(timers = []) {
@@ -268,13 +270,13 @@ test("E83: canal recusado por outra instalação não insiste a cada segundo e m
     client: {},
     isConnected: true,
     streamState: { summonerName: "Eu#BR1", customSessionId: "a" },
-    onIdentityRefused: (nome) => avisos.push(nome),
+    onIdentity: (nome, _sessao, erro) => avisos.push([nome, erro?.code]),
     confirmIdentity: async () => {
       throw Object.assign(new Error("recusado"), { code: 7 });
     },
   });
   await manager.restoreStream();
-  assert.deepStrictEqual(avisos, ["Eu#BR1"]);
+  assert.deepStrictEqual(avisos, [["Eu#BR1", 7]]);
   assert.strictEqual(timers.at(-1).ms, 30000);
 });
 
@@ -461,10 +463,7 @@ test("E138/E147: LoL mudou para conta aberta em outro PC: a anterior sai do app 
   assert.strictEqual(sessao.customSessionId, null);
   assert.strictEqual(sessao.summonerName, null);
   assert.strictEqual(sessao.recusada, "Ocupada#BR1");
-  assert.deepStrictEqual(
-    app.tela.filter((i) => i.canal === "lol-account-changed").map((i) => i.dados.summonerName),
-    ["Antiga#BR1", "Ocupada#BR1"]
-  );
+  assert.deepStrictEqual(contasNaTela(app), [["aceita", "Antiga#BR1"], ["recusada", "Ocupada#BR1"]]);
 
   app.lol.conta = "Antiga";
   await app.passo();
@@ -486,4 +485,92 @@ test("E143: nome com acento decomposto no LoL é o mesmo do servidor", async () 
     ["acceptance-progress", "acceptance-timer", "draft-update", "match-cancelled"]
   );
   assert.ok(await app.contexto.isDraftForThisPlayer({ team1: [{ summonerName: servidor }] }, "Joa\u0303o#BR1"));
+});
+
+// relógio do app controlado pelo teste, para a espera depois de uma recusa
+function comRelogio(app) {
+  const relogio = { agora: 0 };
+  app.contexto.Date = class extends Date { static now() { return relogio.agora; } };
+  return relogio;
+}
+
+test("E263: recusada ao religar o canal; o outro PC fecha e a fila volta sem reiniciar", async () => {
+  let outroPc = false;
+  const app = comLol({
+    confirmIdentity: async () => {
+      if (outroPc) throw Object.assign(new Error("7 PERMISSION_DENIED"), { code: 7 });
+    },
+    stopStream() {
+      this.streamState = null;
+      this.stream = null;
+    },
+  });
+  const relogio = comRelogio(app);
+  app.lol.conta = "Ana";
+  await app.ligar();
+
+  outroPc = true;
+  const { customSessionId } = app.contexto.contextoDaSessao();
+  // o que o canal chama ao religar (main.js liga GrpcManager.onIdentity a esta função)
+  app.contexto.anotarConfirmacao("Ana#BR1", customSessionId, Object.assign(new Error("7"), { code: 7 }));
+  assert.strictEqual(app.contexto.contextoDaSessao().recusada, "Ana#BR1");
+  assert.strictEqual(app.contexto.contextoDaSessao().customSessionId, null);
+
+  outroPc = false;
+  relogio.agora = 31000;
+  await app.passo();
+
+  const sessao = app.contexto.contextoDaSessao();
+  assert.deepStrictEqual([sessao.situacao, sessao.recusada, sessao.summonerName], ["aceita", null, "Ana#BR1"]);
+});
+
+test("E263/E264: recusada no começo espera para insistir; com o LoL fechado a recusa some", async () => {
+  let tentativas = 0;
+  const app = comLol({
+    confirmIdentity: async () => {
+      tentativas++;
+      throw Object.assign(new Error("7 PERMISSION_DENIED"), { code: 7 });
+    },
+  });
+  const relogio = comRelogio(app);
+  app.lol.conta = "Ana";
+  await app.ligar();
+  await app.passo();
+  // a tela que abre ou recarrega lê o estado inteiro
+  assert.deepStrictEqual(
+    { ...app.contexto.contextoDaSessao() },
+    { situacao: "recusada", summonerName: null, customSessionId: null, recusada: "Ana#BR1" }
+  );
+  relogio.agora = 31000;
+  await app.passo();
+  assert.strictEqual(tentativas, 2);
+  assert.deepStrictEqual(contasNaTela(app), [["recusada", "Ana#BR1"]], "a insistência não pisca a tela");
+
+  app.lol.conta = null;
+  await app.passo();
+  assert.deepStrictEqual([app.contexto.contextoDaSessao().situacao, app.contexto.contextoDaSessao().recusada], ["sem-lol", null]);
+});
+
+test("E265: parar o canal durante a confirmação só a descarta", async () => {
+  for (const falha of [null, new Error("caiu"), Object.assign(new Error("recusado"), { code: 7 })]) {
+    const timers = [];
+    const manager = carregarCanal(timers);
+    const avisos = [];
+    let soltar;
+    Object.assign(manager, {
+      client: {},
+      isConnected: true,
+      streamState: { summonerName: "Ana#BR1", customSessionId: "a" },
+      onIdentity: (...partes) => avisos.push(partes),
+      confirmIdentity: () => new Promise((ok, nao) => (soltar = falha ? () => nao(falha) : ok)),
+    });
+    const emVoo = manager.restoreStream();
+    manager.stopStream();
+    soltar();
+    await emVoo;
+
+    assert.strictEqual(manager.isRestoringStream, false, String(falha));
+    assert.deepStrictEqual(avisos, []);
+    assert.deepStrictEqual(timers, []);
+  }
 });

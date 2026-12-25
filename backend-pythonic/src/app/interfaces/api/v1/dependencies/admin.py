@@ -44,9 +44,11 @@ async def require_server_machine_or_admin(
     session_id: Optional[str] = Header(None, alias="X-Custom-Session-Id"),
     claimed_name: Optional[str] = Depends(summoner_name_header),
 ) -> None:
-    """A própria máquina do servidor (sem proxy no meio) passa sem sessão."""
+    """A própria máquina do servidor (sem proxy no meio) passa sem sessão; um site, não."""
     host = request.client.host if request.client else ""
     forwarded = request.headers.get("x-forwarded-for") or request.headers.get("x-real-ip")
-    if host in {"127.0.0.1", "::1", "::ffff:127.0.0.1"} and not forwarded:
+    # o navegador manda Origin no POST de um site; o app (Node) e o curl não mandam
+    local = host in {"127.0.0.1", "::1", "::ffff:127.0.0.1"} and not forwarded
+    if local and "origin" not in request.headers:
         return
     await require_admin(request, session_id, claimed_name)

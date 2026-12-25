@@ -1,4 +1,4 @@
-import { fullName, sameName } from '../utils/names';
+import { fullName, sameName, nameKey } from '../utils/names';
 import { Injectable } from '@angular/core';
 // import { any } from './champion.service'; // TODO: Implementar se necessário
 
@@ -88,7 +88,7 @@ export class BotService {
 
         // ✅ NOVO: Usar identificadores padronizados
         const playerNormalized = this.normalizePlayerIdentifier(player);
-        const targetNormalized = targetId.toLowerCase().trim();
+        const targetNormalized = nameKey(targetId);
 
         console.log('🔍 [BotService] Comparando jogadores:', {
             player: playerNormalized,
@@ -117,9 +117,7 @@ export class BotService {
         console.log('🔐 [BotService] Identificador normalizado:', normalizedId);
 
         // ✅ CORREÇÃO: Verificar se é o popcorn seller#coup (case insensitive)
-        const isSpecial = normalizedId === 'popcorn seller#coup' ||
-            normalizedId === 'popcorn seller' ||
-            normalizedId.includes('popcorn seller');
+        const isSpecial = normalizedId.includes(nameKey('popcorn seller'));
 
         console.log(`🔐 [BotService] Verificação de special user:`, {
             normalizedId,
@@ -138,22 +136,22 @@ export class BotService {
 
         // Prioridade 1: gameName#tagLine (padrão)
         if (playerInfo.gameName && playerInfo.tagLine) {
-            return `${playerInfo.gameName}#${playerInfo.tagLine}`.toLowerCase().trim();
+            return nameKey(`${playerInfo.gameName}#${playerInfo.tagLine}`);
         }
 
         // Prioridade 2: displayName (se já está no formato correto)
         if (playerInfo.displayName && playerInfo.displayName.includes('#')) {
-            return playerInfo.displayName.toLowerCase().trim();
+            return nameKey(playerInfo.displayName);
         }
 
         // Prioridade 3: summonerName (fallback)
         if (playerInfo.summonerName) {
-            return playerInfo.summonerName.toLowerCase().trim();
+            return nameKey(playerInfo.summonerName);
         }
 
         // Prioridade 4: name (fallback)
         if (playerInfo.name) {
-            return playerInfo.name.toLowerCase().trim();
+            return nameKey(playerInfo.name);
         }
 
         return '';

@@ -1,4 +1,4 @@
-import { fullName, sameName } from '../../utils/names';
+import { fullName, sameName, nameKey } from '../../utils/names';
 import { Component, inject, input, output, OnInit, OnDestroy, OnChanges, SimpleChanges, ChangeDetectionStrategy, ChangeDetectorRef, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { ApiService } from '../../services/api';
@@ -860,13 +860,14 @@ export class GameInProgressComponent implements OnInit, OnDestroy, OnChanges {
 
     if (!matchIdValue) {
       logGameInProgress('⚠️ [GameInProgress] Nenhum ID de partida encontrado (id, matchId e originalMatchId ausentes)');
-      void this.confirmation.ask('Erro: ID da partida não encontrado', 'OK', '');
+      void this.confirmation.tell('Erro: ID da partida não encontrado');
       return;
     }
 
     // Confirmar cancelamento
     const confirmed = await this.confirmation.ask(
-      'Tem certeza que deseja cancelar esta partida? Todos os jogadores serão redirecionados para a tela inicial.', 'Cancelar partida');
+      'Tem certeza que deseja cancelar esta partida? Todos os jogadores serão redirecionados para a tela inicial.', 'Cancelar partida',
+      'Voltar', matchIdValue);
     if (!confirmed) {
       logGameInProgress('🚫 [GameInProgress] Cancelamento abortado pelo usuário');
       return;
@@ -894,11 +895,11 @@ export class GameInProgressComponent implements OnInit, OnDestroy, OnChanges {
         this.onGameCancel.emit();
       } else {
         logGameInProgress('⚠️ [GameInProgress] Resposta de cancelamento sem sucesso:', response);
-        void this.confirmation.ask('Erro ao cancelar partida: ' + (response?.error || 'Erro desconhecido'), 'OK', '');
+        void this.confirmation.tell('Erro ao cancelar partida: ' + (response?.error || 'Erro desconhecido'), matchIdValue);
       }
     } catch (error) {
       logGameInProgress('❌ [GameInProgress] Erro ao cancelar partida:', error);
-      void this.confirmation.ask('Erro ao cancelar partida. Verifique os logs.', 'OK', '');
+      void this.confirmation.tell('Erro ao cancelar partida. Verifique os logs.', matchIdValue);
     }
   }
 
@@ -970,7 +971,7 @@ export class GameInProgressComponent implements OnInit, OnDestroy, OnChanges {
 
       if (!historyResponse?.success || !historyResponse?.matches?.length) {
         logGameInProgress('⚠️ Nenhuma partida encontrada no histórico do LCU');
-        alert('Nenhuma partida encontrada no histórico do LCU. Certifique-se de que o League of Legends está aberto e que você jogou partidas recentemente.');
+        void this.confirmation.tell('Nenhuma partida encontrada no histórico do LCU. Certifique-se de que o League of Legends está aberto e que você jogou partidas recentemente.', this.matchId);
         this.isAutoDetecting.set(false);
         this.cdr.markForCheck();
         return;
@@ -1025,7 +1026,7 @@ export class GameInProgressComponent implements OnInit, OnDestroy, OnChanges {
         logGameInProgress('⚠️ Partidas encontradas não possuem dados completos');
         logGameInProgress('⚠️ Total de partidas recebidas:', last3Matches.length);
         logGameInProgress('⚠️ Partidas válidas após filtro:', validMatches.length);
-        alert('As partidas encontradas não possuem dados completos. Tente novamente em alguns segundos.');
+        void this.confirmation.tell('As partidas encontradas não possuem dados completos. Tente novamente em alguns segundos.', this.matchId);
         this.isAutoDetecting.set(false);
         this.cdr.markForCheck();
         return;
@@ -1041,7 +1042,7 @@ export class GameInProgressComponent implements OnInit, OnDestroy, OnChanges {
 
     } catch (error) {
       logGameInProgress('❌ Erro ao buscar histórico do LCU:', error);
-      alert('Erro ao acessar o histórico do LCU. Certifique-se de que o League of Legends está aberto.');
+      void this.confirmation.tell('Erro ao acessar o histórico do LCU. Certifique-se de que o League of Legends está aberto.', this.matchId);
       this.isAutoDetecting.set(false);
       this.cdr.markForCheck();
     }
@@ -1670,13 +1671,11 @@ export class GameInProgressComponent implements OnInit, OnDestroy, OnChanges {
 
   // Métodos de notificação simplificados (podem ser integrados com um serviço de notificações mais complexo)
   private showSuccessNotification(title: string, message: string): void {
-    // Por enquanto usar alert, mas pode ser substituído por um toast/notification service
-    alert(`✅ ${title}\n${message}`);
+    void this.confirmation.tell(`✅ ${title}\n${message}`);
   }
 
   private showErrorNotification(title: string, message: string): void {
-    // Por enquanto usar alert, mas pode ser substituído por um toast/notification service
-    alert(`❌ ${title}\n${message}`);
+    void this.confirmation.tell(`❌ ${title}\n${message}`);
   }
 
   // ✅ NOVO: Métodos para obter bans dos times
@@ -2587,8 +2586,8 @@ export class GameInProgressComponent implements OnInit, OnDestroy, OnChanges {
       // Marcar jogadores que votaram como 'voted'
       data.votedPlayers.forEach((votedPlayerName: string) => {
         const player = allPlayers.find(p =>
-          p.summonerName?.toLowerCase() === votedPlayerName?.toLowerCase() ||
-          (p.riotIdGameName && p.riotIdTagline && `${p.riotIdGameName}#${p.riotIdTagline}`.toLowerCase() === votedPlayerName?.toLowerCase())
+          nameKey(p.summonerName) === nameKey(votedPlayerName) ||
+          (p.riotIdGameName && p.riotIdTagline && nameKey(`${p.riotIdGameName}#${p.riotIdTagline}`) === nameKey(votedPlayerName))
         );
 
         if (player) {

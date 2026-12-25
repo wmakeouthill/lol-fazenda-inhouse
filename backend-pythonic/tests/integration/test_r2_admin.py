@@ -12,6 +12,7 @@ import unicodedata
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
+from urllib.parse import quote
 
 import grpc
 import pytest
@@ -205,6 +206,59 @@ async def test_e171_removido_da_lista_perde_o_acesso_no_pedido_seguinte(api: Api
     assert (await _forcar(api, CHEFE)).status_code == 403
 
 
+async def test_e266_o_peso_do_voto_le_a_mesma_lista_da_autorizacao(api: Api) -> None:
+    await _lista("  Joçé Ação#BR1 ")
+    decomposto = unicodedata.normalize("NFD", "JOÇÉ AÇÃO#br1")
+
+    async def peso() -> int:
+        url = f"/admin/special-user/{quote(decomposto)}/config"
+        resposta = await _como(api, None, "GET", url)
+        assert resposta.status_code == 200, resposta.text
+        return resposta.json()["voteWeight"]
+
+    assert await peso() == 6  # o mesmo nome, escrito de outro jeito
+    await _lista("Outro#BR1")
+    assert await peso() == 1  # quem saiu não continua pesando pelo que foi guardado
+
+
+async def test_e268_cancelar_por_quem_esta_na_lista_usa_uma_conexao(
+    api: Api, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.application.services.special_user_service import SpecialUserService
+    from app.infrastructure.database import session as sessao_do_app
+    from app.interfaces.grpc.generated.lol_fazenda.gateway.v1 import match_pb2
+    from app.interfaces.grpc.servicers.match_servicer import MatchServicer
+
+    await _lista(CHEFE)
+    await _conectar(CHEFE)
+    pool = sessao_do_app.AsyncSessionLocal.kw["bind"].sync_engine.pool
+    presas: list[int] = []
+    ler = SpecialUserService._read_special_users
+
+    async def ler_contando(servico: Any) -> Any:
+        lida = await ler(servico)
+        presas.append(pool.checkedout())
+        return lida
+
+    monkeypatch.setattr(SpecialUserService, "_read_special_users", ler_contando)
+    await api.enfileirar(nomes())
+    partida = await api.formar()
+    presas.clear()
+    resposta = await _como(api, CHEFE, "DELETE", f"/match/{partida}/cancel")
+    assert resposta.status_code == 200, resposta.text
+    assert presas == [1], presas
+
+    await api.enfileirar(nomes(base="Out"))
+    partida = await api.formar()
+    presas.clear()
+    contexto = _Contexto(sessao_de(CHEFE))
+    resposta_grpc = await MatchServicer().CancelMatch(
+        match_pb2.CancelMatchRequest(match_id=partida, summoner_name=CHEFE), contexto
+    )
+    assert resposta_grpc.success, contexto.detalhe
+    assert presas == [1], presas
+
+
 async def test_e171_incluir_nao_duplica_o_mesmo_nome(api: Api) -> None:
     await _lista(CHEFE)
     await _conectar(CHEFE)
@@ -333,11 +387,14 @@ async def test_e172_jogador_comum_so_recebe_o_que_a_tela_dele_usa(api: Api) -> N
         resposta = await _como(api, quem, "GET", "/config/settings")
         assert resposta.status_code == 200, resposta.text
         assert resposta.json()["settings"] == {"data_dragon_version": "15.1.1"}
+        lista = await _como(api, quem, "GET", "/settings")
+        assert lista.status_code == 200, lista.text
+        assert [item["key"] for item in lista.json()] == ["data_dragon_version"]
     assert (await _como(api, COMUM, "GET", "/settings/data_dragon_version")).status_code == 200
     negada = await _como(api, COMUM, "GET", "/settings/discord_token")
     assert negada.status_code == 403, negada.text
     for url in ("/admin/settings", "/config/status", "/discord/config", "/admin/logs",
-                "/logs/errors"):  # /logs/stats cai antes em /{nome}/stats
+                "/logs/errors", "/logs/stats", "/logs", "/events", "/cache/stats", "/db/stats"):
         resposta = await _como(api, COMUM, "GET", url)
         assert resposta.status_code == 403, f"{url}: {resposta.status_code} {resposta.text}"
 
@@ -406,6 +463,10 @@ async def test_e171_lcu_configure_da_propria_maquina_ou_da_lista(api: Api) -> No
             "/lcu/configure", json=corpo, headers={cabecalho: "203.0.113.7"}
         )
         assert de_fora.status_code == 401, f"{cabecalho}: {de_fora.text}"
+    # um site aberto no navegador desta máquina chega com a origem dele
+    for origem in ("http://site-qualquer.exemplo", "null"):
+        de_site = await api.http.post("/lcu/configure", json=corpo, headers={"Origin": origem})
+        assert de_site.status_code == 401, f"{origem}: {de_site.text}"
 
 
 class _Bot:
@@ -458,38 +519,48 @@ def _exige_a_lista(rota: Any) -> bool:
     return procurar(rota.dependant) and not getattr(rota.endpoint, "open_to_player", False)
 
 
+# cópias de admin_router que perdem para settings_router e logs_router; valem em /api/admin/...
+ENCOBERTAS = {"GET /api/settings", "PUT /api/settings/{key}", "GET /api/logs"}
+
+
 async def test_e171_nenhuma_rota_de_administrador_fica_aberta(api: Api) -> None:
     from fastapi.routing import APIRoute
 
     from app.main import app
 
     rotas = [
-        (f"{metodo} {rota.path}", metodo, rota)
+        (metodo, rota)
         for rota in app.routes
         if isinstance(rota, APIRoute)
-        for metodo in rota.methods
+        for metodo in sorted(rota.methods)
     ]
-    registradas = {chave for chave, _, _ in rotas}
-    assert not DO_JOGADOR - registradas, "a relação cita rota que não existe mais"
+
+    def concreto(rota: Any) -> str:
+        caminho = rota.path
+        for parametro in rota.param_convertors:
+            caminho = caminho.replace("{%s}" % parametro, "1")
+        return caminho
+
+    # quem responde àquele endereço é a primeira que casa, não a que tem o mesmo texto
+    def responde(metodo: str, rota: Any) -> Any:
+        return next(o for m, o in rotas if m == metodo and o.path_regex.match(concreto(rota)))
+
+    atendidas = [(f"{m} {r.path}", m, r) for m, r in rotas if responde(m, r) is r]
+    engolidas = {
+        f"{m} {r.path}" for m, r in rotas if responde(m, r) is not r
+    }
+    assert engolidas == ENCOBERTAS, "rota registrada que outra responde antes (E257)"
+    assert not DO_JOGADOR - {chave for chave, _, _ in atendidas}, "rota que não existe mais"
 
     abertas = sorted(
-        chave for chave, _, rota in rotas
+        chave for chave, _, rota in atendidas
         if chave not in DO_JOGADOR and chave != SO_DA_MAQUINA and not _exige_a_lista(rota)
     )
     assert not abertas, f"rotas de administrador sem a conferência: {abertas}"
 
-    # e na prática: sem sessão, ninguém passa (pulando as que outra rota engole antes)
-    for chave, metodo, rota in rotas:
+    # e na prática: sem sessão, ninguém passa
+    for chave, metodo, rota in atendidas:
         if chave in DO_JOGADOR or chave == SO_DA_MAQUINA:
             continue
-        caminho = rota.path
-        for parametro in rota.param_convertors:
-            caminho = caminho.replace("{%s}" % parametro, "1")
-        primeira = next(
-            (outra for _, m, outra in rotas if m == metodo and outra.path_regex.match(caminho)),
-            None,
-        )
-        if primeira is not rota:
-            continue
-        resposta = await api.http.request(metodo, "http://teste" + caminho)
+        resposta = await api.http.request(metodo, "http://teste" + concreto(rota))
         assert resposta.status_code in (401, 403), f"{chave}: {resposta.status_code}"

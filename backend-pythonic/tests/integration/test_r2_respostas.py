@@ -131,6 +131,7 @@ async def test_e93_a_lista_de_sessoes_ativas_nao_mostra_o_identificador(
 
     assert resposta.total_count == 1
     assert [s.custom_session_id for s in resposta.sessions] == [""]
+    assert sessao_de("A#1") not in str(resposta)
 
 
 async def test_e65_tipo_de_acao_errado_fala_portugues(api: Api) -> None:

@@ -1,7 +1,7 @@
 import { Injectable } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { Observable, of, BehaviorSubject } from 'rxjs';
-import { fullName } from '../utils/names';
+import { fullName, sameName } from '../utils/names';
 import { map, catchError, tap, shareReplay } from 'rxjs/operators';
 import { ApiService } from './api';
 import { DataDragonService } from './data-dragon.service';
@@ -76,7 +76,7 @@ export class ProfileIconService {
                             // Verificar se é o jogador correto
                             const lcuDisplayName = fullName(lcuData);
 
-                            if (lcuDisplayName && lcuDisplayName.toLowerCase().trim() === summonerIdentifier.toLowerCase().trim()) {
+                            if (sameName(lcuDisplayName, summonerIdentifier)) {
                                 const profileIconId = lcuData.profileIconId;
                                 const currentCache = this.profileIconCache$.getValue();
                                 currentCache.set(summonerIdentifier, profileIconId);

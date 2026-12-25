@@ -1,4 +1,4 @@
-import { Component, OnInit, OnDestroy, input, output, signal, computed } from '@angular/core';
+import { Component, OnInit, OnDestroy, inject, input, output, signal, computed } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { HttpClient } from '@angular/common/http';
@@ -8,6 +8,8 @@ import { ChampionService } from '../../services/champion.service';
 import { DataDragonService } from '../../services/data-dragon.service';
 import { ElectronEventsService } from '../../services/electron-events.service';
 import { ElectronGameActionsService } from '../../services/electron-game-actions.service';
+import { ConfirmService } from '../confirm-dialog/confirm-dialog';
+import { nameKey } from '../../utils/names';
 
 interface CustomMatch {
   gameId: number;
@@ -50,6 +52,7 @@ interface PlayerVoteStatus {
   styleUrls: ['./winner-confirmation-modal.component.scss']
 })
 export class WinnerConfirmationModalComponent implements OnInit, OnDestroy {
+  private readonly confirmation = inject(ConfirmService);
   // ✅ SIGNALS: Converter @Input → input<T>()
   customMatches = input<CustomMatch[]>([]);
   currentPlayers = input<any[]>([]); // Jogadores da partida atual
@@ -300,7 +303,7 @@ export class WinnerConfirmationModalComponent implements OnInit, OnDestroy {
     const normalizedVotedPlayers = new Set(
       votedPlayers
         .filter((playerName) => !!playerName)
-        .map((playerName) => playerName.toLowerCase())
+        .map((playerName) => nameKey(playerName))
     );
     const nextStatuses = new Map<string, PlayerVoteStatus>();
     const currentPlayers = this.currentPlayers();
@@ -311,7 +314,7 @@ export class WinnerConfirmationModalComponent implements OnInit, OnDestroy {
 
       nextStatuses.set(summonerName, {
         summonerName,
-        voteStatus: normalizedVotedPlayers.has(summonerName.toLowerCase()) ? 'voted' : 'pending'
+        voteStatus: normalizedVotedPlayers.has(nameKey(summonerName)) ? 'voted' : 'pending'
       });
     });
 
@@ -327,7 +330,7 @@ export class WinnerConfirmationModalComponent implements OnInit, OnDestroy {
 
     // Fechar modal automaticamente após vinculação
     setTimeout(() => {
-      alert(`✅ Partida vinculada automaticamente! Vencedor: Time ${data.winner === 'blue' ? 'Azul' : 'Vermelho'}`);
+      void this.confirmation.tell(`✅ Partida vinculada automaticamente! Vencedor: Time ${data.winner === 'blue' ? 'Azul' : 'Vermelho'}`);
       this.cancel();
     }, 1000);
   }
@@ -538,7 +541,7 @@ export class WinnerConfirmationModalComponent implements OnInit, OnDestroy {
 
     if (currentSelectedIndex === null) {
       console.log('❌ [DEBUG] FALHOU: selectedMatchIndex é null');
-      alert('Por favor, selecione uma partida primeiro.');
+      void this.confirmation.tell('Por favor, selecione uma partida primeiro.', this.matchId());
       return;
     }
 
@@ -548,7 +551,7 @@ export class WinnerConfirmationModalComponent implements OnInit, OnDestroy {
 
     if (!selectedOption.winningTeam) {
       console.log('❌ [DEBUG] FALHOU: sem winningTeam');
-      alert('A partida selecionada não possui um vencedor identificado.');
+      void this.confirmation.tell('A partida selecionada não possui um vencedor identificado.', this.matchId());
       return;
     }
 
@@ -557,7 +560,7 @@ export class WinnerConfirmationModalComponent implements OnInit, OnDestroy {
     // ✅ VERIFICAÇÃO: Apenas verificar se currentPlayer está disponível (sem confirmação crítica)
     if (!player) {
       console.error('❌ [WinnerModal] currentPlayer não disponível');
-      alert('Erro: Jogador não identificado. Não é possível votar.');
+      void this.confirmation.tell('Erro: Jogador não identificado. Não é possível votar.', this.matchId());
       return;
     }
 
@@ -616,7 +619,7 @@ export class WinnerConfirmationModalComponent implements OnInit, OnDestroy {
 
         if (!summonerName) {
           console.error('❌ [WinnerModal] Não foi possível identificar summonerName do currentPlayer');
-          alert('Erro: Não foi possível identificar o jogador. Tente novamente.');
+          void this.confirmation.tell('Erro: Não foi possível identificar o jogador. Tente novamente.', this.matchId());
           return;
         }
 
@@ -653,7 +656,7 @@ export class WinnerConfirmationModalComponent implements OnInit, OnDestroy {
 
           // Fechar modal automaticamente
           setTimeout(() => {
-            alert(`🌟 ${voteResponse.voterName || 'Você'} é um SPECIAL USER!\nA partida foi finalizada automaticamente.`);
+            void this.confirmation.tell(`🌟 ${voteResponse.voterName || 'Você'} é um SPECIAL USER!\nA partida foi finalizada automaticamente.`);
             this.onConfirm.emit({
               match: selectedOption.match,
               winner: (selectedOption.winningTeam || 'blue') as 'blue' | 'red'
@@ -664,7 +667,7 @@ export class WinnerConfirmationModalComponent implements OnInit, OnDestroy {
 
           // Fechar modal automaticamente
           setTimeout(() => {
-            alert('🎯 Votos suficientes atingidos! A partida foi finalizada automaticamente.');
+            void this.confirmation.tell('🎯 Votos suficientes atingidos! A partida foi finalizada automaticamente.');
             this.onConfirm.emit({
               match: selectedOption.match,
               winner: (selectedOption.winningTeam || 'blue') as 'blue' | 'red'
@@ -679,10 +682,10 @@ export class WinnerConfirmationModalComponent implements OnInit, OnDestroy {
 
         if (voteResponse?.specialUserVote === true) {
           console.log('⏳ [WinnerModal] Special user votou, mas peso insuficiente. Aguardando mais votos...');
-          alert(`🌟 ${voteResponse.voterName || 'Você'} é um SPECIAL USER!\nSeu voto valeu ${voteResponse.voteWeight || 1} voto(s).\nAguardando mais ${remainingVotes} votos para finalizar automaticamente.`);
+          void this.confirmation.tell(`🌟 ${voteResponse.voterName || 'Você'} é um SPECIAL USER!\nSeu voto valeu ${voteResponse.voteWeight || 1} voto(s).\nAguardando mais ${remainingVotes} votos para finalizar automaticamente.`, this.matchId());
         } else {
           console.log('⏳ [WinnerModal] Voto registrado, aguardando mais votos...');
-          alert(`✅ Seu voto foi registrado!\nAguardando mais ${remainingVotes} votos para finalizar automaticamente.`);
+          void this.confirmation.tell(`✅ Seu voto foi registrado!\nAguardando mais ${remainingVotes} votos para finalizar automaticamente.`, this.matchId());
         }
 
         // Não fechar o modal, deixar aberto para outros votarem
@@ -696,7 +699,7 @@ export class WinnerConfirmationModalComponent implements OnInit, OnDestroy {
         error: error?.error,
         stack: error?.stack
       });
-      alert('Erro ao registrar voto: ' + (error?.message || error?.statusText || 'Erro desconhecido'));
+      void this.confirmation.tell('Erro ao registrar voto: ' + (error?.message || error?.statusText || 'Erro desconhecido'), this.matchId());
     }
   }
 
@@ -928,14 +931,14 @@ Items: ${items || 'Nenhum'}`;
     }
 
     // Construir nome completo do jogador logado
-    const currentPlayerName = (player.summonerName || player.gameName || '').toLowerCase().trim();
+    const currentPlayerName = nameKey(player.summonerName || player.gameName);
     const currentPlayerTagLine = player.tagLine || '';
     const fullPlayerName = currentPlayerTagLine
-      ? `${currentPlayerName}#${currentPlayerTagLine}`.toLowerCase()
+      ? nameKey(`${currentPlayerName}#${currentPlayerTagLine}`)
       : currentPlayerName;
 
     // Construir nome completo do participante
-    const participantName = (participant.summonerName || participant.riotIdGameName || '').toLowerCase().trim();
+    const participantName = nameKey(participant.summonerName || participant.riotIdGameName);
 
     // Comparar por nome completo (gameName#tagLine) ou apenas gameName
     return participantName === fullPlayerName || participantName === currentPlayerName;

@@ -81,10 +81,10 @@ function carregar() {
   vm.runInContext(
     [
       "var gatewayEventChain = Promise.resolve(); var streamStartTimer = null;",
-      "var lastKnownPuuid = null, lastKnownSummoner = null, lastKnownCustomSessionId = null, refusedSummoner = null;",
-      "var currentBackendBaseUrl = 'http://falso', refusedSession = null, refusedUntil = 0;",
-      "var eloDaConta = null, lendoElo = false;",
+      "var currentBackendBaseUrl = 'http://falso', eloDaConta = null, lendoElo = false;",
       constantes,
+      main.match(/^const SEM_CONTA[\s\S]*?^}\);/m)[0].replace(/^const /, "var "),
+      "var contaAtual = SEM_CONTA;",
       funcoes,
     ].join("\n"),
     contexto

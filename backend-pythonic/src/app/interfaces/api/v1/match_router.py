@@ -167,6 +167,7 @@ async def _authorize_cancel_caller(
     summoner_name: Optional[str],
     custom_session_id: Optional[str],
     service: MatchService,
+    session: AsyncSession,
 ) -> None:
     """Cancela um dos 10 jogadores, pela própria sessão, ou quem está na lista."""
     normalized_name = (summoner_name or "").strip()
@@ -185,6 +186,7 @@ async def _authorize_cancel_caller(
         and is_custom_session_owner(match, normalized_name, normalized_session)
     ):
         return
+    await session.commit()  # solta a conexão da leitura antes de abrir a da lista (E268)
     try:
         await require_special_user(normalized_session, normalized_name)
     except AccessDenied as exc:
@@ -201,10 +203,11 @@ async def cancel_match(
     x_summoner_name: Optional[str] = Depends(summoner_name_header),
     x_custom_session_id: Optional[str] = Header(None, alias="X-Custom-Session-Id"),
     service: MatchService = Depends(get_match_service),
+    session: AsyncSession = Depends(get_session),
 ):
     """Cancela uma partida."""
     await _authorize_cancel_caller(
-        match_id, x_summoner_name, x_custom_session_id, service
+        match_id, x_summoner_name, x_custom_session_id, service, session
     )
     return await service.cancel(match_id, reason=reason)
 
@@ -216,10 +219,11 @@ async def cancel_match_delete(
     x_summoner_name: Optional[str] = Depends(summoner_name_header),
     x_custom_session_id: Optional[str] = Header(None, alias="X-Custom-Session-Id"),
     service: MatchService = Depends(get_match_service),
+    session: AsyncSession = Depends(get_session),
 ):
     """Cancela uma partida (compatibilidade com DELETE)."""
     await _authorize_cancel_caller(
-        match_id, x_summoner_name, x_custom_session_id, service
+        match_id, x_summoner_name, x_custom_session_id, service, session
     )
     return await service.cancel(match_id, reason=reason)
 

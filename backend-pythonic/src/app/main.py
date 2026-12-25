@@ -339,23 +339,27 @@ def create_app() -> FastAPI:
     app.include_router(health_router, tags=["Health"])
     app.include_router(health_router, prefix=api_prefix, tags=["Health"])
     app.include_router(queue_router, prefix=api_prefix, tags=["Queue"])
-    app.include_router(player_router, prefix=api_prefix, tags=["Player"])
     app.include_router(match_router, prefix=f"{api_prefix}/match", tags=["Match"])
     app.include_router(compat_match_router, prefix=api_prefix, tags=["Match"])
     app.include_router(draft_router, prefix=f"{api_prefix}/draft", tags=["Draft"])
     app.include_router(lcu_router, prefix=api_prefix, tags=["LCU"])
     app.include_router(discord_router, prefix=f"{api_prefix}/discord", tags=["Discord"])
-    app.include_router(champion_router, tags=["Champions"])
+    # a ordem vale: a primeira rota que casa responde. `/{champion_id}` engole o que vier depois.
     app.include_router(riot_router, tags=["Riot API"])
+    app.include_router(champion_router, tags=["Champions"])
+    app.include_router(config_router, prefix=f"{api_prefix}/config", tags=["Config"])
+    # antes de admin_router: /api/settings e /api/logs são destes; os de administrador ficam
+    # em /api/admin
+    app.include_router(settings_router, prefix=api_prefix, tags=["Settings"])
+    app.include_router(logs_router, prefix=api_prefix, tags=["Logs"])
     app.include_router(admin_router, prefix=api_prefix, tags=["Admin"])
     app.include_router(admin_router, prefix=f"{api_prefix}/admin", tags=["Admin"])
-    app.include_router(config_router, prefix=f"{api_prefix}/config", tags=["Config"])
     app.include_router(stats_router, prefix=api_prefix, tags=["Stats"])
     app.include_router(leaderboard_router, prefix=api_prefix, tags=["Leaderboard"])
     app.include_router(history_router, prefix=api_prefix, tags=["History"])
-    app.include_router(settings_router, prefix=api_prefix, tags=["Settings"])
-    app.include_router(logs_router, prefix=api_prefix, tags=["Logs"])
     app.include_router(sync_router, prefix=api_prefix, tags=["Sync"])
+    # por último: `/api/{summoner_name}` casa com qualquer caminho de um nível
+    app.include_router(player_router, prefix=api_prefix, tags=["Player"])
     
     # WebSocket desativado (Fase 7): toda comunicação em tempo real via gRPC.
     # Endpoints /ws e /api/ws removidos.

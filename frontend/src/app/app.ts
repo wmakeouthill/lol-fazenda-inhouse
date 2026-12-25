@@ -161,9 +161,6 @@ export class App implements OnInit, OnDestroy {
   private readonly destroy$ = new Subject<void>();
   private lastMatchId: number | null = null; // ✅ NOVO: Rastrear última partida processada
 
-  // ✅ NOVO: Controle para priorizar backend sobre QueueStateService
-  private hasRecentBackendQueueStatus = false;
-
   private lcuCheckInterval: any; // ✅ REMOVIDO readonly para permitir reatribuição
   private readonly LCU_CHECK_INTERVAL = 5000; // Intervalo de verificação do status do LCU
 
@@ -207,6 +204,7 @@ export class App implements OnInit, OnDestroy {
     // this.lcuCheckInterval = setInterval(() => this.startLCUStatusCheck(), this.LCU_CHECK_INTERVAL);
 
     this.isElectron = !!(globalThis.window as any).electronAPI;
+    this.confirmation.currentMatch = () => this.currentMatchId;
 
     // ✅ NOVO: Configurar listeners de eventos do Electron
     this.setupElectronEventListeners();
@@ -346,19 +344,7 @@ export class App implements OnInit, OnDestroy {
     });
 
     // conta identificada no LoL deste PC. Outra que a da tela: recomeça, sem nada da anterior (E138)
-    this.electronEvents.lolAccountChanged$.subscribe(account => {
-      if (!account?.summonerName) return;
-      this.lolAccount = account.summonerName;
-      const current = this.currentPlayer?.gameName && this.currentPlayer?.tagLine
-        ? `${this.currentPlayer.gameName}#${this.currentPlayer.tagLine}`
-        : this.currentPlayer?.summonerName;
-      if (current && !sameName(current, account.summonerName)) {
-        this.reloadApp();
-        return;
-      }
-      // identificado: a fila já pode responder "sou eu" (botão e rotas)
-      this.refreshQueueStatus();
-    });
+    this.electronEvents.lolAccountChanged$.subscribe(account => this.showAccount(account));
 
     this.electronEvents.lolAccountConflict$.subscribe(conflict => {
       if (conflict?.message) {
@@ -510,7 +496,7 @@ export class App implements OnInit, OnDestroy {
    */
   updateDataDragonVersion(): void {
     if (!this.settingsForm.ddragonVersion || !this.settingsForm.ddragonVersion.trim()) {
-      alert('Por favor, informe uma versão válida.');
+      void this.confirmation.tell('Por favor, informe uma versão válida.');
       return;
     }
 
@@ -523,11 +509,11 @@ export class App implements OnInit, OnDestroy {
         next: (response) => {
           console.log('✅ [App] Versão do Data Dragon atualizada com sucesso:', response);
           this.dataDragon.setVersion(newVersion);
-          alert(`Versão do Data Dragon atualizada para ${newVersion}!`);
+          void this.confirmation.tell(`Versão do Data Dragon atualizada para ${newVersion}!`);
         },
         error: (error) => {
           console.error('❌ [App] Erro ao atualizar versão do Data Dragon:', error);
-          alert('Erro ao atualizar versão. Verifique o console.');
+          void this.confirmation.tell('Erro ao atualizar versão. Verifique o console.');
         }
       });
   }
@@ -658,10 +644,39 @@ export class App implements OnInit, OnDestroy {
     return Array.isArray(names) && names.some(name => sameName(name, me));
   }
 
+  private get currentMatchId(): number | null {
+    return this.matchFoundData?.matchId ?? this.draftData?.matchId ?? this.gameData?.matchId ?? this.lastMatchId;
+  }
+
+  // qualquer mudança na partida passa por aqui: as perguntas sobre a anterior fecham (E262)
+  ngDoCheck(): void {
+    this.confirmation.recheck();
+  }
+
+  private showAccount(account: any): void {
+    const name = account?.recusada || account?.summonerName;
+    if (!name) return;
+    this.lolAccount = name;
+    const current = this.currentPlayer?.gameName && this.currentPlayer?.tagLine
+      ? `${this.currentPlayer.gameName}#${this.currentPlayer.tagLine}`
+      : this.currentPlayer?.summonerName;
+    if (current && !sameName(current, name)) {
+      this.reloadApp();
+      return;
+    }
+    if (account.recusada) this.warnAccountInUse();
+    // identificado ou recusado: a fila já pode responder "sou eu" (botão e rotas)
+    if (this.currentPlayer) this.refreshQueueStatus();
+  }
+
+  private warnAccountInUse(): void {
+    this.addNotification('warning', 'Conta em uso', 'Esta conta já está aberta em outro computador.');
+  }
+
   private handleCancelled(cancelData: any): void {
     const data = cancelData.data || cancelData;
     const matchId = data.matchId ?? data.match_id;
-    const current = this.matchFoundData?.matchId ?? this.draftData?.matchId ?? this.gameData?.matchId ?? this.lastMatchId;
+    const current = this.currentMatchId;
     if (matchId && current && Number(matchId) !== Number(current)) return;
 
     const shown = this._showMatchFoundSignal() || this.inDraftPhase || this.inGamePhase;
@@ -948,6 +963,9 @@ export class App implements OnInit, OnDestroy {
   ngOnInit(): void {
     // ✅ EXPOR appComponent no globalThis.window para componentes filhos acessarem
     (globalThis.window as any).appComponent = this;
+
+    // ao abrir e ao recarregar, o estado que o processo principal já tem
+    this.showAccount((globalThis.window as any).electronAPI?.getSessionContext?.());
 
     // ✅ NOVO: Sincronizar versão do Data Dragon com o formulário
     this.dataDragon.version$.pipe(takeUntil(this.destroy$)).subscribe(version => {
@@ -2358,7 +2376,7 @@ export class App implements OnInit, OnDestroy {
 
   // Checa se o jogador atual está na lista de special users, perguntando ao servidor
   isSpecialUser(): boolean {
-    const id = this.normalizePlayerIdentifier(this.currentPlayer);
+    const id = fullName(this.currentPlayer);
     if (id && this.specialStatus?.id !== id) {
       const status = { id, value: false };
       this.specialStatus = status;
@@ -2370,30 +2388,13 @@ export class App implements OnInit, OnDestroy {
     return !!id && this.specialStatus?.value === true;
   }
 
-  private normalizePlayerIdentifier(playerInfo: any): string {
-    if (!playerInfo) return '';
-    if (playerInfo.gameName && playerInfo.tagLine) {
-      return `${playerInfo.gameName}#${playerInfo.tagLine}`.toLowerCase().trim();
-    }
-    if (playerInfo.displayName && playerInfo.displayName.includes('#')) {
-      return String(playerInfo.displayName).toLowerCase().trim();
-    }
-    if (playerInfo.summonerName) {
-      return String(playerInfo.summonerName).toLowerCase().trim();
-    }
-    if ((playerInfo as any).name) {
-      return String((playerInfo as any).name).toLowerCase().trim();
-    }
-    return '';
-  }
-
   // ✅ NOVO: Métodos para controlar modais de Special Users
 
   openAdjustLpModal(): void {
     // ✅ FIX: Validar se currentPlayer está disponível antes de abrir modal
     if (!this.currentPlayer) {
       console.warn('⚠️ [App] Cannot open Adjust LP Modal: currentPlayer not available');
-      alert('Por favor, aguarde enquanto o sistema se conecta ao League of Legends.');
+      void this.confirmation.tell('Por favor, aguarde enquanto o sistema se conecta ao League of Legends.');
       return;
     }
 
@@ -2415,7 +2416,7 @@ export class App implements OnInit, OnDestroy {
     // ✅ FIX: Validar se currentPlayer está disponível antes de abrir modal
     if (!this.currentPlayer) {
       console.warn('⚠️ [App] Cannot open Championship Modal: currentPlayer not available');
-      alert('Por favor, aguarde enquanto o sistema se conecta ao League of Legends.');
+      void this.confirmation.tell('Por favor, aguarde enquanto o sistema se conecta ao League of Legends.');
       return;
     }
 
@@ -2580,7 +2581,6 @@ export class App implements OnInit, OnDestroy {
       // ✅ REFATORADO: Usar signal para mudança instantânea na UI
       this.queueRequest++;
       this._isInQueueSignal.set(false);
-      this.hasRecentBackendQueueStatus = true;
 
       this.addNotification('success', 'Saiu da Fila', 'Você saiu da fila com sucesso');
 
@@ -2698,9 +2698,6 @@ export class App implements OnInit, OnDestroy {
       this.matchFoundData = null;
       this._isInQueueSignal.set(false);
 
-      // ✅ NOVO: Marcar que temos uma resposta recente do backend
-      this.hasRecentBackendQueueStatus = true;
-
       console.log('✅ [App] Estado atualizado:', {
         showMatchFound: this._showMatchFoundSignal(),
         matchFoundData: this.matchFoundData,
@@ -2735,7 +2732,6 @@ export class App implements OnInit, OnDestroy {
         this._showMatchFoundSignal.set(false);
         this.matchFoundData = null;
         this._isInQueueSignal.set(false);
-        this.hasRecentBackendQueueStatus = true;
 
         // ✅ NOVO: Tentar sair da fila explicitamente
         setTimeout(() => {
@@ -2992,9 +2988,7 @@ export class App implements OnInit, OnDestroy {
       console.log('🔄 [App] Change detection forçado - Dashboard deve atualizar agora');
 
       this.addNotification('success', 'Jogador Detectado', `Logado como: ${player.summonerName}`);
-      if (this.apiService.isRefusedAccount(displayName)) {
-        this.addNotification('warning', 'Conta em uso', 'Esta conta já está aberta em outro computador.');
-      }
+      if (this.apiService.isRefusedAccount(displayName)) this.warnAccountInUse();
 
       // ✅ NOVO: Identificar jogador no WebSocket após carregar dados
       this.identifyCurrentPlayerOnConnect();
@@ -3187,7 +3181,6 @@ export class App implements OnInit, OnDestroy {
     console.log('📊 [App] refreshQueueStatus chamado:', {
       currentPlayerDisplayName: currentPlayerDisplayName,
       currentIsInQueue: this._isInQueueSignal(),
-      hasRecentBackendQueueStatus: this.hasRecentBackendQueueStatus,
       refreshInProgress: this.refreshInProgress
     });
 
@@ -3199,8 +3192,6 @@ export class App implements OnInit, OnDestroy {
       next: (status) => {
         console.log('📊 [App] Status da fila recebido do backend:', status);
 
-        // ✅ CORREÇÃO: Marcar que temos uma resposta recente do backend
-        this.hasRecentBackendQueueStatus = true;
         this.isConnected = true;
 
         // ✅ NOVO: Verificar se o backend retornou informação específica sobre o jogador
@@ -3245,12 +3236,6 @@ export class App implements OnInit, OnDestroy {
           }))
         };
 
-        // ✅ NOVO: Limpar flag após 5 segundos para permitir atualizações do QueueStateService
-        setTimeout(() => {
-          this.hasRecentBackendQueueStatus = false;
-          console.log('🔄 [App] Flag de backend recente limpa, permitindo atualizações do QueueStateService');
-        }, 5000);
-
         console.log('📊 [App] === FIM DO REFRESH QUEUE STATUS ===');
 
         // Marcar como finalizado
@@ -3258,7 +3243,6 @@ export class App implements OnInit, OnDestroy {
       },
       error: (error) => {
         console.warn('⚠️ [App] Erro ao atualizar status da fila:', error);
-        this.hasRecentBackendQueueStatus = false;
         this.isConnected = false;
         this.queueStatus = { ...this.queueStatus, isActive: false };
         this.cdr.markForCheck();
@@ -3835,7 +3819,6 @@ export class App implements OnInit, OnDestroy {
     if (this.currentPlayer) {
       this.settingsForm.summonerName = this.currentPlayer.summonerName;
       this.settingsForm.region = this.currentPlayer.region;
-      console.log('✅ [App] Formulário de configurações atualizado:', this.settingsForm);
     }
   }
 
@@ -4505,20 +4488,20 @@ export class App implements OnInit, OnDestroy {
   async exitDraft(): Promise<void> {
     console.log('❌ [App] exitDraft() chamado - cancelando draft');
 
+    // o número é o da hora da pergunta: a resposta só vale para ele
+    const matchId = this.currentMatchId;
     const confirmed = await this.confirmation.ask(
-      'Tem certeza que deseja cancelar o draft? Isso cancelará a partida para todos os jogadores.', 'Cancelar partida');
+      'Tem certeza que deseja cancelar o draft? Isso cancelará a partida para todos os jogadores.', 'Cancelar partida',
+      'Voltar', matchId);
     if (!confirmed) {
       console.log('🚫 [App] Cancelamento do draft abortado pelo usuário');
       return;
     }
 
-    const matchId = this.draftData?.matchId || this.matchFoundData?.matchId;
-
     if (!matchId) {
       console.warn('⚠️ [App] Nenhum matchId disponível para cancelar');
       this.clearActiveStates();
       this._isInQueueSignal.set(false);
-      this.hasRecentBackendQueueStatus = true;
       this.cdr.detectChanges();
       return;
     }
@@ -4553,7 +4536,6 @@ export class App implements OnInit, OnDestroy {
         this.matchFoundData = null;
         this._showMatchFoundSignal.set(false);
         this._isInQueueSignal.set(false);
-        this.hasRecentBackendQueueStatus = true;
         this.isRestoredMatch = false;
         this.currentView = 'queue';
         this.cdr.detectChanges();
@@ -4569,7 +4551,6 @@ export class App implements OnInit, OnDestroy {
     console.log('❌ [App] onGameCancel() chamado - usuário cancelou o jogo');
     this.clearActiveStates();
     this._isInQueueSignal.set(false);
-    this.hasRecentBackendQueueStatus = true;
     this.currentView = 'queue';
     this.cdr.detectChanges();
   }

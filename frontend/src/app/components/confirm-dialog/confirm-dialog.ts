@@ -40,8 +40,27 @@ export class ConfirmService {
   private readonly app = inject(ApplicationRef);
   private readonly injector = inject(EnvironmentInjector);
 
-  /** `dismissLabel` vazio vira um aviso de um botão só. */
-  ask(message: string, confirmLabel: string, dismissLabel = 'Voltar'): Promise<boolean> {
+  /** Número da partida em andamento. O App informa; sem ele, nada é conferido. */
+  currentMatch?: () => unknown;
+  private readonly checks = new Set<() => void>();
+
+  /** Fecha, como "não", as perguntas sobre uma partida que acabou ou mudou (E262). */
+  recheck(): void {
+    this.checks.forEach((check) => check());
+  }
+
+  /** Aviso de um botão só, no lugar do `alert` do navegador (E276). */
+  tell(message: string, matchId?: number | string | null): Promise<boolean> {
+    return this.ask(message, 'OK', '', matchId);
+  }
+
+  /**
+   * `dismissLabel` vazio vira um aviso de um botão só. Com `matchId`, a pergunta é sobre aquela
+   * partida: fecha quando ela acaba ou muda, e o "sim" só vale enquanto for a mesma.
+   */
+  ask(message: string, confirmLabel: string, dismissLabel = 'Voltar', matchId?: number | string | null): Promise<boolean> {
+    const stale = () => !!matchId && !!this.currentMatch && Number(this.currentMatch()) !== Number(matchId);
+    if (stale()) return Promise.resolve(false);
     const host = document.body.appendChild(document.createElement('div'));
     const dialog = host.appendChild(document.createElement('app-confirm-dialog'));
     const ref = createComponent(ConfirmDialogComponent, { environmentInjector: this.injector, hostElement: dialog });
@@ -51,12 +70,20 @@ export class ConfirmService {
     this.app.attachView(ref.hostView);
     ref.changeDetectorRef.detectChanges();
     return new Promise((resolve) => {
-      ref.instance.answered.subscribe((answer) => {
+      let open = true;
+      const close = (answer: boolean) => {
+        if (!open) return;
+        open = false;
+        this.checks.delete(check);
         this.app.detachView(ref.hostView);
         ref.destroy();
         host.remove();
         resolve(answer);
-      });
+      };
+      // fora da detecção de mudanças: não se desmonta uma janela no meio dela
+      const check = () => { if (stale()) queueMicrotask(() => close(false)); };
+      this.checks.add(check);
+      ref.instance.answered.subscribe((answer) => close(answer && !stale()));
     });
   }
 }

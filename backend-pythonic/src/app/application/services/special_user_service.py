@@ -12,19 +12,15 @@ from typing import Optional, Set
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.infrastructure.cache.memory_store import memory_store
 from app.infrastructure.cache.concurrency import lock_manager
 from app.domain.names import clean_name, normalize_identity, stored_name
 
 logger = logging.getLogger(__name__)
 
 
-# Cache key para special users
-SPECIAL_USERS_KEY = "special_users"
 # Setting key (mesmo nome usado pelo Spring)
 SPECIAL_USERS_SETTING_KEY = "special_users"
 SPECIAL_USER_CONFIG_PREFIX = "special_user_config:"
-SPECIAL_USERS_TTL = 300  # 5 minutos de cache
 
 
 @dataclass(frozen=True)
@@ -61,21 +57,8 @@ class SpecialUserService:
         self._session = session
         self._lock = asyncio.Lock()
     
-    async def is_special_user(self, summoner_name: str) -> bool:
-        """
-        Verifica se um jogador é usuário especial.
-        
-        Args:
-            summoner_name: Nome do invocador
-            
-        Returns:
-            True se for usuário especial
-        """
-        special_users = await self._get_special_users()
-        return summoner_name.lower() in {u.lower() for u in special_users}
-    
     async def is_admin(self, summoner_name: str) -> bool:
-        """Para autorizar: lê a lista do banco a cada pedido; na dúvida, nega."""
+        """Está na lista? Lê do banco a cada pedido; na dúvida, não está."""
         if not normalize_identity(summoner_name):
             return False
         try:
@@ -104,7 +87,7 @@ class SpecialUserService:
 
         Para usuários não especiais, sempre retorna a configuração padrão segura.
         """
-        is_special = await self.is_special_user(summoner_name)
+        is_special = await self.is_admin(summoner_name)
         default = SpecialUserConfig(
             vote_weight=(
                 self.SPECIAL_VOTE_WEIGHT
@@ -206,9 +189,6 @@ class SpecialUserService:
             special_users.add(clean_name(summoner_name))
             await self._save_special_users(special_users)
             
-            # Invalida cache
-            await memory_store.delete(SPECIAL_USERS_KEY)
-            
             return True
     
     async def remove_special_user(self, summoner_name: str) -> bool:
@@ -231,9 +211,6 @@ class SpecialUserService:
             
             await self._save_special_users(kept)
             
-            # Invalida cache
-            await memory_store.delete(SPECIAL_USERS_KEY)
-            
             return True
     
     async def list_special_users(self) -> list[str]:
@@ -243,27 +220,11 @@ class SpecialUserService:
         Returns:
             Lista de nomes de invocadores especiais
         """
-        special_users = await self._get_special_users()
+        special_users = await self._read_special_users()
         return sorted(special_users)
     
-    async def _get_special_users(self) -> Set[str]:
-        """Busca usuários especiais do cache ou banco."""
-        # Tenta cache primeiro
-        cached = await memory_store.get(SPECIAL_USERS_KEY)
-        if cached:
-            return set(cached)
-        
-        users = await self._read_special_users()
-        if users:
-            await memory_store.set(
-                SPECIAL_USERS_KEY,
-                list(users),
-                ttl=SPECIAL_USERS_TTL,
-            )
-        return users
-
     async def _read_special_users(self) -> Set[str]:
-        """A lista como está no banco agora, sem cache."""
+        """A lista como está no banco agora."""
         if self._session:
             from app.infrastructure.repositories.setting_repository_impl import (
                 SQLAlchemySettingRepository,

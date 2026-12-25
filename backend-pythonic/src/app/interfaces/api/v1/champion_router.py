@@ -44,6 +44,15 @@ async def list_champions(
     ]
 
 
+@router.get("/popular")
+async def get_popular_champions(limit: int = Query(10, ge=1, le=50)):
+    """Retorna campeões mais jogados no sistema."""
+    raise HTTPException(
+        status_code=status.HTTP_501_NOT_IMPLEMENTED,
+        detail="Popularidade de campeões ainda não implementada",
+    )
+
+
 @router.get("/{champion_id}")
 async def get_champion(
     champion_id: int,
@@ -114,13 +123,4 @@ async def get_champion_stats_in_matches(
     raise HTTPException(
         status_code=status.HTTP_501_NOT_IMPLEMENTED,
         detail="Estatísticas locais de campeão ainda não implementadas",
-    )
-
-
-@router.get("/popular")
-async def get_popular_champions(limit: int = Query(10, ge=1, le=50)):
-    """Retorna campeões mais jogados no sistema."""
-    raise HTTPException(
-        status_code=status.HTTP_501_NOT_IMPLEMENTED,
-        detail="Popularidade de campeões ainda não implementada",
     )

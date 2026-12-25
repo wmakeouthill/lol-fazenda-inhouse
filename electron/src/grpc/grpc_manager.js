@@ -350,22 +350,26 @@ class GrpcManager {
       return;
     }
 
+    let failure = null;
     try {
       await this.confirmIdentity(summonerName, customSessionId);
     } catch (error) {
       console.error('[GrpcManager] Failed to confirm identity before restoring stream:', error);
+      failure = error;
+    }
+
+    // parado ou trocado enquanto confirmava: a resposta é de um canal que já não existe (E265)
+    if (this.streamState?.customSessionId !== customSessionId) {
       this.isRestoringStream = false;
-      // conta aberta em outro PC: avisa e insiste devagar
-      const refused = error?.code === 7;
-      if (refused) this.onIdentityRefused?.(summonerName);
-      this.scheduleStreamReconnect(`${origin}/confirm-identity-failed`, refused ? 30000 : undefined);
+      this.scheduleStreamReconnect(`${origin}/session-changed`);
       return;
     }
 
-    // a conta mudou enquanto confirmava: abre o canal da nova
-    if (this.streamState.customSessionId !== customSessionId) {
+    this.onIdentity?.(summonerName, customSessionId, failure);
+    if (failure) {
       this.isRestoringStream = false;
-      this.scheduleStreamReconnect(`${origin}/session-changed`);
+      // conta aberta em outro PC: insiste devagar
+      this.scheduleStreamReconnect(`${origin}/confirm-identity-failed`, failure.code === 7 ? 30000 : undefined);
       return;
     }
 

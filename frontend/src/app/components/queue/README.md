@@ -26,7 +26,6 @@ The component is built using Angular and comprises three main files:
 
 * **`Player`, `QueueStatus`, `QueuePreferences` (from `../../interfaces`)**: Define the data structures used throughout the component for player details, queue statistics, and user lane preferences.
 * **`DiscordIntegrationService`**: Handles communication with the Discord backend, managing connection status and fetching Discord user data.
-* **`QueueStateService`**: Manages the application's queue state, often syncing with backend data.
 * **`ApiService`**: Used for making general API calls, likely related to queue actions.
 * **`ProfileIconService`**: Responsible for fetching and displaying League of Legends profile icons.
 

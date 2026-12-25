@@ -4,7 +4,6 @@ Settings Router
 Endpoints para configurações administrativas.
 """
 
-import json
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel
@@ -56,49 +55,6 @@ async def list_settings(
         for item in settings_list
         if admin or item.key in PLAYER_SETTING_KEYS
     ]
-
-
-@router.get("/config/settings")
-@open_to_player
-async def get_config_settings(
-    setting_repo: SQLAlchemySettingRepository = Depends(get_setting_repository),
-    admin: bool = Depends(is_admin_request),
-):
-    """Retorna configurações no formato esperado pelo frontend legado."""
-    from datetime import datetime, timezone
-    
-    settings_list = await setting_repo.get_all(limit=500)
-    settings_map: dict[str, str | None] = {
-        item.key: item.value for item in settings_list
-    }
-
-    # special_users já deve estar em formato JSON array no banco
-    # Apenas garantir que existe a chave (pode vir como '[]' se vazia)
-    if "special_users" not in settings_map:
-        settings_map["special_users"] = "[]"
-    
-    # Garantir que special_users é um JSON válido
-    try:
-        parsed = json.loads(settings_map.get("special_users") or "[]")
-        if not isinstance(parsed, list):
-            settings_map["special_users"] = "[]"
-    except json.JSONDecodeError:
-        # Se não for JSON válido, tenta converter de CSV
-        raw = settings_map.get("special_users") or ""
-        users = [u.strip() for u in raw.split(",") if u.strip()]
-        settings_map["special_users"] = json.dumps(users)
-
-    visible = {
-        key: value
-        for key, value in settings_map.items()
-        if admin or key in PLAYER_SETTING_KEYS
-    }
-
-    return {
-        "settings": {key: redact(key, value) for key, value in visible.items()},
-        "configured": [key for key, value in visible.items() if value],
-        "timestamp": datetime.now(timezone.utc).isoformat(),
-    }
 
 
 @router.get("/settings/{key}", response_model=SettingResponse)

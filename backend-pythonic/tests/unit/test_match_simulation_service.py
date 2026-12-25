@@ -107,10 +107,10 @@ async def test_simulate_from_lcu_match_creates_in_progress_match() -> None:
 async def test_special_user_defaults_to_vote_weight_6(monkeypatch) -> None:
     service = SpecialUserService()
 
-    async def fake_get_special_users():
+    async def fake_read_special_users():
         return {"Admin#BR1"}
 
-    monkeypatch.setattr(service, "_get_special_users", fake_get_special_users)
+    monkeypatch.setattr(service, "_read_special_users", fake_read_special_users)
 
     config = await service.get_user_config("Admin#BR1")
 

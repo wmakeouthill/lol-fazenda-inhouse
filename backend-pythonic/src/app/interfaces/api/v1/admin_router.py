@@ -161,7 +161,7 @@ async def update_special_user_config(
     special_user_service: SpecialUserService = Depends(get_special_user_service),
 ):
     """Atualiza configuração persistida de um special user."""
-    if not await special_user_service.is_special_user(summoner_name):
+    if not await special_user_service.is_admin(summoner_name):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Somente special users podem ter configuração de voto personalizada",
@@ -225,7 +225,7 @@ async def simulate_last_match(
     match_simulation_service: MatchSimulationService = Depends(get_match_simulation_service),
 ):
     """Simula uma partida in_progress a partir de uma partida real anterior do LCU."""
-    if not await special_user_service.is_special_user(x_summoner_name):
+    if not await special_user_service.is_admin(x_summoner_name):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Somente special users/admin podem simular partidas",
