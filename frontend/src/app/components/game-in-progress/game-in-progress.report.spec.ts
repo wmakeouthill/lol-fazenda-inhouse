@@ -17,7 +17,7 @@ describe('partida em andamento: relato do fim do jogo (E353)', () => {
     TestBed.configureTestingModule({ providers: [{ provide: ConfirmService, useValue: avisos }] });
     const none = {} as any;
     const screen: any = TestBed.runInInjectionContext(
-      () => new GameInProgressComponent(api as any, none, none, none, none, none, none),
+      () => new GameInProgressComponent(api as any, none, none, none, none, none),
     );
     screen.gameData = signal({ matchId: 7 });
     screen.currentPlayer = signal({ gameName: 'Jog', tagLine: 'BR1', displayName: 'Jog' });

@@ -1554,6 +1554,15 @@ export class ApiService {
     );
   }
 
+  /** Voto à mão para encerrar (vencedor ou cancelar); `null` retira. Sem catchError: a tela mostra o `detail`. */
+  decisionVote(matchId: number, summonerName: string, choice: 'blue' | 'red' | 'cancel' | null): Observable<any> {
+    return this.http.post(
+      `${this.baseUrl}/match/${matchId}/vote`,
+      { summonerName, choice },
+      { headers: this.getAuthenticatedHeaders() },
+    );
+  }
+
   private getCurrentSummonerName(): string {
     // 1. Se estiver no Electron, tentar buscar direto do LCU via gateway
     if (this.isElectron() && (globalThis.window as any).electronAPI?.lcu?.getCurrentSummoner) {

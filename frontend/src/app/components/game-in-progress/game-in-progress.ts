@@ -9,14 +9,19 @@ import { reportFinishedGame } from '../../services/game-report';
 import { historyProblem, NO_CUSTOM_GAME, recentCustomGames } from '../../services/lol-history';
 import { ProfileIconService } from '../../services/profile-icon.service';
 import { BotService } from '../../services/bot.service';
-import { LcuMatchConfirmationModalComponent } from '../lcu-match-confirmation-modal/lcu-match-confirmation-modal';
 import { WinnerConfirmationModalComponent } from '../winner-confirmation-modal/winner-confirmation-modal.component';
 import { SpectatorsModalComponent } from '../spectators-modal/spectators-modal.component';
 import { ElectronEventsService } from '../../services/electron-events.service';
-import { ElectronGameActionsService } from '../../services/electron-game-actions.service';
 import { ConfirmService } from '../confirm-dialog/confirm-dialog';
 
 type TeamColor = 'blue' | 'red';
+type DecisionChoice = TeamColor | 'cancel';
+
+/** Placar dos votos à mão, como o servidor manda (P24h). `revision` só cresce. */
+interface DecisionVotes extends Record<DecisionChoice, { votes: number; voters: string[] }> {
+  required: number;
+  revision: number;
+}
 
 interface GameData {
   sessionId: string;
@@ -104,6 +109,14 @@ export class GameInProgressComponent implements OnInit, OnDestroy, OnChanges {
   votedCount = signal<number>(0);
   totalPlayers = signal<number>(10);
 
+  readonly decisionChoices: { choice: DecisionChoice; label: string }[] = [
+    { choice: 'blue', label: 'Azul venceu' },
+    { choice: 'red', label: 'Vermelho venceu' },
+    { choice: 'cancel', label: 'Cancelar' },
+  ];
+  private readonly decisionVotes = signal<{ matchId: number; block: DecisionVotes } | null>(null);
+  readonly voting = signal(false);
+
   // ✅ NOVO: WebSocket subscription para atualizações em tempo real
   private voteWsSubscription?: Subscription;
 
@@ -173,8 +186,7 @@ export class GameInProgressComponent implements OnInit, OnDestroy, OnChanges {
     private readonly profileIconService: ProfileIconService,
     public botService: BotService,
     private readonly cdr: ChangeDetectorRef,
-    private electronEvents: ElectronEventsService,
-    private readonly electronGameActions: ElectronGameActionsService
+    private electronEvents: ElectronEventsService
   ) { } ngOnInit() {
     logGameInProgress('🚀 [GameInProgress] Inicializando componente...');
 
@@ -200,6 +212,8 @@ export class GameInProgressComponent implements OnInit, OnDestroy, OnChanges {
     this.setupVoteWebSocketListeners();
     this.setupVoteObservables(); // ✅ NOVO: Usar observables do ElectronEventsService (mesma técnica do draft)
 
+    this.readDecisionVotes();
+
     // ✅ SIGNALS: Verificar se temos gameData usando o valor extraído
     if (data) {
       this.initializeGame();
@@ -217,6 +231,7 @@ export class GameInProgressComponent implements OnInit, OnDestroy, OnChanges {
 
   ngOnChanges(changes: SimpleChanges) {
     logGameInProgress('🔄 [GameInProgress] ngOnChanges detectado:', changes);
+    if (changes['gameData']) this.readDecisionVotes(); // o retrato da partida ativa traz o placar
 
     // ✅ CORREÇÃO: Detectar quando gameData é recebido
     if (changes['gameData']?.currentValue && !changes['gameData']?.previousValue) {
@@ -676,64 +691,100 @@ export class GameInProgressComponent implements OnInit, OnDestroy, OnChanges {
     this.onGameComplete.emit(result);
   }
 
-  // Cancel game
-  async cancelGame() {
-    const data = this.gameData();
-    logGameInProgress('❌ [GameInProgress] Cancelando partida...');
-    logGameInProgress('📊 [GameInProgress] gameData atual:', {
-      hasGameData: !!data,
-      gameDataKeys: data ? Object.keys(data) : [],
-      originalMatchId: data?.originalMatchId,
-      matchId: data?.matchId,
-      fullGameData: data
-    });
+  // =============== Votos dos 10 para encerrar (P24h) ===============
 
-    // ✅ CORREÇÃO: Usar getter com fallback robusto
-    const matchIdValue = this.matchId;
+  private get votes(): DecisionVotes | null {
+    const current = this.decisionVotes();
+    return current && current.matchId === Number(this.matchId) ? current.block : null;
+  }
 
-    if (!matchIdValue) {
-      logGameInProgress('⚠️ [GameInProgress] Nenhum ID de partida encontrado (id, matchId e originalMatchId ausentes)');
+  private get voterName(): string {
+    return fullName(this.currentPlayer()) || this.summonerName;
+  }
+
+  get votesRequired(): number {
+    return this.votes?.required ?? 6;
+  }
+
+  choiceVoters(choice: DecisionChoice): string[] {
+    return this.votes?.[choice]?.voters ?? [];
+  }
+
+  choiceVotes(choice: DecisionChoice): number {
+    return this.votes?.[choice]?.votes ?? 0;
+  }
+
+  missingVotes(choice: DecisionChoice): number {
+    return Math.max(0, this.votesRequired - this.choiceVotes(choice));
+  }
+
+  myChoice(): DecisionChoice | null {
+    const me = this.voterName;
+    return this.decisionChoices.find(({ choice }) => this.choiceVoters(choice).some((name) => sameName(name, me)))
+      ?.choice ?? null;
+  }
+
+  private readDecisionVotes(): void {
+    const data: any = this.gameData();
+    this.applyDecisionVotes(data?.matchId ?? this.matchId, data?.decisionVotes ?? data?.pickBanData?.decisionVotes);
+  }
+
+  /** Placar de outra partida, repetido ou mais velho que o da tela não vale. */
+  private applyDecisionVotes(matchId: unknown, block: DecisionVotes | undefined): void {
+    if (!block || Number(matchId) !== Number(this.matchId)) return;
+    const current = this.decisionVotes();
+    if (current?.matchId === Number(matchId) && block.revision <= current.block.revision) return;
+    this.decisionVotes.set({ matchId: Number(matchId), block });
+  }
+
+  cancelGame(): Promise<void> {
+    return this.decide('cancel');
+  }
+
+  /**
+   * Vota, troca ou retira o voto. Quando o voto fecha a partida, quem tira os 10 da tela é o aviso
+   * do servidor: a tela não sai por conta própria.
+   */
+  async decide(choice: DecisionChoice): Promise<void> {
+    const matchId = this.matchId;
+    if (!matchId) {
       void this.confirmation.tell('Erro: ID da partida não encontrado');
       return;
     }
-
-    // Confirmar cancelamento
-    const confirmed = await this.confirmation.ask(
-      'Tem certeza que deseja cancelar esta partida? Todos os jogadores serão redirecionados para a tela inicial.', 'Cancelar partida',
-      'Voltar', matchIdValue);
-    if (!confirmed) {
-      logGameInProgress('🚫 [GameInProgress] Cancelamento abortado pelo usuário');
-      return;
-    }
-
+    const name = this.voterName;
+    const withdraw = this.myChoice() === choice;
+    this.voting.set(true);
     try {
-      logGameInProgress('📡 [GameInProgress] Enviando requisição de cancelamento para matchId:', matchIdValue);
-
-      let response: any;
-      if (this.electronGameActions.isElectron()) {
-        response = await this.electronGameActions.cancelMatch({
-          matchId: matchIdValue,
-          reason: 'cancelled_in_progress',
-          timestamp: Date.now()
-        });
-      } else {
-        response = await firstValueFrom(
-          this.apiService.cancelMatchInProgress(matchIdValue)
-        );
-      }
-
-      const success = response === true || response?.success === true || (!!response && !response?.error);
-      if (success) {
-        logGameInProgress('✅ [GameInProgress] Partida cancelada com sucesso');
-        this.onGameCancel.emit();
-      } else {
-        logGameInProgress('⚠️ [GameInProgress] Resposta de cancelamento sem sucesso:', response);
-        void this.confirmation.tell('Erro ao cancelar partida: ' + (response?.error || 'Erro desconhecido'), matchIdValue);
-      }
-    } catch (error) {
-      logGameInProgress('❌ [GameInProgress] Erro ao cancelar partida:', error);
-      void this.confirmation.tell('Erro ao cancelar partida. Verifique os logs.', matchIdValue);
+      if (!withdraw && !(await this.confirmVote(choice, name, matchId))) return;
+      const response: any = await firstValueFrom(
+        this.apiService.decisionVote(matchId, name, withdraw ? null : choice),
+      );
+      this.applyDecisionVotes(matchId, response?.decisionVotes);
+    } catch (error: any) {
+      logGameInProgress('❌ [GameInProgress] Voto não registrado:', error);
+      void this.confirmation.tell(
+        'Não foi possível registrar o voto: ' + (error?.error?.detail || error?.message || 'erro desconhecido'),
+        matchId,
+      );
+    } finally {
+      this.voting.set(false);
     }
+  }
+
+  /** O administrador decide sozinho e não desfaz; de um jogador, só o cancelar pergunta. */
+  private async confirmVote(choice: DecisionChoice, name: string, matchId: number): Promise<boolean> {
+    const admin = !!name && (await firstValueFrom(this.apiService.checkSpecialUserStatus(name))) === true;
+    const cancel = choice === 'cancel';
+    if (admin) {
+      const effect = cancel ? 'a partida é cancelada' : `o ${this.getTeamName(choice)} vence a partida`;
+      return this.confirmation.ask(
+        `Você é administrador: seu voto decide sozinho e ${effect} agora, para todos.`,
+        cancel ? 'Cancelar partida' : 'Declarar vencedor', 'Voltar', matchId);
+    }
+    if (!cancel) return true;
+    return this.confirmation.ask(
+      `Votar para cancelar esta partida? Ela só é cancelada com ${this.votesRequired} votos; até lá você pode retirar o seu.`,
+      'Votar para cancelar', 'Voltar', matchId);
   }
 
   // ✅ NOVO: Callbacks do modal de confirmação de vencedor
@@ -1614,6 +1665,7 @@ export class GameInProgressComponent implements OnInit, OnDestroy, OnChanges {
    */
   private handleVoteProgress(data: any): void {
     console.log('🗳️ [GameInProgress] Progresso de votação recebido:', data);
+    this.applyDecisionVotes(data?.matchId, data?.decisionVotes);
 
     if (data.votedPlayers && Array.isArray(data.votedPlayers)) {
       // ✅ CORREÇÃO: Usar mesma técnica do draft - buscar nos dados dos jogadores

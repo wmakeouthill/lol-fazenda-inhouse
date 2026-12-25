@@ -45,7 +45,8 @@ O template HTML é dividido nas seguintes seções principais:
 - **Game Status Section (`game-status-section`):** Exibe detalhes sobre o status da partida, incluindo detecção LCU e o `currentLiveMatchId` se uma partida real for vinculada.
 - **Winner Section (`winner-section`):** Permite a declaração manual do vencedor, com botões para cada time (`team-button`) e um resumo do resultado se o usuário estiver na equipe vencedora (`your-team-info`).
 - **Settings Section (`settings-section`):** Contém opções para o usuário, como ativar/desativar a detecção LCU (`lcuDetectionEnabled`).
-- **Action Buttons (`action-buttons`):** Botões para "Finalizar Partida" (declarando o vencedor ou tentando detecção automática), "Tentar Auto-Detecção" e "Cancelar Partida".
+- **Encerrar por voto (`decision-choices`):** azul venceu, vermelho venceu ou cancelar, com placar, nomes e quantos faltam; o jogador troca ou retira o voto. Vale com 6 (`decisionVotes.required`); administrador decide sozinho.
+- **Action Buttons (`action-buttons`):** "Cancelar Partida" (vota para cancelar) e "Espectadores".
 - **Match Confirmation Modal (`modal-overlay`, `match-confirmation-modal`):** Um modal opcional que aparece quando uma partida LCU é detectada e precisa de confirmação. Ele exibe detalhes da partida LCU, um indicador de confiança (`confidence-indicator`), e permite que o usuário confirme ou rejeite a vinculação.
 
 ### Interatividade e Ligação de Dados

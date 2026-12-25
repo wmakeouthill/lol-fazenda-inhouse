@@ -1583,9 +1583,15 @@ export class App implements OnInit, OnDestroy {
         if (this.inGamePhase && Number(this.currentMatchId) === Number(activeMatch.matchId || activeMatch.id)) {
           console.log('✅ [App] JÁ estamos no jogo desta partida - ignorando restauração');
           console.log('🔍 [App] matchId atual:', this.gameData.matchId, '| matchId do backend:', activeMatch.matchId || activeMatch.id);
-          // só o relógio segue para a tela: o aviso guardado pode ter chegado com o do começo (E338)
-          if (activeMatch.elapsedSeconds > (this.gameData.elapsedSeconds ?? 0)) {
-            this.gameData = { ...this.gameData, elapsedSeconds: activeMatch.elapsedSeconds };
+          // só o relógio e o placar dos votos seguem para a tela: o aviso guardado pode ser velho (E338, P24h)
+          const newerClock = activeMatch.elapsedSeconds > (this.gameData.elapsedSeconds ?? 0);
+          const newerVotes = activeMatch.decisionVotes?.revision > (this.gameData.decisionVotes?.revision ?? -1);
+          if (newerClock || newerVotes) {
+            this.gameData = {
+              ...this.gameData,
+              ...(newerClock && { elapsedSeconds: activeMatch.elapsedSeconds }),
+              ...(newerVotes && { decisionVotes: activeMatch.decisionVotes }),
+            };
             this.cdr.markForCheck();
           }
           return;

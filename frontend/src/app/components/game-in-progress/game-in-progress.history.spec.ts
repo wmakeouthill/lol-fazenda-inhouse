@@ -46,7 +46,7 @@ describe('partida em andamento: histórico do LoL ainda carregando (E415)', () =
     const nada = {} as any;
     const cdr = { markForCheck: () => {}, detectChanges: () => {} } as any;
     const screen: any = TestBed.runInInjectionContext(
-      () => new GameInProgressComponent(api, nada, nada, nada, cdr, nada, nada),
+      () => new GameInProgressComponent(api, nada, nada, nada, cdr, nada),
     );
     screen.gameData = signal({ matchId: 7 });
     screen.currentPlayer = signal({ gameName: 'Jog', tagLine: 'BR1', displayName: 'Jog' });
