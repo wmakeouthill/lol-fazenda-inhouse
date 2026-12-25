@@ -527,28 +527,7 @@ async def publish_queue_update(state: QueueStateResponse, recipients: list[str])
     )
 
 
-async def publish_queue_events(
-    *,
-    summoner_name: str,
-    custom_session_id: str = "",
-    state: QueueStateResponse,
-    player_left: bool,
-    position: int | None = None,
-) -> None:
-    queue_event = "queue.player_left" if player_left else "queue.player_joined"
+async def publish_queue_events(*, summoner_name: str, state: QueueStateResponse) -> None:
+    """Avisa a fila de quem está nela e também quem acabou de sair."""
     recipients = [player.summoner_name for player in state.players]
-    event_recipients = sorted({summoner_name, *recipients})
-
-    event_payload = {
-        "summonerName": summoner_name,
-        "queueSize": state.total_players,
-        "recipients": event_recipients,
-    }
-    if custom_session_id:
-        event_payload["customSessionId"] = custom_session_id
-        event_payload["targetCustomSessionId"] = custom_session_id
-    if position is not None:
-        event_payload["position"] = position
-
-    await event_bus.publish(queue_event, event_payload)
-    await publish_queue_update(state, event_recipients)
+    await publish_queue_update(state, sorted({summoner_name, *recipients}))

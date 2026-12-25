@@ -17,7 +17,6 @@ import { ChampionshipModalComponent } from './components/settings/championship-m
 import { GlobalNotificationsComponent } from './components/global-notifications/global-notifications.component';
 import { ApiService } from './services/api';
 import { AudioService } from './services/audio.service';
-import { QueueStateService } from './services/queue-state';
 import { DiscordIntegrationService } from './services/discord-integration.service';
 import { BotService } from './services/bot.service';
 import { CurrentSummonerService } from './services/current-summoner.service';
@@ -155,13 +154,7 @@ export class App implements OnInit, OnDestroy {
   showChampionshipModal: boolean = false;
 
   private readonly destroy$ = new Subject<void>();
-  private lastIgnoreLogTime = 0;
-  private lastTimerUpdate = 0; // ✅ NOVO: Throttle para timer updates
   private lastMatchId: number | null = null; // ✅ NOVO: Rastrear última partida processada
-  private lastMessageTimestamp = 0; // ✅ NOVO: Throttle para mensagens backend
-
-  // ✅ NOVO: Controle de auto-refresh para sincronizar com o queue component
-  private autoRefreshEnabled = false;
 
   // ✅ NOVO: Controle para priorizar backend sobre QueueStateService
   private hasRecentBackendQueueStatus = false;
@@ -191,7 +184,6 @@ export class App implements OnInit, OnDestroy {
   // ✅ SIGNALS: Injeção moderna com inject() (compatível com Signals)
   private readonly http = inject(HttpClient);
   private readonly apiService = inject(ApiService);
-  private readonly queueStateService = inject(QueueStateService);
   private readonly discordService = inject(DiscordIntegrationService);
   private readonly botService = inject(BotService);
   private readonly currentSummonerService = inject(CurrentSummonerService);
@@ -284,9 +276,6 @@ export class App implements OnInit, OnDestroy {
           _updateTimestamp: Date.now()
         };
 
-        // ✅ Ao entrar em draft, zerar explicitamente o timer de aceitação do match_found
-        const previousAcceptanceTimer = this.matchFoundData?.acceptanceTimer;
-
         if (this.matchFoundData) {
           this.matchFoundData = {
             ...this.matchFoundData,
@@ -299,18 +288,6 @@ export class App implements OnInit, OnDestroy {
         this.cdr.markForCheck();
 
         console.log('✅ [App] Transição para draft concluída');
-      }
-    });
-
-    // ✅ GAME_IN_PROGRESS: Ir para tela de jogo
-    this.electronEvents.gameInProgress$.subscribe(gameData => {
-      if (gameData) {
-        console.log('🎯 [App] game-in-progress recebido do Electron:', gameData);
-        // ✅ CRÍTICO: Parar sons do draft e match_found
-        this.audioService.stopDraftMusic();
-        this.audioService.stopMatchFound();
-        this.inGamePhase = true;
-        this.cdr.markForCheck();
       }
     });
 
@@ -327,15 +304,6 @@ export class App implements OnInit, OnDestroy {
       if (voteData) {
         console.log('🎯 [App] match-vote-update recebido do Electron:', voteData);
         this.handleMatchVoteUpdate(voteData);
-      }
-    });
-
-    // ✅ QUEUE_STATUS: Atualizar status da fila
-    this.electronEvents.queueStatus$.subscribe(statusData => {
-      if (statusData && statusData.status) {
-        console.log('🎯 [App] queue-status recebido do Electron:', statusData);
-        this.queueStatus = { ...statusData.status };
-        this.cdr.markForCheck();
       }
     });
 
@@ -450,20 +418,6 @@ export class App implements OnInit, OnDestroy {
       if (updatedData) {
         console.log('🎯 [App] draft-updated recebido do Electron:', updatedData);
         this.updateDraftUpdated(updatedData);
-      }
-    });
-
-    this.electronEvents.pickChampion$.subscribe(pickData => {
-      if (pickData) {
-        console.log('🎯 [App] pick-champion recebido do Electron:', pickData);
-        this.updatePickChampion(pickData);
-      }
-    });
-
-    this.electronEvents.banChampion$.subscribe(banData => {
-      if (banData) {
-        console.log('🎯 [App] ban-champion recebido do Electron:', banData);
-        this.updateBanChampion(banData);
       }
     });
 
@@ -762,14 +716,6 @@ export class App implements OnInit, OnDestroy {
         ...this.draftData,
         timeRemaining: newTimeRemaining
       };
-      const event = new CustomEvent('draftTimerUpdate', {
-        detail: {
-          matchId: this.draftData.matchId || timerData.matchId,
-          timeRemaining: newTimeRemaining,
-          timestamp: Date.now()
-        }
-      });
-      document.dispatchEvent(event);
       this.cdr.markForCheck();
     }
   }
@@ -885,37 +831,10 @@ export class App implements OnInit, OnDestroy {
       // ✅ Mantém o timer numérico interno em sincronia com o estado do draft
       this.draftTimer = newTimeRemaining;
 
-      // ✅ Disparar também o evento leve de timer para o componente de draft,
-      // garantindo reset visual imediato mesmo antes do próximo tick.
-      const timerEvent = new CustomEvent('draftTimerUpdate', {
-        detail: {
-          matchId: this.draftData.matchId,
-          timeRemaining: newTimeRemaining,
-          timestamp: Date.now()
-        }
-      });
-      document.dispatchEvent(timerEvent);
-
       // ✅ CRITICAL: markForCheck() propaga para componentes filhos com OnPush
       // detectChanges() só atualiza este componente, não propaga para draft-pick-ban
       this.cdr.markForCheck();
     }
-  }
-
-  /**
-   * ✅ NOVO: Atualizar pick de campeão
-   */
-  private updatePickChampion(pickData: any) {
-    // TODO: Implementar lógica de pick de campeão
-    console.log('⚔️ [App] Pick de campeão atualizado:', pickData.championId, 'por', pickData.player);
-  }
-
-  /**
-   * ✅ NOVO: Atualizar ban de campeão
-   */
-  private updateBanChampion(banData: any) {
-    // TODO: Implementar lógica de ban de campeão
-    console.log('🚫 [App] Ban de campeão atualizado:', banData.championId, 'por', banData.player);
   }
 
   /**
@@ -1620,13 +1539,6 @@ export class App implements OnInit, OnDestroy {
     }
 
     switch (message.type) {
-      case 'queue_status':
-        if (message.status) {
-          // ✅ CRÍTICO: Criar NOVA referência ao invés de atribuir diretamente
-          this.queueStatus = { ...message.status };
-        }
-        break;
-
       case 'queue_update':
         // ✅ NOVO: Processar queue_update do Redis Pub/Sub
         console.log('📊 [App] queue_update recebido via Pub/Sub:', message);
@@ -1988,23 +1900,6 @@ export class App implements OnInit, OnDestroy {
             'message.matchId': message.matchId
           });
 
-          // ✅ Despachar evento customizado para o DraftPickBanComponent (AÇÕES, SEM TIMER)
-          console.log('📤📤📤 [App] Disparando draftUpdate (APENAS AÇÕES):', {
-            matchId: this.draftData.matchId,
-            matchIdType: typeof this.draftData.matchId,
-            currentPlayer: updateData.currentPlayer,
-            currentAction: newCurrentAction,
-            timestamp: Date.now()
-          });
-          document.dispatchEvent(new CustomEvent('draftUpdate', {
-            detail: {
-              matchId: this.draftData.matchId,
-              ...updateData,
-              // ✅ CRÍTICO: Incluir timeRemaining para resetar timer no componente
-              timeRemaining: timerFromUpdate
-            }
-          }));
-
           // ✅ CRÍTICO: Marcar para verificação E forçar detecção de mudanças
           this.cdr.markForCheck();
           this.cdr.detectChanges();
@@ -2033,7 +1928,6 @@ export class App implements OnInit, OnDestroy {
         // Nota: matchFoundData será usado quando draft_started chegar
         console.log('⏳ [App] Aguardando mensagem draft_started do backend...');
         break;
-      case 'all_players_accepted':
       case 'ALL_ACCEPTED':
         console.log('✅ [App] Todos os jogadores aceitaram:', message);
         // Aguardar evento draft_started para iniciar o draft
@@ -2046,7 +1940,6 @@ export class App implements OnInit, OnDestroy {
         break;
 
       case 'draft_started':
-      case 'draft_starting':
         console.log('🎯 [App] Draft iniciando:', message);
         const draftData = message.data || message;
 
@@ -2162,16 +2055,6 @@ export class App implements OnInit, OnDestroy {
 
           console.log('⏰ [App] Timer atualizado:', newTimer, 's');
           this.cdr.detectChanges();
-
-          // Disparar evento para o MatchFoundComponent
-          const event = new CustomEvent('matchTimerUpdate', {
-            detail: {
-              matchId: timerData.matchId || this.matchFoundData.matchId,
-              timeLeft: newTimer,
-              isUrgent: newTimer <= 10
-            }
-          });
-          document.dispatchEvent(event);
         }
         break;
       case 'game_started':
@@ -3766,150 +3649,6 @@ export class App implements OnInit, OnDestroy {
     return simulatedData;
   }
 
-  // REMOVIDO: Duplicata tardia de startGameInProgressFromSimulation para evitar TS2393
-  // private startGameInProgressFromSimulation(simulationData: any): void { ... }
-  // ✅ NOVO: Método auxiliar para extrair dados dos times da partida
-  private extractTeamFromMatchData(matchData: any, teamNumber: number): any[] {
-    try {
-      logApp(`[simular game] Extraindo time ${teamNumber} de:`, matchData);
-
-      // ✅ NOVO: Tentar extrair dados do pick_ban_data primeiro
-      let pickBanData = null;
-      try {
-        if (matchData.pick_ban_data) {
-          pickBanData = typeof matchData.pick_ban_data === 'string'
-            ? JSON.parse(matchData.pick_ban_data)
-            : matchData.pick_ban_data;
-          logApp(`[simular game] Pick/ban data encontrada para time ${teamNumber}:`, pickBanData);
-        }
-      } catch (parseError) {
-        logApp(`[simular game] Erro ao parsear pick_ban_data:`, parseError);
-      }
-
-      // ✅ NOVO: Se temos dados de pick/ban, usar eles para extrair campeões e lanes
-      if (pickBanData?.team1Picks && pickBanData?.team2Picks) {
-        const picks = teamNumber === 1 ? pickBanData.team1Picks : pickBanData.team2Picks;
-        logApp(`[simular game] Picks encontrados para time ${teamNumber}:`, picks);
-
-        if (Array.isArray(picks) && picks.length > 0) {
-          // ✅ NOVO: Criar estrutura compatível com GameInProgress
-          return picks.map((pick: any, index: number) => {
-            // ✅ CORREÇÃO: Usar championName processado pelo backend como prioridade
-            let championName = null;
-            if (pick.championName) {
-              // ✅ PRIORIDADE 1: championName já processado pelo backend
-              championName = pick.championName;
-            } else if (pick.champion) {
-              // ✅ PRIORIDADE 2: champion (pode ser nome ou ID)
-              championName = pick.champion;
-            } else if (pick.championId) {
-              // ✅ PRIORIDADE 3: championId - usar fallback
-              championName = `Champion${pick.championId}`;
-            }
-
-            // ✅ NOVO: Mapear lanes corretamente
-            const mapLane = (lane: string): string => {
-              if (!lane || lane === 'UNKNOWN' || lane === 'unknown') {
-                // ✅ FALLBACK: Tentar determinar lane baseada no índice ou campeão
-                const laneByIndex = ['top', 'jungle', 'mid', 'adc', 'support'][index] || 'unknown';
-                console.log(`[simular game] Lane UNKNOWN, usando lane por índice ${index}: ${laneByIndex}`);
-                return laneByIndex;
-              }
-
-              // Mapear valores do Riot API para valores do nosso sistema
-              const laneMap: { [key: string]: string } = {
-                'TOP': 'top',
-                'JUNGLE': 'jungle',
-                'MIDDLE': 'mid',
-                'BOTTOM': 'adc',
-                'UTILITY': 'support',
-                'NONE': 'unknown'
-              };
-
-              return laneMap[lane.toUpperCase()] || lane.toLowerCase() || 'unknown';
-            };
-
-            const mappedLane = mapLane(pick.lane);
-            const teamIndex = teamNumber === 1 ? index : index + 5; // 0-4 para team1, 5-9 para team2
-
-            logApp(`[simular game] Criando jogador: ${pick.player} (${mappedLane}) - champion: ${championName} - teamIndex: ${teamIndex}`);
-
-            return {
-              summonerName: pick.player || pick.summonerName || 'Unknown',
-              name: pick.player || pick.summonerName || 'Unknown',
-              id: null,
-              champion: championName, // ✅ CORREÇÃO: Usar championName resolvido
-              championName: championName, // ✅ ADICIONADO: Para compatibilidade
-              championId: pick.championId || null,
-              lane: mappedLane,
-              assignedLane: mappedLane,
-              // ✅ NOVO: Adicionar campos necessários para GameInProgress
-              teamIndex: teamIndex,
-              mmr: 1000, // MMR padrão para simulação
-              primaryLane: mappedLane,
-              secondaryLane: 'unknown',
-              isAutofill: false
-            };
-          });
-        }
-      }
-
-      // ✅ FALLBACK: Usar dados básicos dos jogadores se não houver pick/ban data
-      const teamPlayers = teamNumber === 1 ? matchData.team1_players : matchData.team2_players;
-      logApp(`[simular game] Usando fallback - teamPlayers para time ${teamNumber}:`, teamPlayers);
-
-      if (typeof teamPlayers === 'string') {
-        const players = JSON.parse(teamPlayers);
-        return players.map((playerName: string, index: number) => {
-          const teamIndex = teamNumber === 1 ? index : index + 5;
-          const laneByIndex = ['top', 'jungle', 'mid', 'adc', 'support'][index] || 'unknown';
-
-          return {
-            summonerName: playerName,
-            name: playerName,
-            id: null,
-            champion: null,
-            championName: null, // ✅ ADICIONADO: Para compatibilidade
-            championId: null,
-            lane: laneByIndex,
-            assignedLane: laneByIndex,
-            teamIndex: teamIndex,
-            mmr: 1000,
-            primaryLane: laneByIndex,
-            secondaryLane: 'unknown',
-            isAutofill: false
-          };
-        });
-      } else if (Array.isArray(teamPlayers)) {
-        return teamPlayers.map((playerName: string, index: number) => {
-          const teamIndex = teamNumber === 1 ? index : index + 5;
-          const laneByIndex = ['top', 'jungle', 'mid', 'adc', 'support'][index] || 'unknown';
-
-          return {
-            summonerName: playerName,
-            name: playerName,
-            id: null,
-            champion: null,
-            championName: null, // ✅ ADICIONADO: Para compatibilidade
-            championId: null,
-            lane: laneByIndex,
-            assignedLane: laneByIndex,
-            teamIndex: teamIndex,
-            mmr: 1000,
-            primaryLane: laneByIndex,
-            secondaryLane: 'unknown',
-            isAutofill: false
-          };
-        });
-      }
-
-      return [];
-    } catch (error) {
-      logApp(`❌ [App] Erro ao extrair time ${teamNumber}:`, error);
-      return [];
-    }
-  }
-
   // Métodos para Special User Tools
   addBotToQueue(): void {
     console.log('🤖 [App] Adicionando bot à fila');
@@ -4975,14 +4714,6 @@ export class App implements OnInit, OnDestroy {
     this.clearActiveStates();
     this.addNotification('success', 'Jogo Concluído!', 'A partida foi finalizada com sucesso');
     this.cdr.detectChanges();
-  }
-
-  // ✅ REFATORADO: Garantir que está na fila (agora com signal)
-  private ensureInQueue(): void {
-    if (!this._isInQueueSignal()) {
-      this._isInQueueSignal.set(true);
-      console.log('🔄 [App] Voltando para fila');
-    }
   }
 
   // Stub seguro: carregar configurações do backend (opcional)

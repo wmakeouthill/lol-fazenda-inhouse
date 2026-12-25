@@ -7,7 +7,7 @@ Task que monitora a fila e cria partidas automaticamente.
 import logging
 from typing import Optional
 
-from app.infrastructure.cache.concurrency import DistributedLock, event_bus
+from app.infrastructure.cache.concurrency import DistributedLock
 from app.infrastructure.database.session import AsyncSessionLocal
 from app.infrastructure.repositories.queue_player_repository_impl import (
     SQLAlchemyQueuePlayerRepository,
@@ -142,15 +142,6 @@ class MatchmakingOrchestratorTask(BackgroundTask):
                     f"[Matchmaking] 🎯 Sessão de aceitação iniciada para match #{match.id}"
                 )
             
-                # 6. Publica evento de match criada
-                await event_bus.publish("matchmaking.match_created", {
-                    "match_id": match.id,
-                    "players": summoner_names,
-                    "team1": match.team1_players,
-                    "team2": match.team2_players,
-                    "customSessionIds": list(player_session_ids.values()),
-                })
-
         except Exception as e:
             logger.error(f"[Matchmaking] ❌ Erro ao criar match: {e}", exc_info=True)
             # Não propaga exceção para não parar a task

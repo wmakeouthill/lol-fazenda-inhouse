@@ -641,18 +641,6 @@ class GrpcManager {
 
   // === Session Service Additional Methods ===
 
-  getActiveSessions() {
-    return new Promise((resolve, reject) => {
-      if (!this.client) return reject(new Error("Session Client not initialized"));
-
-      const request = {};
-
-      this.client.GetActiveSessions(request, (error, response) => {
-        if (error) return reject(error);
-        resolve(response);
-      });
-    });
-  }
 }
 
 module.exports = new GrpcManager();

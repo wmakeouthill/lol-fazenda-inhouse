@@ -109,7 +109,6 @@ export class MatchFoundComponent implements OnInit, OnDestroy {
   });
 
   private countdownTimer?: number;
-  private readonly playerIconMap = new Map<string, number>();
   private currentMatchIdForTimer: number | null = null; // ✅ NOVO: Rastrear matchId atual do timer
   private serverSeconds: number | null = null; // último tempo recebido do servidor
 

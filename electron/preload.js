@@ -111,7 +111,6 @@ async function postJson(url, body, timeoutMs = 5000) {
 }
 
 const electronAPI = {
-  openExternal: (url) => ipcRenderer.invoke("shell:openExternal", url),
   getVersion: () => process.versions?.electron || "unknown",
 
   // ✅ NOVO: Métodos específicos para eventos do main process
@@ -121,11 +120,7 @@ const electronAPI = {
   onLCUDisconnected: (callback) => ipcRenderer.on("lcu-disconnected", callback),
 
   onMatchFound: (callback) => ipcRenderer.on("match-found", callback),
-  onMatchAccepted: (callback) => ipcRenderer.on("match-accepted", callback),
-  onMatchDeclined: (callback) => ipcRenderer.on("match-declined", callback),
-  onDraftStarting: (callback) => ipcRenderer.on("draft-starting", callback),
   onDraftStarted: (callback) => ipcRenderer.on("draft-started", callback),
-  onGameInProgress: (callback) => ipcRenderer.on("game-in-progress", callback),
   onMatchCancelled: (callback) => ipcRenderer.on("match-cancelled", callback),
   onAcceptanceTimer: (callback) => ipcRenderer.on("acceptance-timer", callback),
   onAcceptanceProgress: (callback) =>
@@ -135,8 +130,6 @@ const electronAPI = {
   onDraftTimer: (callback) => ipcRenderer.on("draft-timer", callback),
   onDraftUpdate: (callback) => ipcRenderer.on("draft-update", callback),
   onDraftUpdated: (callback) => ipcRenderer.on("draft-updated", callback),
-  onPickChampion: (callback) => ipcRenderer.on("pick-champion", callback),
-  onBanChampion: (callback) => ipcRenderer.on("ban-champion", callback),
   onDraftConfirmed: (callback) => ipcRenderer.on("draft-confirmed", callback),
   onDraftConfirmationUpdate: (callback) => ipcRenderer.on("draft-confirmation-update", callback),
 
@@ -158,15 +151,11 @@ const electronAPI = {
     ipcRenderer.on("spectator-unmuted", callback),
 
   // ✅ CANCELLATION EVENTS
-  onMatchCancelled: (callback) => ipcRenderer.on("match-cancelled", callback),
   onDraftCancelled: (callback) => ipcRenderer.on("draft-cancelled", callback),
   onGameCancelled: (callback) => ipcRenderer.on("game-cancelled", callback),
 
   // ✅ QUEUE EVENTS
-  onQueueStatus: (callback) => ipcRenderer.on("queue-status", callback),
   onQueueUpdate: (callback) => ipcRenderer.on("queue-update", callback),
-  onQueueJoined: (callback) => ipcRenderer.on("queue-joined", callback),
-  onQueueLeft: (callback) => ipcRenderer.on("queue-left", callback),
 
   // ✅ CONNECTION EVENTS
   onBackendConnection: (callback) => ipcRenderer.on("backend-connection", callback),

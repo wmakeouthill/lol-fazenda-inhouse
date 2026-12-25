@@ -138,10 +138,7 @@ class GrpcEventEmitter:
             "match.acceptance_timer",
             "match.player_accepted",
             "match.player_declined",
-            "match.acceptance_progress",
-            "match.all_accepted",
             "match.cancelled",
-            "match.started",
             "match.vote_cast",
             "match.vote_result",
             "match_vote_progress",
@@ -155,13 +152,8 @@ class GrpcEventEmitter:
             "draft.confirmation_update",
             "draft.confirmed",
             "draft.cancelled",
-            "draft.pick",
-            "draft.ban",
             # Queue
             "queue.queue_update",
-            "queue.player_joined",
-            "queue.player_left",
-            "queue.pop",
             # Game
             "game.started",
             "game.ended",
@@ -311,12 +303,11 @@ class GrpcEventEmitter:
                     "timeRemaining",
                     normalized_payload["seconds"],
                 )
-        elif event_type in {"match.all_accepted", "match.cancelled"}:
+        elif event_type == "match.cancelled":
             normalized_payload = await self._attach_acceptance_recipients(normalized_payload)
         elif event_type in {"draft.cancelled", "game.cancelled"}:
             normalized_payload = await self._attach_match_recipients(normalized_payload)
         elif event_type in {
-            "match.started",
             "match.vote_cast",
             "match.vote_result",
             "match_vote_progress",

@@ -2,29 +2,6 @@ import { sameName } from '../utils/names';
 import { Injectable } from '@angular/core';
 import { BehaviorSubject, Observable, firstValueFrom } from 'rxjs';
 import { ApiService } from './api';
-import { QueueStatus } from '../interfaces';
-
-interface QueuedPlayerInfo {
-  summonerName: string;
-  tagLine?: string;
-  primaryLane: string;
-  secondaryLane: string;
-  primaryLaneDisplay: string;
-  secondaryLaneDisplay: string;
-  mmr: number;
-  queuePosition: number;
-  joinTime: Date;
-}
-
-interface QueueActivity {
-  id: string;
-  timestamp: Date;
-  type: 'player_joined' | 'player_left' | 'match_created' | 'system_update' | 'queue_cleared';
-  message: string;
-  playerName?: string;
-  playerTag?: string;
-  lane?: string;
-}
 
 export interface QueueState {
   // ✅ SIMPLIFICAÇÃO: Só existe fila Discord/MySQL

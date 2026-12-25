@@ -81,10 +81,7 @@ class QueueServicer(queue_pb2_grpc.QueueServiceServicer):
 
             await publish_queue_events(
                 summoner_name=summoner_name,
-                custom_session_id=custom_session_id,
                 state=state,
-                player_left=False,
-                position=position,
             )
 
             return queue_pb2.JoinQueueResponse(
@@ -144,9 +141,7 @@ class QueueServicer(queue_pb2_grpc.QueueServiceServicer):
 
             await publish_queue_events(
                 summoner_name=summoner_name,
-                custom_session_id=custom_session_id,
                 state=state,
-                player_left=True,
             )
 
             return queue_pb2.LeaveQueueResponse(

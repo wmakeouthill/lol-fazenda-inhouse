@@ -243,9 +243,12 @@ class MatchAcceptanceService:
             await self._handle_timeout(match_id)
         else:
             if announce_if_new and nunca_avisada:
-                await self._announce_match_found(
-                    match_id, player_names, timeout, player_session_ids
-                )
+                # um cancelamento passa pela mesma trava e leva o aceite embora
+                async with DistributedLock("formation").acquire():
+                    if await state_manager.get_acceptance_state(match_id):
+                        await self._announce_match_found(
+                            match_id, player_names, timeout, player_session_ids
+                        )
             self._schedule_bot_accepts(
                 match_id, [n for n, ok in state.players.items() if ok is None]
             )
@@ -502,12 +505,6 @@ class MatchAcceptanceService:
         
         removed = await state_manager.remove_acceptance(match_id)
         
-        if removed:
-            await event_bus.publish("match.acceptance_cancelled", {
-                "match_id": match_id,
-                "reason": reason,
-            })
-        
         return removed
     
     async def get_active_sessions(self) -> list[dict]:
@@ -585,12 +582,8 @@ class MatchAcceptanceService:
             
         except asyncio.CancelledError:
             raise
-        except Exception as e:
+        except Exception:
             logger.exception("[Acceptance] Erro no timer. match_id=%s", match_id)
-            await event_bus.publish("match.acceptance_error", {
-                "match_id": match_id,
-                "error": str(e),
-            })
     
     async def _handle_timeout(self, match_id: int) -> None:
         """
@@ -637,16 +630,6 @@ class MatchAcceptanceService:
             
             # Aplica penalidade
             await self._apply_dodge_penalty(declined_players + pending_players)
-            
-            # Publica eventos
-            await event_bus.publish("match.acceptance_timeout", {
-                "match_id": match_id,
-                "not_accepted": not_accepted,
-                "accepted": accepted_players,
-                "declined": declined_players,
-                "pending": pending_players,
-                "version": state.version,
-            })
             
             await self._complete_acceptance(
                 match_id, 

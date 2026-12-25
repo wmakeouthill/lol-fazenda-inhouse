@@ -49,37 +49,6 @@ async def test_acceptance_timer_event_is_enriched_with_recipients() -> None:
 
 
 @pytest.mark.asyncio
-async def test_all_accepted_event_is_enriched_from_acceptance_state() -> None:
-    emitter = GrpcEventEmitter()
-    await state_manager.create_acceptance(
-        match_id=902,
-        player_names=["Blue1#BR1", "Red1#BR1"],
-        timeout_seconds=30,
-        player_session_ids={
-            "Blue1#BR1": "session-blue1",
-            "Red1#BR1": "session-red1",
-        },
-    )
-    await state_manager.accept_match(902, "Blue1#BR1")
-    await state_manager.accept_match(902, "Red1#BR1")
-
-    try:
-        event_type, payload = await emitter._normalize_event(
-            "match.all_accepted",
-            {"match_id": 902},
-        )
-
-        assert event_type == "match.all_accepted"
-        assert payload["matchId"] == 902
-        assert payload["allAccepted"] is True
-        assert payload["acceptedPlayers"] == ["Blue1#BR1", "Red1#BR1"]
-        assert payload["recipients"] == ["Blue1#BR1", "Red1#BR1"]
-        assert payload["customSessionIds"] == ["session-blue1", "session-red1"]
-    finally:
-        await state_manager.remove_acceptance(902)
-
-
-@pytest.mark.asyncio
 async def test_register_listener_replays_only_latest_pending_critical_event() -> None:
     emitter = GrpcEventEmitter()
     queue: asyncio.Queue = asyncio.Queue()

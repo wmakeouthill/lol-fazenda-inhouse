@@ -26,7 +26,7 @@ from app.domain.schemas.match_schema import (
     MatchResponse,
     MatchUpdate,
 )
-from app.infrastructure.cache.concurrency import event_bus, match_stage_lock
+from app.infrastructure.cache.concurrency import DistributedLock, event_bus, match_stage_lock
 
 logger = logging.getLogger(__name__)
 
@@ -241,35 +241,38 @@ class MatchService:
             MatchNotFoundError: Partida não encontrada
             MatchAlreadyStartedError: Não pode cancelar partida finalizada
         """
-        match = await self._match_repo.get_by_id(match_id)
+        await self._match_repo.commit()  # sem conexão presa enquanto espera a trava
+        # formação em curso termina antes: o match.found não sai depois do cancelamento
+        async with DistributedLock("formation").acquire():
+            match = await self._match_repo.get_by_id(match_id)
         
-        if not match:
-            raise MatchNotFoundError(match_id)
+            if not match:
+                raise MatchNotFoundError(match_id)
 
-        if match.match_status == MatchStatus.COMPLETED:
-            raise MatchAlreadyStartedError(match_id)
+            if match.match_status == MatchStatus.COMPLETED:
+                raise MatchAlreadyStartedError(match_id)
 
-        if match.match_status == MatchStatus.CANCELLED:
-            return self._to_response(match)
+            if match.match_status == MatchStatus.CANCELLED:
+                return self._to_response(match)
 
-        cancel_reason = reason or "cancelled"
+            cancel_reason = reason or "cancelled"
 
-        if match.match_status == MatchStatus.ACCEPTING:
-            from app.application.services.match_acceptance_service import (
-                get_match_acceptance_service,
-            )
-
-            acceptance = get_match_acceptance_service()
-            await self._match_repo.commit()  # solta a conexão antes de abrir outra
-            cancelled = await acceptance.cancel_while_accepting(match_id, cancel_reason)
-            if cancelled is not None:
-                # avisa antes de remover o aceite: o aviso usa as sessões guardadas nele
-                await self.publish_cancel_event(
-                    cancelled, MatchStatus.ACCEPTING, cancel_reason
+            if match.match_status == MatchStatus.ACCEPTING:
+                from app.application.services.match_acceptance_service import (
+                    get_match_acceptance_service,
                 )
-                await acceptance.cancel(match_id, cancel_reason)
-                return self._to_response(cancelled)
-            # saiu do aceite nesse meio tempo: cancela a etapa em que está agora
+
+                acceptance = get_match_acceptance_service()
+                await self._match_repo.commit()  # solta a conexão antes de abrir outra
+                cancelled = await acceptance.cancel_while_accepting(match_id, cancel_reason)
+                if cancelled is not None:
+                    # avisa antes de remover o aceite: o aviso usa as sessões guardadas nele
+                    await self.publish_cancel_event(
+                        cancelled, MatchStatus.ACCEPTING, cancel_reason
+                    )
+                    await acceptance.cancel(match_id, cancel_reason)
+                    return self._to_response(cancelled)
+                # saiu do aceite nesse meio tempo: cancela a etapa em que está agora
 
         async with match_stage_lock(match_id).acquire():
             match = await self._match_repo.get_by_id_for_update(match_id)

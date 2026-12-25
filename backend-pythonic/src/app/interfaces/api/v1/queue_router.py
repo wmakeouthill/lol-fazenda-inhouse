@@ -216,10 +216,7 @@ async def join_queue(
     )
     await publish_queue_events(
         summoner_name=request.summoner_name,
-        custom_session_id=request.custom_session_id or "",
         state=state,
-        player_left=False,
-        position=position,
     )
 
     logger.info(
@@ -288,9 +285,7 @@ async def leave_queue(
         )
     await publish_queue_events(
         summoner_name=x_summoner_name,
-        custom_session_id=x_custom_session_id or "",
         state=await service.get_queue_state(),
-        player_left=True,
     )
 
     logger.info(

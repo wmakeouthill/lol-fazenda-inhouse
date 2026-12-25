@@ -108,11 +108,9 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
   private snapshotWanted = false;
   private serverWatch?: ReturnType<typeof setInterval>;
   private actionErrorTimer?: ReturnType<typeof setTimeout>;
-  private isInitializing: boolean = false;
   private updateInProgress: boolean = false;
   private timerUpdateInterval: any = null;
   private draftCountdownTimer?: number; // ✅ NOVO: Timer interno que decrementa automaticamente
-  private readonly draftAudio: HTMLAudioElement | null = null;
   private audioInitialized: boolean = false;
 
   // ✅ SIGNALS: Computed signals para valores derivados
@@ -177,10 +175,6 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
     // ✅ SIGNALS: Sincronizar estado de mute
     this.isSoundMuted.set(this.audioService.isDraftMuted());
 
-    // ❌ REMOVIDO TEMPORARIAMENTE: Audio initialization causing crashes
-    // this.initializeDraftAudio();
-
-    this.isInitializing = true;
     this.loadChampionsForDraft();
     this.setupBackendListeners();
     this.startTimerUpdateInterval();
@@ -196,47 +190,6 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
     } else {
       this.finishInitialization();
     }
-  }
-
-  /**
-   * ✅ MÉTODO DEDICADO: Inicialização de áudio (idempotente)
-   * - Pode ser chamado múltiplas vezes sem problemas
-   * - Usa AudioService que já gerencia instância única
-   * - Timestamp vem do matchData ou session
-   */
-  private initializeDraftAudio(): void {
-    // ✅ PROTEÇÃO: AudioService já gerencia instância única, mas verificamos flag local
-    if (this.audioInitialized) {
-      console.log('[DraftPickBan] 🎵 Áudio já inicializado - ignorando');
-      return;
-    }
-
-    // ✅ SIGNALS: BUSCAR TIMESTAMP: Priorizar matchData, fallback para session
-    const matchDataValue = this.matchData();
-    const sessionValue = this.session();
-    const draftStartTimestamp = matchDataValue?.draftStartTimestamp ||
-      (sessionValue as any)?.draftStartTimestamp ||
-      (sessionValue as any)?.lastActionStartMs;
-
-    console.log('[DraftPickBan] 🎵 Inicializando áudio do draft', {
-      hasTimestamp: !!draftStartTimestamp,
-      timestamp: draftStartTimestamp,
-      source: matchDataValue?.draftStartTimestamp ? 'matchData' :
-        (sessionValue as any)?.draftStartTimestamp ? 'session.draftStartTimestamp' :
-          (sessionValue as any)?.lastActionStartMs ? 'session.lastActionStartMs' : 'none'
-    });
-
-    // ✅ MARCAR COMO INICIALIZADO (evita múltiplas tentativas)
-    this.audioInitialized = true;
-
-    // ✅ INICIAR EM BACKGROUND (não bloqueia UI, não causa crash)
-    setTimeout(() => {
-      this.audioService.playDraftMusic(draftStartTimestamp).catch(err => {
-        console.error('[DraftPickBan] ❌ Erro ao iniciar áudio:', err);
-        // ✅ RETRY: Se falhar, permitir nova tentativa
-        this.audioInitialized = false;
-      });
-    }, 100);
   }
 
   private finishInitialization(): void {
@@ -279,7 +232,6 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
       }
     } finally {
       // ✅ NOVO: Marcar inicialização como concluída
-      this.isInitializing = false;
       saveLogToRoot(`✅ [finishInitialization] Inicialização concluída`);
     }
   }
@@ -963,7 +915,7 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
     if (!champion) {
       // ✅ FALLBACK: Buscar em todos os campeões pelo ID alternativo
       // O Data Dragon tem tanto "key" quanto "id" para cada campeão
-      for (const [key, champ] of cache.entries()) {
+      for (const champ of cache.values()) {
         // championId do backend pode corresponder ao "key" (número) ou precisar conversão
         if (champ.key === championId.toString() ||
           parseInt(champ.key, 10) === championId) {
@@ -1213,16 +1165,6 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
   private findPickInPhases(foundPlayer: any, team: 'blue' | 'red'): any | null {
     // ✅ DESABILITADO: findPickInActions já busca corretamente na nova estrutura
     return null;
-  }
-
-  private isPlayerPhase(foundPlayer: any, pickPhase: any, team: 'blue' | 'red'): boolean {
-    if (pickPhase.playerIndex !== undefined && foundPlayer.teamIndex !== undefined) {
-      const expectedTeamIndex = team === 'blue' ? pickPhase.playerIndex : pickPhase.playerIndex + 5;
-      if (foundPlayer.teamIndex === expectedTeamIndex) return true;
-    }
-
-    return this.botService.comparePlayerWithId(foundPlayer, pickPhase.playerId || '') ||
-      this.botService.comparePlayerWithId(foundPlayer, pickPhase.playerName || '');
   }
 
   getPlayerPick(team: 'blue' | 'red', player: any): any | null {
@@ -2297,28 +2239,6 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
 
   getDraftTimer(): number {
     return this.timeRemaining();
-  }
-
-  /**
-   * ✅ NOVO: Tocar som de draft
-   */
-  private playDraftSound(): void {
-    try {
-      this.audioService.playDraftMusic();
-    } catch (error) {
-      console.error('❌ [DraftPickBan] Erro ao tocar áudio via AudioService:', error);
-    }
-  }
-
-  /**
-   * ✅ NOVO: Parar som do draft
-   */
-  private stopDraftSound(): void {
-    try {
-      this.audioService.stopDraftMusic();
-    } catch (error) {
-      console.error('❌ [DraftPickBan] Erro ao parar áudio via AudioService:', error);
-    }
   }
 
   /**

@@ -387,9 +387,7 @@ test("trocar de conta reabre o canal; a mesma sessão não reabre", () => {
 });
 
 test("todo canal de eventos passa por ensureGatewayStream", () => {
-  const diretas = main
-    .replace(/^async function connectWebSocketGateway[\s\S]*?^}/m, "") // código sem chamador
-    .match(/GrpcManager\.startStream\(/g);
+  const diretas = main.match(/GrpcManager\.startStream\(/g);
   assert.strictEqual(diretas?.length, 1);
 });
 

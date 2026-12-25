@@ -273,20 +273,6 @@ async def test_complete_draft_schedules_bot_confirmations(monkeypatch) -> None:
 
     assert scheduled_matches == [77]
     assert transitioned_matches == [77]
-    assert published_events == [
-        (
-            "draft.completed",
-            {
-                "match_id": 77,
-                "matchId": 77,
-                "blue_picks": {"Bot1": 1},
-                "red_picks": {"Bot2": 2},
-                "version": 1,
-                "actionIndex": 20,
-                "recipients": ["Bot1", "Bot2"],
-            },
-        )
-    ]
 
 
 async def _return_pick_ban_data(pick_ban_data: dict) -> dict:

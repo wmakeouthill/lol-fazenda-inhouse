@@ -211,7 +211,7 @@ class DraftService:
         blue_team: dict[str, Lane],
         red_team: dict[str, Lane],
         timer_seconds: Optional[int] = None,
-    ) -> DraftState:
+    ) -> Optional[DraftState]:
         """
         Inicia o draft para uma partida.
         
@@ -222,9 +222,13 @@ class DraftService:
             timer_seconds: Tempo por ação (default 30s)
         
         Returns:
-            Estado inicial do draft
+            Estado inicial do draft, ou None se ele já tinha sido aberto
         """
         timer = timer_seconds or self._timer_seconds
+
+        version = await self._update_pick_ban_data_for_draft_start(match_id, timer)
+        if version is None:
+            return None
         
         # Cria estado do draft
         draft = await state_manager.create_draft(
@@ -233,13 +237,7 @@ class DraftService:
             red_team=red_team,
             timer_seconds=timer,
         )
-
-        try:
-            await self._update_pick_ban_data_for_draft_start(match_id, timer)
-        except Exception:
-            # sem gravar não há draft: sem estado na memória a varredura abre de novo
-            await state_manager.remove_draft(match_id)
-            raise
+        draft.version = version
         
         # Atualiza estado inicial
         await self._update_draft_phase(match_id)
@@ -289,7 +287,8 @@ class DraftService:
 
         Usa apenas o snapshot persistido em `pick_ban_data` para reconstruir
         picks, bans, ordem atual e relógio. Com `full_time` (subida do servidor) a
-        vez recomeça inteira: o tempo fora do ar não é do jogador.
+        vez, ou o prazo da confirmação, recomeça inteiro: o tempo fora do ar não é
+        do jogador.
         """
         if not isinstance(pick_ban_data, dict):
             return "skipped"
@@ -320,7 +319,7 @@ class DraftService:
                 self._timer_seconds,
             ),
         )
-        if full_time and not complete:
+        if full_time:
             pick_ban_data = await self._restart_action_clock(match_id, timer_seconds)
         action_started_at = self._coerce_optional_datetime(
             pick_ban_data.get("lastActionStartMs")
@@ -349,7 +348,8 @@ class DraftService:
 
         self._hydrate_picks_and_bans(draft, pick_ban_data)
         if complete:
-            await self._await_confirmations(match_id)
+            # sem `full_time`, o prazo já correndo segue: a última escolha marca o começo
+            await self._await_confirmations(match_id, action_started_at)
             return "confirmation_pending"
         await self._activate_timer_task(match_id)
         return "restored"
@@ -365,25 +365,29 @@ class DraftService:
             await persistence_service._update_pick_ban_data(match_id, data)
         return data
 
-    async def _await_confirmations(self, match_id: int) -> None:
+    async def _await_confirmations(
+        self, match_id: int, since: Optional[datetime] = None
+    ) -> None:
         """Draft completo: prazo para os 10 confirmarem, começo se já confirmaram, e bots."""
         from app.application.services.draft_confirmation_service import (
             DraftConfirmationService,
         )
 
+        spent = (_utcnow() - since).total_seconds() if since else 0
+        seconds_left = max(0, settings.DRAFT_CONFIRMATION_TIMEOUT_SECONDS - spent)
         await self._stop_task(self._active_timers, match_id)
         self._active_timers[match_id] = asyncio.create_task(
-            self._confirmation_deadline(match_id)
+            self._confirmation_deadline(match_id, seconds_left)
         )
         await DraftConfirmationService().transition_if_ready(match_id)
         await self._schedule_bot_confirmation(match_id)
 
-    async def _confirmation_deadline(self, match_id: int) -> None:
+    async def _confirmation_deadline(self, match_id: int, seconds_left: float) -> None:
         from app.application.services.draft_confirmation_service import (
             DraftConfirmationService,
         )
 
-        await asyncio.sleep(settings.DRAFT_CONFIRMATION_TIMEOUT_SECONDS)
+        await asyncio.sleep(seconds_left)
         try:
             await DraftConfirmationService().expire(match_id)
         except Exception:
@@ -598,15 +602,17 @@ class DraftService:
         self,
         match_id: int,
         timer_seconds: int,
-    ) -> None:
+    ) -> Optional[int]:
+        """Grava a abertura e devolve a versão; None se não há o que abrir."""
         async with AsyncSessionLocal() as session:
             persistence_service = DraftPersistenceService(session)
             # travada: quem reabre o app agora não tem a sessão nova apagada
             pick_ban_data = await persistence_service.get_pick_ban_data(
                 match_id, for_update=True
             )
-            if not pick_ban_data:
-                return
+            # abre uma vez só: quem chega depois (varredura x último aceite) não mexe
+            if not pick_ban_data or str(pick_ban_data.get("phase")).lower() != "match_found":
+                return None
 
             actions = pick_ban_data.get("actions") or []
             first_action = actions[0] if actions else {}
@@ -628,9 +634,7 @@ class DraftService:
             pick_ban_data["lastActionStartMs"] = int(time.time() * 1000)
 
             await persistence_service._update_pick_ban_data(match_id, pick_ban_data)
-            draft = await state_manager.get_draft_state(match_id)
-            if draft:
-                draft.version = pick_ban_data["version"]
+            return pick_ban_data["version"]
     
     async def process_ban(
         self,
@@ -1018,17 +1022,6 @@ class DraftService:
 
         await self._cancel_bot_action(match_id)
         await self._cancel_bot_confirmation(match_id)
-        recipients = await self._get_event_recipients(match_id)
-        
-        await event_bus.publish("draft.completed", {
-            "match_id": match_id,
-            "matchId": match_id,
-            "blue_picks": draft.blue_picks,
-            "red_picks": draft.red_picks,
-            "version": draft.version,
-            "actionIndex": draft.current_action_index,
-            "recipients": recipients,
-        })
         await self._await_confirmations(match_id)
 
     async def _activate_timer_task(self, match_id: int) -> None:
@@ -1150,12 +1143,6 @@ class DraftService:
             raise
         except Exception as e:
             logger.error(f"[Draft] Erro no timer task: {e}", exc_info=True)
-            await event_bus.publish("draft.error", {
-                "match_id": match_id,
-                "matchId": match_id,
-                "error": str(e),
-                "recipients": await self._get_event_recipients(match_id),
-            })
 
     async def _stop_task(self, tasks: dict[int, asyncio.Task], match_id: int) -> None:
         """Tira e cancela a task, menos quando é ela mesma que está agindo."""

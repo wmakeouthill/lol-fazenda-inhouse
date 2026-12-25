@@ -19,7 +19,6 @@ export class ElectronEventsService {
   // === MATCH EVENTS (SIGNALS) ===
   public matchFound: WritableSignal<any> = signal(null);
   public draftStarted: WritableSignal<any> = signal(null);
-  public gameInProgress: WritableSignal<any> = signal(null);
   public matchCancelled: WritableSignal<any> = signal(null);
   public draftCancelled: WritableSignal<any> = signal(null);
   public gameCancelled: WritableSignal<any> = signal(null);
@@ -32,8 +31,6 @@ export class ElectronEventsService {
   public draftTimer: WritableSignal<any> = signal(null);
   public draftUpdate: WritableSignal<any> = signal(null);
   public draftUpdated: WritableSignal<any> = signal(null);
-  public pickChampion: WritableSignal<any> = signal(null);
-  public banChampion: WritableSignal<any> = signal(null);
   public draftConfirmed: WritableSignal<any> = signal(null);
   public draftConfirmationUpdate: WritableSignal<any> = signal(null);
 
@@ -52,7 +49,6 @@ export class ElectronEventsService {
   public spectatorUnmuted: WritableSignal<any> = signal(null);
 
   // === QUEUE EVENTS (SIGNALS) ===
-  public queueStatus: WritableSignal<any> = signal(null);
   public queueUpdate: WritableSignal<any> = signal(null);
 
   // === CONNECTION EVENTS (SIGNALS) ===
@@ -64,7 +60,6 @@ export class ElectronEventsService {
   // ✅ COMPATIBILIDADE: Observables para código legado (gerados automaticamente dos signals)
   public readonly matchFound$: Observable<any> = toObservable(this.matchFound);
   public readonly draftStarted$: Observable<any> = toObservable(this.draftStarted);
-  public readonly gameInProgress$: Observable<any> = toObservable(this.gameInProgress);
   public readonly matchCancelled$: Observable<any> = toObservable(this.matchCancelled);
   public readonly draftCancelled$: Observable<any> = toObservable(this.draftCancelled);
   public readonly gameCancelled$: Observable<any> = toObservable(this.gameCancelled);
@@ -73,8 +68,6 @@ export class ElectronEventsService {
   public readonly draftTimer$: Observable<any> = toObservable(this.draftTimer);
   public readonly draftUpdate$: Observable<any> = toObservable(this.draftUpdate);
   public readonly draftUpdated$: Observable<any> = toObservable(this.draftUpdated);
-  public readonly pickChampion$: Observable<any> = toObservable(this.pickChampion);
-  public readonly banChampion$: Observable<any> = toObservable(this.banChampion);
   public readonly draftConfirmed$: Observable<any> = toObservable(this.draftConfirmed);
   public readonly draftConfirmationUpdate$: Observable<any> = toObservable(this.draftConfirmationUpdate);
   public readonly gameStarted$: Observable<any> = toObservable(this.gameStarted);
@@ -87,7 +80,6 @@ export class ElectronEventsService {
   public readonly matchVoteUpdate$: Observable<any> = toObservable(this.matchVoteUpdate);
   public readonly spectatorMuted$: Observable<any> = toObservable(this.spectatorMuted);
   public readonly spectatorUnmuted$: Observable<any> = toObservable(this.spectatorUnmuted);
-  public readonly queueStatus$: Observable<any> = toObservable(this.queueStatus);
   public readonly queueUpdate$: Observable<any> = toObservable(this.queueUpdate);
   public readonly backendConnection$: Observable<any> = toObservable(this.backendConnection);
   public readonly playerSessionUpdate$: Observable<any> = toObservable(this.playerSessionUpdate);
@@ -117,17 +109,6 @@ export class ElectronEventsService {
           this.matchFound.set({ ...data });
         });
 
-        // ✅ DRAFT_STARTING: Draft iniciando (evento do backend)
-        globalThis.window.electronAPI.onDraftStarting((event: any, data: any) => {
-          console.log('🎯 [ElectronEvents] draft-starting recebido:', data);
-          console.log('🎯 [ElectronEvents] MatchId:', data.matchId);
-          console.log('🎯 [ElectronEvents] Teams:', data.teams);
-          console.log('🎯 [ElectronEvents] Team1:', data.team1);
-          console.log('🎯 [ElectronEvents] Team2:', data.team2);
-          // ✅ SIGNALS FIX: Criar nova referência para evitar mutação
-          this.draftStarted.set({ ...data });
-        });
-
         // ✅ DRAFT_STARTED: Draft iniciado - ir para tela de draft
         globalThis.window.electronAPI.onDraftStarted((event: any, data: any) => {
           console.log('🎯 [ElectronEvents] draft-started recebido:', data);
@@ -137,13 +118,6 @@ export class ElectronEventsService {
           console.log('🎯 [ElectronEvents] Team2:', data.team2);
           // ✅ SIGNALS FIX: Criar nova referência para evitar mutação
           this.draftStarted.set({ ...data });
-        });
-
-        // ✅ GAME_IN_PROGRESS: Partida em andamento - ir para tela de jogo
-        globalThis.window.electronAPI.onGameInProgress((event: any, data: any) => {
-          console.log('🎯 [ElectronEvents] game-in-progress recebido:', data);
-          // ✅ SIGNALS FIX: Criar nova referência para evitar mutação
-          this.gameInProgress.set({ ...data });
         });
 
         // ✅ MATCH_CANCELLED: Partida cancelada - voltar para fila
@@ -198,18 +172,6 @@ export class ElectronEventsService {
           console.log('🎯 [ElectronEvents] draft-updated recebido:', data);
           // ✅ SIGNALS FIX: Criar nova referência para evitar mutação
           this.draftUpdated.set({ ...data });
-        });
-
-        globalThis.window.electronAPI.onPickChampion((event: any, data: any) => {
-          console.log('🎯 [ElectronEvents] pick-champion recebido:', data);
-          // ✅ SIGNALS FIX: Criar nova referência para evitar mutação
-          this.pickChampion.set({ ...data });
-        });
-
-        globalThis.window.electronAPI.onBanChampion((event: any, data: any) => {
-          console.log('🎯 [ElectronEvents] ban-champion recebido:', data);
-          // ✅ SIGNALS FIX: Criar nova referência para evitar mutação
-          this.banChampion.set({ ...data });
         });
 
         globalThis.window.electronAPI.onDraftConfirmed((event: any, data: any) => {
@@ -283,13 +245,6 @@ export class ElectronEventsService {
           this.spectatorUnmuted.set({ ...data });
         });
 
-        // ✅ QUEUE EVENTS
-        globalThis.window.electronAPI.onQueueStatus((event: any, data: any) => {
-          console.log('🎯 [ElectronEvents] queue-status recebido:', data);
-          // ✅ SIGNALS FIX: Criar nova referência para evitar mutação
-          this.queueStatus.set({ ...data });
-        });
-
         globalThis.window.electronAPI.onQueueUpdate((event: any, data: any) => {
           console.log('🎯 [ElectronEvents] queue-update recebido:', data);
           // ✅ SIGNALS FIX: Criar nova referência para evitar mutação
@@ -349,7 +304,6 @@ export class ElectronEventsService {
   public clearEvents() {
     this.matchFound.set(null);
     this.draftStarted.set(null);
-    this.gameInProgress.set(null);
     this.gameStarted.set(null);
     this.matchLinked.set(null);
     this.gameEnded.set(null);
@@ -373,14 +327,6 @@ export class ElectronEventsService {
    */
   public getLastDraftStarted(): any {
     return this.draftStarted();
-  }
-
-  /**
-   * ✅ Obter último evento de game_in_progress
-   * ✅ MODERNIZADO: Usar signal() ao invés de Subject.value
-   */
-  public getLastGameInProgress(): any {
-    return this.gameInProgress();
   }
 
   /**

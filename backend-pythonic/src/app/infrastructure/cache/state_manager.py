@@ -15,7 +15,6 @@ from app.domain.names import stored_name
 from app.domain.session_identity import same_installation
 from app.domain.enums.draft_action_type import DraftPhase, TeamSide
 from app.domain.enums.lane import Lane
-from app.infrastructure.cache.concurrency import DistributedLock, event_bus
 
 
 def _utcnow() -> datetime:
@@ -203,12 +202,6 @@ class StateManager:
                 fill=fill,
             )
             
-            # Notifica via event bus
-            await event_bus.publish_nowait("queue.player_joined", {
-                "summoner_name": summoner_name,
-                "queue_size": self._queue.count,
-            })
-            
             return True
     
     async def remove_from_queue(self, summoner_name: str) -> bool:
@@ -218,11 +211,6 @@ class StateManager:
                 return False
             
             del self._queue.players[summoner_name]
-            
-            await event_bus.publish_nowait("queue.player_left", {
-                "summoner_name": summoner_name,
-                "queue_size": self._queue.count,
-            })
             
             return True
     
@@ -262,11 +250,6 @@ class StateManager:
             self._queue.last_pop_time = _utcnow()
             self._queue.is_popping = False
             
-            await event_bus.publish_nowait("queue.popped", {
-                "players": player_list,
-                "remaining": self._queue.count,
-            })
-            
             return player_list
     
     async def clear_queue(self) -> int:
@@ -304,12 +287,6 @@ class StateManager:
             )
             self._acceptances[match_id] = state
             
-            await event_bus.publish_nowait("acceptance.created", {
-                "match_id": match_id,
-                "players": player_names,
-                "customSessionIds": list((player_session_ids or {}).values()),
-            })
-            
             return state
     
     async def accept_match(
@@ -325,12 +302,6 @@ class StateManager:
             
             state.players[summoner_name] = True
             
-            await event_bus.publish_nowait("acceptance.player_accepted", {
-                "match_id": match_id,
-                "summoner_name": summoner_name,
-                "all_accepted": state.all_accepted,
-            })
-            
             return state
     
     async def decline_match(
@@ -345,11 +316,6 @@ class StateManager:
                 return None
             
             state.players[summoner_name] = False
-            
-            await event_bus.publish_nowait("acceptance.player_declined", {
-                "match_id": match_id,
-                "summoner_name": summoner_name,
-            })
             
             return state
     
@@ -406,10 +372,6 @@ class StateManager:
                 )
             
             self._drafts[match_id] = state
-            
-            await event_bus.publish_nowait("draft.created", {
-                "match_id": match_id,
-            })
             
             return state
     

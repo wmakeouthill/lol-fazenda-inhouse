@@ -472,7 +472,6 @@ function sendToRenderer(channel, payload, logMessage) {
 
 const CRITICAL_RENDERER_ACK_BY_CHANNEL = {
   "match-found": "match_found_acknowledged",
-  "draft-starting": "draft_acknowledged",
   "draft-started": "draft_acknowledged",
   "game-started": "game_acknowledged",
 };
@@ -885,23 +884,15 @@ ipcMain.handle("discord:auto-link", async () => {
 // ✅ Fase 7: Mapeamento de eventos gRPC → handlers (usado pelo stream)
 const GRPC_EVENT_MAPPING = {
   "queue.queue_update": "queue_update",
-  "queue.player_joined": "player_joined_queue",
-  "queue.player_left": "player_left_queue",
-  "match.match_found": "match_found",
   "match.found": "match_found",
   "match.acceptance_progress": "acceptance_progress",
   "match.acceptance_timer": "acceptance_timer",
-  "match.timer": "acceptance_timer",
-  "match.player_accepted": "player_accepted",
-  "match.player_declined": "player_declined",
   "match.cancelled": "match_cancelled",
   match_linked: "match_linked",
   "draft.draft_started": "draft_started",
   "draft.draft_action": "draft_updated",
   "draft.draft_completed": "draft_updated",
   "draft.timer": "draft_timer",
-  "draft.pick": "pick_champion",
-  "draft.ban": "ban_champion",
   "draft.confirmation_update": "draft_confirmation_update",
   "draft.confirmed": "draft_confirmed",
   "draft.cancelled": "draft_cancelled",
@@ -961,7 +952,7 @@ function dispatchGrpcGatewayEvent(event) {
       // com prazo: uma chamada presa ao LoL não pode segurar o resto da fila
       let timer;
       const giveUp = new Promise((resolve) => (timer = setTimeout(resolve, 5000)));
-      const handled = handler ? handler(json) : sendToRenderer("gateway:event", json, null);
+      const handled = handler?.(json); // sem tratador, o evento não interessa ao app
       return Promise.race([handled, giveUp]).finally(() => clearTimeout(timer));
     })
     .catch((error) => safeLog("[electron] Falha ao tratar evento:", mappedType, error));
@@ -1602,38 +1593,6 @@ function handleSessionMigrationFailedMessage(json) {
   safeLog(`❌ [Electron] Falha na migração de sessão: ${json.error}`);
 }
 
-function handleActiveSessionsListMessage(json) {
-  safeLog("📋 [Player-Sessions] ===== LISTA DE SESSÕES ATIVAS =====");
-  safeLog("📋 [Player-Sessions] Total de sessões:", json.totalSessions);
-  safeLog("📋 [Player-Sessions] Sessões identificadas:", json.identifiedSessions);
-  safeLog("📋 [Player-Sessions] Sessões locais:", json.localSessions);
-
-  if (json.sessions && json.sessions.length > 0) {
-    safeLog("📋 [Player-Sessions] === DETALHES DAS SESSÕES ===");
-    json.sessions.forEach((session, index) => {
-      safeLog(`📋 [Player-Sessions] Sessão ${index + 1}:`);
-      safeLog(`📋 [Player-Sessions]   - Session ID: ${session.sessionId}`);
-      safeLog(
-        `📋 [Player-Sessions]   - Summoner: ${session.summonerName || "N/A"}`
-      );
-      safeLog(`📋 [Player-Sessions]   - PUUID: ${session.puuid || "N/A"}`);
-      safeLog(
-        `📋 [Player-Sessions]   - Conectado em: ${session.connectedAt || "N/A"}`
-      );
-      safeLog(
-        `📋 [Player-Sessions]   - Última atividade: ${session.lastActivity || "N/A"}`
-      );
-      safeLog(`📋 [Player-Sessions]   - IP: ${session.ip || "N/A"}`);
-      safeLog(
-        `📋 [Player-Sessions]   - User Agent: ${session.userAgent || "N/A"}`
-      );
-    });
-  } else {
-    safeLog("📋 [Player-Sessions] Nenhuma sessão identificada encontrada");
-  }
-  safeLog("📋 [Player-Sessions] ===================================");
-}
-
 function handlePlayerSessionLogsEnabledMessage(json) {
   safeLog(
     "✅ [Player-Sessions] [UNIFIED-LOGS] Logs [Player-Sessions] habilitados com sucesso!"
@@ -1661,14 +1620,6 @@ async function handleDraftStartedMessage(json) {
     "🎮 [ELECTRON MAIN] draft_started recebido no wsClient.on('message') - chamando handleDraftStartedEvent"
   );
   await handleDraftStartedEvent(json);
-}
-
-function handleQueueStatusMessage(json) {
-  safeLog("📊 [Queue] queue_status recebido:", json);
-  if (mainWindow && mainWindow.webContents) {
-    mainWindow.webContents.send("queue-status", json);
-    safeLog("✅ [Queue] queue_status enviado para frontend via IPC");
-  }
 }
 
 function handleQueueUpdateMessage(json) {
@@ -1754,27 +1705,12 @@ function handleLcuSummonerUpdatedMessage(json) {
   }
 }
 
-function handleSessionSyncStatusMessage(json) {
-  handleSessionSyncStatus(json);
-}
-
-function handleSessionSyncConfirmedMessage(json) {
-  safeLog("✅ [Session Sync] Backend confirmou sincronização:", json.data);
-}
-
-function handleDeprecatedQueueEntryRequestMessage() {
-  safeLog(
-    "⚠️ [Player-Sessions] [ELECTRON] Evento DEPRECIADO: queue_entry_request - IGNORANDO"
-  );
-}
-
 const WEB_SOCKET_HANDLERS = new Map([
   ["lcu_request", handleLcuRequestMessage],
   ["confirm_identity", (json) => handleConfirmIdentityMessage(json, false)],
   ["confirm_identity_critical", (json) => handleConfirmIdentityMessage(json, true)],
   ["session_migrated", handleSessionMigratedMessage],
   ["session_migration_failed", handleSessionMigrationFailedMessage],
-  ["active_sessions_list", handleActiveSessionsListMessage],
   ["player_session_log", (json) => displayUnifiedLog(json)],
   ["player_session_logs_enabled", handlePlayerSessionLogsEnabledMessage],
   ["player_session_logs_error", handlePlayerSessionLogsErrorMessage],
@@ -1783,18 +1719,11 @@ const WEB_SOCKET_HANDLERS = new Map([
   ["request_identity_verification", handleIgnoredIdentityEvent],
   ["match_found", handleMatchFoundEvent],
   ["draft_started", handleDraftStartedMessage],
-  ["draft_starting", handleDraftStartedEvent],
-  ["game_in_progress", handleGameInProgressEvent],
   ["match_cancelled", handleMatchCancelledEvent],
   ["acceptance_timer", handleAcceptanceTimerEvent],
   ["acceptance_progress", handleAcceptanceProgressEvent],
-  ["reconnect_check", handleReconnectCheckEvent],
-  ["restore_active_match", handleRestoreActiveMatchEvent],
   ["draft_timer", handleDraftTimerEventV2],
-  ["draft_update", handleDraftUpdateEvent],
   ["draft_updated", handleDraftUpdatedEvent],
-  ["pick_champion", handlePickChampionEvent],
-  ["ban_champion", handleBanChampionEvent],
   ["draft_confirmed", handleDraftConfirmedEvent],
   ["draft_confirmation_update", handleDraftConfirmationUpdateEvent],
   ["game_started", handleGameStartedEvent],
@@ -1809,7 +1738,6 @@ const WEB_SOCKET_HANDLERS = new Map([
   ["spectator_unmuted", handleSpectatorUnmutedEvent],
   ["draft_cancelled", handleDraftCancelledEvent],
   ["game_cancelled", handleGameCancelledEvent],
-  ["queue_status", handleQueueStatusMessage],
   ["queue_update", handleQueueUpdateMessage],
   ["backend_connection_success", handleBackendConnectionSuccessMessage],
   ["player_session_updated", handlePlayerSessionUpdatedMessage],
@@ -1817,9 +1745,6 @@ const WEB_SOCKET_HANDLERS = new Map([
   ["lcu_connected", handleLcuConnectedMessage],
   ["lcu_disconnected", handleLcuDisconnectedMessage],
   ["lcu_summoner_updated", handleLcuSummonerUpdatedMessage],
-  ["session_sync_status", handleSessionSyncStatusMessage],
-  ["session_sync_confirmed", handleSessionSyncConfirmedMessage],
-  ["queue_entry_request", handleDeprecatedQueueEntryRequestMessage],
 ]);
 
 // shared ws client reference and last identify from renderer
@@ -1968,7 +1893,7 @@ async function isMatchFoundForThisPlayer(json, currentSummoner) {
   );
 }
 
-// ✅ NOVO: Verificar se draft_starting é para este jogador (estrutura específica)
+// ✅ NOVO: Verificar se draft_started é para este jogador (estrutura específica)
 async function isDraftForThisPlayer(json, currentSummoner) {
   if (!currentSummoner) {
     safeLog("⚠️ [draft-started] Summoner atual não disponível");
@@ -2081,14 +2006,11 @@ async function handleDraftStartedEvent(json) {
       // ✅ CORREÇÃO CRÍTICA: Converter teams.blue/teams.red para team1/team2
       const frontendData = normalizeDraftFrontendData(draftData);
 
-      // ✅ CORREÇÃO: Detectar tipo de evento e enviar o correto
-      const eventType =
-        json.type === "draft_starting" ? "draft-starting" : "draft-started";
       // ✅ CORREÇÃO: Enviar draftData completo (já com matchId)
       sendCriticalEventToRenderer(
-        eventType,
+        "draft-started",
         frontendData,
-        `🎮 [draft-started] ✅ ${eventType} enviado para o frontend via IPC`
+        "🎮 [draft-started] ✅ draft-started enviado para o frontend via IPC"
       );
       safeLog(
         `🎮 [draft-started] FrontendData keys: ${Object.keys(frontendData).join(
@@ -2273,50 +2195,6 @@ async function isSpectatorEventForThisPlayer(json, currentSummoner) {
   return false;
 }
 
-// ✅ NOVO: Handler para game_in_progress
-async function handleGameInProgressEvent(json) {
-  try {
-    safeLog(
-      "🏁 [game-in-progress] ===== GAME_IN_PROGRESS RECEBIDO NO ELECTRON ====="
-    );
-    safeLog("🏁 [game-in-progress] MatchId:", json.data?.matchId);
-    safeLog("🏁 [game-in-progress] Timestamp:", json.timestamp);
-
-    const currentSummoner = await getCurrentSummonerFromLCU();
-    safeLog(
-      "🏁 [game-in-progress] Current summoner:",
-      currentSummoner || "UNKNOWN"
-    );
-
-    // ✅ CORREÇÃO: Usar função específica para game_in_progress
-    const isForThisPlayer = await isGameInProgressForThisPlayer(
-      json,
-      currentSummoner
-    );
-
-    if (!isForThisPlayer) {
-      safeLog(
-        "🏁 [game-in-progress] ❌ Game_in_progress NÃO é para este jogador - ignorando"
-      );
-      return;
-    }
-
-    safeLog("🏁 [game-in-progress] ✅ Game_in_progress É para este jogador!");
-    safeLog(
-      "🏁 [game-in-progress] ================================================"
-    );
-
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.send("game-in-progress", json);
-      safeLog(
-        "🏁 [game-in-progress] ✅ Game_in_progress enviado para o frontend via IPC"
-      );
-    }
-  } catch (error) {
-    safeLog("❌ [game-in-progress] Erro ao processar game_in_progress:", error);
-  }
-}
-
 async function handleAcceptanceTimerEvent(json) {
   try {
     safeLog(
@@ -2451,171 +2329,6 @@ async function handleAcceptanceProgressEvent(json) {
   } catch (error) {
     safeLog(
       "❌ [acceptance-progress] Erro ao processar acceptance_progress:",
-      error
-    );
-  }
-}
-
-// ✅ NOVO: Handler para reconnect_check
-async function handleReconnectCheckEvent(json) {
-  try {
-    safeLog(
-      "🔄 [reconnect-check] ===== RECONNECT_CHECK RECEBIDO NO ELECTRON ====="
-    );
-    safeLog("🔄 [reconnect-check] Timestamp:", json.timestamp);
-    safeLog("🔄 [reconnect-check] Reason:", json.reason);
-
-    const currentSummoner = await getCurrentSummonerFromLCU();
-    safeLog(
-      "🔄 [reconnect-check] Current summoner:",
-      currentSummoner || "UNKNOWN"
-    );
-
-    if (!currentSummoner) {
-      safeLog(
-        "🔄 [reconnect-check] ❌ Current summoner não disponível - ignorando"
-      );
-      return;
-    }
-
-    // ✅ Verificar se tem partida ativa chamando o endpoint my-active-match
-    try {
-      const backendBase = await pickBackendUrl();
-      const response = await fetch(
-        `${backendBase}api/queue/my-active-match?summonerName=${encodeURIComponent(
-          currentSummoner
-        )}`,
-        {
-          method: "GET",
-          headers: {
-            "User-Agent": "LoL-Matchmaking-Electron/1.0.0",
-            "X-Summoner-Name": encodeNameHeader(currentSummoner),
-            ...(lastKnownCustomSessionId
-              ? { "X-Custom-Session-Id": lastKnownCustomSessionId }
-              : {}),
-            ...(process.env.BACKEND_GATEWAY_TOKEN
-              ? { Authorization: "Bearer " + process.env.BACKEND_GATEWAY_TOKEN }
-              : {}),
-          },
-        }
-      );
-
-      let hasActiveMatch = false;
-      let matchData = null;
-
-      if (response.ok) {
-        const data = await response.json();
-        if (data && data.success !== false) {
-          hasActiveMatch = true;
-          matchData = data;
-          safeLog(
-            "🔄 [reconnect-check] ✅ Partida ativa encontrada:",
-            data.matchId,
-            data.status
-          );
-        }
-      } else if (response.status === 404) {
-        safeLog("🔄 [reconnect-check] ✅ Nenhuma partida ativa (404)");
-      } else {
-        safeLog(
-          "🔄 [reconnect-check] ⚠️ Erro ao verificar partida ativa:",
-          response.status,
-          response.statusText
-        );
-      }
-
-      // Fase 7: reconnect_check_response não tem RPC gRPC dedicado
-      safeLog(
-        "🔄 [reconnect-check] gRPC-only: resposta reconnect_check não enviada (sem RPC)"
-      );
-    } catch (error) {
-      safeLog(
-        "❌ [reconnect-check] Erro ao verificar partida ativa:",
-        error.message
-      );
-    }
-
-    safeLog(
-      "🔄 [reconnect-check] ================================================"
-    );
-  } catch (error) {
-    safeLog("❌ [reconnect-check] Erro ao processar reconnect_check:", error);
-  }
-}
-
-// ✅ NOVO: Handler para restore_active_match
-async function handleRestoreActiveMatchEvent(json) {
-  try {
-    safeLog(
-      "🔄 [restore-active-match] ===== RESTORE_ACTIVE_MATCH RECEBIDO NO ELECTRON ====="
-    );
-    safeLog("🔄 [restore-active-match] MatchId:", json.matchId);
-    safeLog("🔄 [restore-active-match] Status:", json.status);
-    safeLog("🔄 [restore-active-match] SummonerName:", json.summonerName);
-
-    const currentSummoner = await getCurrentSummonerFromLCU();
-    safeLog(
-      "🔄 [restore-active-match] Current summoner:",
-      currentSummoner || "UNKNOWN"
-    );
-
-    if (!currentSummoner) {
-      safeLog(
-        "🔄 [restore-active-match] ❌ Current summoner não disponível - ignorando"
-      );
-      return;
-    }
-
-    // ✅ Verificar se é para este jogador
-    if (currentSummoner.toLowerCase() !== json.summonerName.toLowerCase()) {
-      safeLog(
-        "🔄 [restore-active-match] ❌ Não é para este jogador - ignorando"
-      );
-      return;
-    }
-
-    safeLog(
-      "🔄 [restore-active-match] ✅ Restaurando estado da partida para este jogador!"
-    );
-
-    // ✅ Enviar evento para o frontend baseado no status da partida
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      if (json.status === "found") {
-        // Partida encontrada - mostrar modal de aceitação
-        mainWindow.webContents.send("match-found", json.matchData);
-        safeLog(
-          "🔄 [restore-active-match] ✅ Modal match_found enviado para o frontend"
-        );
-      } else if (json.status === "draft") {
-        // Draft ativo - mostrar tela de draft
-        mainWindow.webContents.send("draft-started", json.matchData);
-        safeLog(
-          "🔄 [restore-active-match] ✅ Tela de draft enviada para o frontend"
-        );
-      } else if (json.status === "in_progress") {
-        // Jogo em progresso - mostrar modal de game in progress
-        mainWindow.webContents.send("game-in-progress", json.matchData);
-        safeLog(
-          "🔄 [restore-active-match] ✅ Modal game_in_progress enviado para o frontend"
-        );
-      } else {
-        safeLog(
-          "🔄 [restore-active-match] ⚠️ Status desconhecido:",
-          json.status
-        );
-      }
-    } else {
-      safeLog(
-        "🔄 [restore-active-match] ❌ MainWindow não disponível - não foi possível restaurar estado"
-      );
-    }
-
-    safeLog(
-      "🔄 [restore-active-match] ================================================"
-    );
-  } catch (error) {
-    safeLog(
-      "❌ [restore-active-match] Erro ao processar restore_active_match:",
       error
     );
   }
@@ -2853,86 +2566,6 @@ async function handleDraftUpdatedEvent(json) {
     }
   } catch (error) {
     safeLog("❌ [draft-updated] Erro ao processar draft_updated:", error);
-  }
-}
-
-async function handlePickChampionEvent(json) {
-  try {
-    safeLog(
-      "⚔️ [pick-champion] ===== PICK_CHAMPION RECEBIDO NO ELECTRON ====="
-    );
-    safeLog("⚔️ [pick-champion] MatchId:", json.matchId);
-    safeLog("⚔️ [pick-champion] ChampionId:", json.championId);
-    safeLog("⚔️ [pick-champion] Player:", json.player);
-
-    const currentSummoner = await getCurrentSummonerFromLCU();
-    safeLog(
-      "⚔️ [pick-champion] Current summoner:",
-      currentSummoner || "UNKNOWN"
-    );
-
-    // ✅ CORREÇÃO: Usar função específica para draft
-    const isForThisPlayer = await isDraftForThisPlayer(json, currentSummoner);
-
-    if (!isForThisPlayer) {
-      safeLog(
-        "⚔️ [pick-champion] ❌ Pick_champion NÃO é para este jogador - ignorando"
-      );
-      return;
-    }
-
-    safeLog("⚔️ [pick-champion] ✅ Pick_champion É para este jogador!");
-    safeLog(
-      "⚔️ [pick-champion] ================================================"
-    );
-
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.send("pick-champion", json);
-      safeLog(
-        "⚔️ [pick-champion] ✅ Pick_champion enviado para o frontend via IPC"
-      );
-    }
-  } catch (error) {
-    safeLog("❌ [pick-champion] Erro ao processar pick_champion:", error);
-  }
-}
-
-async function handleBanChampionEvent(json) {
-  try {
-    safeLog("🚫 [ban-champion] ===== BAN_CHAMPION RECEBIDO NO ELECTRON =====");
-    safeLog("🚫 [ban-champion] MatchId:", json.matchId);
-    safeLog("🚫 [ban-champion] ChampionId:", json.championId);
-    safeLog("🚫 [ban-champion] Player:", json.player);
-
-    const currentSummoner = await getCurrentSummonerFromLCU();
-    safeLog(
-      "🚫 [ban-champion] Current summoner:",
-      currentSummoner || "UNKNOWN"
-    );
-
-    // ✅ CORREÇÃO: Usar função específica para draft
-    const isForThisPlayer = await isDraftForThisPlayer(json, currentSummoner);
-
-    if (!isForThisPlayer) {
-      safeLog(
-        "🚫 [ban-champion] ❌ Ban_champion NÃO é para este jogador - ignorando"
-      );
-      return;
-    }
-
-    safeLog("🚫 [ban-champion] ✅ Ban_champion É para este jogador!");
-    safeLog(
-      "🚫 [ban-champion] ================================================"
-    );
-
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.send("ban-champion", json);
-      safeLog(
-        "🚫 [ban-champion] ✅ Ban_champion enviado para o frontend via IPC"
-      );
-    }
-  } catch (error) {
-    safeLog("❌ [ban-champion] Erro ao processar ban_champion:", error);
   }
 }
 
@@ -4002,45 +3635,6 @@ async function saveLoginOnBackend(fullName, summoner) {
   }
 }
 
-// ✅ NOVO: Monitor de sincronização de sessão com backend (a cada 60s)
-
-// ✅ NOVO: Handler para resposta de session_sync_status
-function handleSessionSyncStatus(data) {
-  try {
-    const {
-      isSynced,
-      issues,
-      actualCustomSessionId,
-      actualSummonerName,
-    } = data;
-
-    if (isSynced) {
-      safeLog("✅ [Session Sync] Sessão sincronizada com backend");
-    } else {
-      safeLog(
-        "⚠️ [Session Sync] Sessão DESSINCRONIZADA com backend! Issues:",
-        issues
-      );
-      safeLog(
-        `   Expected: customSID=${lastKnownCustomSessionId}, summoner=${lastKnownSummoner}`
-      );
-      safeLog(
-        `   Actual: customSID=${actualCustomSessionId}, summoner=${actualSummonerName}`
-      );
-
-      // ✅ REIDENTIFICAÇÃO PROATIVA: Dessincronização detectada
-      safeLog(
-        "🔄 [PROACTIVE-REIDENTIFY] Motivo: Dessincronização detectada (session_sync_status mismatch)"
-      );
-      const lockfileInfo = readLockfileInfo();
-      if (lockfileInfo) {
-        identifyPlayerToBackend(lockfileInfo);
-      }
-    }
-  } catch (error) {
-    safeLog("❌ [Session Sync] Erro ao processar session_sync_status:", error);
-  }
-}
 
 // ✅ NOVO: Heartbeat periódico com dados atualizados (a cada 30s)
 

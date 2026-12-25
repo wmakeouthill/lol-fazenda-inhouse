@@ -8,7 +8,6 @@ declare global {
   interface Window {
     electronAPI: {
       // === CORE ELECTRON API ===
-      openExternal: (url: string) => Promise<void>;
       getVersion: () => string;
       getBackendApiUrl: () => string;
       isElectron: () => boolean;
@@ -18,9 +17,7 @@ declare global {
 
       // === EVENT LISTENERS ===
       onMatchFound: (callback: (event: any, data: any) => void) => void;
-      onDraftStarting: (callback: (event: any, data: any) => void) => void;
       onDraftStarted: (callback: (event: any, data: any) => void) => void;
-      onGameInProgress: (callback: (event: any, data: any) => void) => void;
       onMatchCancelled: (callback: (event: any, data: any) => void) => void;
       onAcceptanceTimer: (callback: (event: any, data: any) => void) => void;
       onAcceptanceProgress: (callback: (event: any, data: any) => void) => void;
@@ -29,8 +26,6 @@ declare global {
       onDraftTimer: (callback: (event: any, data: any) => void) => void;
       onDraftUpdate: (callback: (event: any, data: any) => void) => void;
       onDraftUpdated: (callback: (event: any, data: any) => void) => void;
-      onPickChampion: (callback: (event: any, data: any) => void) => void;
-      onBanChampion: (callback: (event: any, data: any) => void) => void;
       onDraftConfirmed: (callback: (event: any, data: any) => void) => void;
       onDraftConfirmationUpdate: (callback: (event: any, data: any) => void) => void;
 
@@ -54,7 +49,6 @@ declare global {
       onGameCancelled: (callback: (event: any, data: any) => void) => void;
 
       // === QUEUE EVENTS ===
-      onQueueStatus: (callback: (event: any, data: any) => void) => void;
       onQueueUpdate: (callback: (event: any, data: any) => void) => void;
 
       // === CONNECTION EVENTS ===

@@ -672,22 +672,6 @@ export class QueueComponent implements OnInit, OnDestroy {
     return this.profileIconService.getProfileIconUrl(identifier);
   }
 
-  private fetchProfileIconForCurrentPlayer(): void {
-    const currentPlayerValue = this.currentPlayer();
-    if (currentPlayerValue?.displayName) {
-      const identifier = currentPlayerValue.displayName;
-      this.profileIconService.getOrFetchProfileIcon(identifier).subscribe({
-        next: (iconId) => {
-          if (iconId) {
-            console.log(`[Queue] Ícone ${iconId} para ${identifier} carregado/buscado.`);
-            this.cdr.detectChanges(); // Forçar atualização
-          }
-        },
-        error: (err) => console.error(`[Queue] Erro ao buscar ícone para ${identifier}`, err)
-      });
-    }
-  }
-
   onProfileIconError(event: Event): void {
     const target = event.target as HTMLImageElement;
     if (target) {
