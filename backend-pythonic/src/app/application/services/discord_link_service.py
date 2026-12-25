@@ -72,3 +72,20 @@ async def save_link(
         return "updated", full_name
     await repo.add(link)
     return "created", full_name
+
+
+async def team_discord_ids(
+    repo: DiscordLolLinkRepository, match
+) -> tuple[list[str], list[str], list[str]]:
+    """Os Discords confirmados de cada time (azul, vermelho) e quem não tem vínculo."""
+    blue: list[str] = []
+    red: list[str] = []
+    missing: list[str] = []
+    for ids, players in ((blue, match.team1_players), (red, match.team2_players)):
+        for name in players:
+            link = await repo.get_by_summoner_name(name)
+            if link:
+                ids.append(str(link.discord_id))
+            else:
+                missing.append(name)
+    return blue, red, missing

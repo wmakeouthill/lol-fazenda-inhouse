@@ -9,6 +9,8 @@ export class DiscordIntegrationService {
   private isBackendConnected = false;
   /** Nome do bot como o servidor informa; vazio até ele dizer. */
   botName = '';
+  /** O que o Discord está recusando ao bot, na frase do servidor (E243). */
+  problem = '';
   private discordUsersOnline: any[] = [];
   private currentDiscordUser: any = null;
   private isInDiscordChannel = false;
@@ -196,6 +198,7 @@ export class DiscordIntegrationService {
           console.log(`🎮 [DiscordService #${this.instanceId}] Status do Discord recebido via backend:`, status);
           this.isBackendConnected = status.isConnected || false;
           this.botName = status.username ?? '';
+          this.problem = status.problem ?? '';
           this.connectionSubject.next(this.isBackendConnected);
 
           // Solicitar usuários também

@@ -25,6 +25,7 @@ from app.infrastructure.external import (
 )
 from app.infrastructure.external.discord_setup import load_discord_setup
 from app.interfaces.discord import runtime
+from app.interfaces.discord.event_bridge import move_to_match_channels
 from app.interfaces.api.v1.dependencies.services import (
     get_discord_config_repository,
     get_discord_link_repository,
@@ -204,7 +205,7 @@ async def get_discord_bot_status(
     service = runtime.current()
     if service.is_connected:
         info = await service.get_bot_info()
-        return {"is_connected": True, "isConnected": True, **info}
+        return {"is_connected": True, "isConnected": True, **info, "problem": service.problem}
     return {"is_connected": False, "isConnected": False, "status": service.status.value}
 
 
@@ -491,7 +492,7 @@ async def move_players_to_team_channels(
     link_repo: SQLAlchemyDiscordLolLinkRepository = Depends(get_discord_link_repository),
     match_service: MatchService = Depends(get_match_service),
 ):
-    """Move jogadores para canais de voz dos times."""
+    """Move os jogadores para os canais de voz da partida."""
     guild_id = await _resolve_guild_id(config_repo)
     if not guild_id:
         raise HTTPException(
@@ -500,39 +501,12 @@ async def move_players_to_team_channels(
         )
 
     match = await match_service.get_by_id(match_id)
-
-    blue_ids: list[str] = []
-    red_ids: list[str] = []
-    missing: list[str] = []
-
-    for summoner_name in match.team1_players:
-        link = await link_repo.get_by_summoner_name(summoner_name)
-        if link and cast(bool, link.active):
-            blue_ids.append(cast(str, link.discord_id))
-        else:
-            missing.append(summoner_name)
-
-    for summoner_name in match.team2_players:
-        link = await link_repo.get_by_summoner_name(summoner_name)
-        if link and cast(bool, link.active):
-            red_ids.append(cast(str, link.discord_id))
-        else:
-            missing.append(summoner_name)
-
-    service = runtime.current()
-
     try:
-        results = await service.move_teams_to_channels(guild_id, blue_ids, red_ids)
+        results, missing = await move_to_match_channels(guild_id, match, link_repo)
     except DiscordError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(exc),
-        ) from exc
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
 
-    return {
-        "results": results,
-        "missing_links": missing,
-    }
+    return {"results": results, "missing_links": missing}
 
 
 @router.post("/move-to-lobby")

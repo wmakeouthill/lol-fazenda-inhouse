@@ -7,6 +7,7 @@ from app.interfaces.grpc.errors import fail
 from app.infrastructure.database.session import AsyncSessionLocal
 from app.infrastructure.external.discord_setup import load_discord_setup
 from app.interfaces.discord import runtime
+from app.interfaces.discord.event_bridge import move_to_match_channels
 from app.infrastructure.repositories import (
     SQLAlchemyDiscordLolLinkRepository,
 )
@@ -109,28 +110,12 @@ class DiscordServicer(discord_pb2_grpc.DiscordServiceServicer):
                 if not match:
                     raise MatchNotFoundError(match_id)
                 
-                # Busca links Discord
-                link_repo = SQLAlchemyDiscordLolLinkRepository(session)
-                
-                blue_ids: list[str] = []
-                red_ids: list[str] = []
-                
-                for summoner_name in match.team1_players:
-                    link = await link_repo.get_by_summoner_name(summoner_name)
-                    if link:
-                        blue_ids.append(cast(str, link.discord_id))
-                
-                for summoner_name in match.team2_players:
-                    link = await link_repo.get_by_summoner_name(summoner_name)
-                    if link:
-                        red_ids.append(cast(str, link.discord_id))
-            
-            # Move jogadores
-            service = runtime.current()
-            
-            results = await service.move_teams_to_channels(guild_id, blue_ids, red_ids)
-            moved_count = sum(1 for success in results.values() if success)
-            
+                results, _ = await move_to_match_channels(
+                    guild_id, match, SQLAlchemyDiscordLolLinkRepository(session)
+                )
+
+            moved_count = sum(results.values())
+
             logger.info(f"[gRPC] Moveu {moved_count} jogadores para canais dos times em match {match_id}")
             
             return discord_pb2.MoveDiscordToTeamsResponse(

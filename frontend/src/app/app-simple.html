@@ -22,6 +22,9 @@
       </span>
     </div>
   </header>
+  @if (discordStatus.problem) {
+  <p class="aviso-conta aviso-discord" role="alert">⚠️ Discord: {{ discordStatus.problem }}</p>
+  }
   <!-- Navigation -->
   <nav class="nav-buttons">
     <button [class.active]="currentView === 'dashboard'" (click)="setCurrentView('dashboard')">

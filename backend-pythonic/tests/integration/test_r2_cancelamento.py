@@ -427,14 +427,20 @@ async def test_e168_discord_lento_nao_atrasa_o_jogo(
         # o Discord está preso no portão; o prazo só impede o teste de ficar pendurado
         partida_b = await asyncio.wait_for(segue_o_jogo(), 90)
         assert await ate(lambda: _ligado(entrou), 30), "o Discord nem foi chamado"
-        assert not solta.is_set() and chamadas == [], chamadas
+
+        async def criou_a_segunda() -> bool:
+            return ("criou", partida_b) in chamadas
+
+        # a ordem é por partida: a segunda não espera a limpeza presa da primeira (E281)
+        assert await ate(criou_a_segunda, 30), chamadas
+        assert not solta.is_set() and chamadas == [("criou", partida_b)], chamadas
     except TimeoutError:
         pytest.fail("o jogo esperou o Discord")
     finally:
         solta.set()
     await ponte.stop_discord_event_bridges()
-    # em ordem, e o desligamento espera o que já estava na fila
-    assert chamadas == [("limpou", partida_a), ("criou", partida_b)]
+    # o desligamento espera o que já estava na fila
+    assert chamadas == [("criou", partida_b), ("limpou", partida_a)]
 
 
 async def test_e170_draft_retomado_antes_da_primeira_escolha_avisa_os_dez(
@@ -533,7 +539,7 @@ async def guilda(api: Api, monkeypatch: pytest.MonkeyPatch):
 async def _discord_em_dia() -> None:
     from app.interfaces.discord import event_bridge as ponte
 
-    await asyncio.wait_for(ponte._pending.join(), 5)
+    await asyncio.wait_for(ponte.idle(), 5)
 
 
 async def _avisar_aceite(partida: int) -> None:

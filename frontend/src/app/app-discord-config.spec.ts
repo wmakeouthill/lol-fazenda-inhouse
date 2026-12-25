@@ -108,6 +108,30 @@ describe('Configuração do Discord (E240, E253 a E255)', () => {
     expect(app.discordStatus.botUsername).toBe('RoboDaCasa#0001');
   });
 
+  it('bot sem permissão: a tela diz o que o Discord recusa, e tira o aviso quando volta (E243)', () => {
+    const { fixture, app } = abrir();
+    const motivo = 'O bot está sem permissão para mover pessoas entre canais.';
+    const situacao = spyOn(app.apiService, 'getDiscordStatus');
+    spyOn(app.apiService, 'getDiscordUsers').and.returnValue(of({ users: [] }));
+    spyOn(app.discordService, 'checkConnection');
+    app.setupDiscordStatusListener();
+    const aviso = () => {
+      fixture.detectChanges();
+      return (fixture.nativeElement as HTMLElement).querySelector('.aviso-discord')?.textContent ?? '';
+    };
+    const conferir = (problem: string | null) => {
+      situacao.and.returnValue(of({ isConnected: true, username: 'RoboDaCasa#0001', problem }));
+      app.discordService.lastStatusRequest = 0;
+      app.discordService.requestDiscordStatus();
+    };
+
+    conferir(motivo);
+    expect(aviso()).toContain(motivo);
+
+    conferir(null);
+    expect(aviso()).toBe('');
+  });
+
   it('os três botões têm a mesma largura e a ajuda pede o id do canal', () => {
     const { fixture, app } = abrir();
     spyOn(app, 'isSpecialUser').and.returnValue(true);

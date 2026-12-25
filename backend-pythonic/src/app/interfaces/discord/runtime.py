@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from contextlib import suppress
-from typing import Callable
+from typing import Awaitable, Callable
 
 from app.application.services.discord_link_service import save_link
 from app.domain.entities.discord_lol_link import DiscordLolLink
@@ -33,6 +33,7 @@ _wake: asyncio.Event | None = None
 _settled: asyncio.Event | None = None  # nenhuma tentativa em andamento
 
 links_changed: Callable[[], None] = lambda: None  # quem guarda lista de vínculos se inscreve
+reconcile: Callable[[], Awaitable[None]] | None = None  # quem cuida dos canais se inscreve
 
 
 def current() -> ds.DiscordService | ds.NullDiscordService:
@@ -77,6 +78,8 @@ async def _run(wake_up: asyncio.Event, settled: asyncio.Event) -> None:
         wake_up.clear()
         try:
             delay = await sync()
+            if reconcile and _service and _service.is_connected:
+                await reconcile()  # ao ligar e de tempos em tempos (E184, E193)
         except Exception:
             logger.exception("[Discord] Falha ao conferir o bot")
             delay = MIN_DELAY

@@ -156,6 +156,7 @@ export class App implements OnInit, OnDestroy {
   discordStatus = {
     isConnected: null as boolean | null,
     botUsername: '',
+    problem: '',
     queueSize: 0,
     activeMatches: 0,
     inChannel: false
@@ -3315,6 +3316,7 @@ export class App implements OnInit, OnDestroy {
       this.discordStatus.isConnected = isConnected;
 
       this.discordStatus.botUsername = isConnected ? this.discordService.botName : '';
+      this.discordStatus.problem = isConnected ? this.discordService.problem : '';
     });
 
     // Solicitar status inicial UMA VEZ apenas
