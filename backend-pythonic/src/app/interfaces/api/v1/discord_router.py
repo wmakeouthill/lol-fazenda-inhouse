@@ -16,10 +16,10 @@ from app.interfaces.api.v1.dependencies.names import summoner_name_header
 from app.interfaces.api.v1.dependencies.admin import open_to_player, require_admin
 from app.domain.entities.discord_config import DiscordConfig as DiscordConfigEntity
 from app.domain.entities.discord_lol_link import DiscordLolLink
-from app.domain.exceptions import DiscordError
+from app.application.services.discord_link_service import save_link
+from app.domain.exceptions import DiscordError, DiscordLinkRefused
 from app.infrastructure.config.settings import settings
 from app.infrastructure.external import (
-    DiscordLolLink as ExternalDiscordLolLink,
     DiscordService,
     NullDiscordService,
 )
@@ -237,7 +237,8 @@ async def get_discord_users(
     queue_channel_id = setup.guilds[guild_id].lobby_voice_channel_id if guild_id else None
 
     # Sempre buscar links atualizados (são rápidos de consultar no DB)
-    links = await link_repo.get_active_links()
+    # pedido que o app não confirmou não é vínculo: a linha segue com o botão "Vincular" (D2)
+    links = [link for link in await link_repo.get_active_links() if link.verified]
 
     if not guild_id or not queue_channel_id:
         # No channel configured — still show linked users from DB (no voice status)
@@ -368,18 +369,17 @@ async def remove_discord_link(
     link_repo: SQLAlchemyDiscordLolLinkRepository = Depends(get_discord_link_repository),
 ):
     """Remove vínculo Discord de um jogador."""
-    link = await link_repo.get_by_summoner_name(summoner_name)
-    if not link:
+    links = await link_repo.active_by_summoner(summoner_name)
+    if not links:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Vínculo não encontrado",
         )
 
-    await link_repo.deactivate(cast(str, link.discord_id))
+    for link in links:  # o confirmado e os pedidos pendentes desta conta
+        await link_repo.deactivate(cast(str, link.discord_id))
+    await link_repo._session.commit()
 
-    service = runtime.current()
-    service.remove_link(cast(str, link.discord_id))
-    
     # Invalidar cache de users quando link é removido
     _invalidate_discord_users_cache()
 
@@ -453,11 +453,9 @@ async def auto_link_discord_summoner(
     link_repo: SQLAlchemyDiscordLolLinkRepository = Depends(get_discord_link_repository),
 ):
     """
-    Vincula automaticamente uma conta Discord a um summoner via IPC do cliente Discord.
+    A confirmação do vínculo pelo app (D2): o Discord aberto neste PC e o jogador da sessão.
 
-    Chamado pelo Electron quando detecta o usuário logado no Discord (via Discord IPC)
-    e o summoner logado no LoL (via LCU). Faz upsert — cria se não existe, atualiza se
-    o summoner mudou, não faz nada se já está correto.
+    Recusa (409) o que tiraria o vínculo confirmado de outra pessoa.
 
     Retorna:
         action: "created" | "updated" | "unchanged"
@@ -472,78 +470,18 @@ async def auto_link_discord_summoner(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="ID do Discord inválido: são de 17 a 20 números.",
         )
-    game_name, tag_line, full_name = runtime.summoner_name_parts(player)
 
-    existing = await link_repo.get_by_discord_id(discord_id)
-
-    if existing:
-        is_same = (
-            cast(str, existing.summoner_name).lower() == full_name.lower()
-            and cast(bool, existing.active)
+    try:
+        action, full_name = await save_link(
+            link_repo, discord_id, discord_username, player, confirmed=True
         )
-        if is_same:
-            return {
-                "action": "unchanged",
-                "discord_id": discord_id,
-                "summoner_name": full_name,
-            }
-
-        existing.discord_username = discord_username
-        existing.game_name = game_name
-        existing.tag_line = tag_line
-        existing.summoner_name = full_name
-        existing.active = True
-        await link_repo.update(existing)
-        await link_repo._session.commit()
-
-        # Sincroniza cache do bot Discord em memória
-        service = runtime.current()
-        service.add_link(
-            ExternalDiscordLolLink(
-                discord_id=discord_id,
-                summoner_name=full_name,
-                verified=cast(bool, existing.verified),
-            )
-        )
-        _invalidate_discord_users_cache()
-        logger.info("[Discord] Auto-link atualizado: %s → %s", discord_id, full_name)
-
-        return {
-            "action": "updated",
-            "discord_id": discord_id,
-            "summoner_name": full_name,
-        }
-
-    # Cria novo vínculo
-    link = DiscordLolLink(
-        discord_id=discord_id,
-        discord_username=discord_username,
-        game_name=game_name,
-        tag_line=tag_line,
-        summoner_name=full_name,
-        region="br1",
-        verified=False,  # Não verificou via Riot API — pode ser validado depois
-        active=True,
-    )
-    await link_repo.add(link)
+    except DiscordLinkRefused as refused:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=refused.message) from refused
     await link_repo._session.commit()
-
-    service = runtime.current()
-    service.add_link(
-        ExternalDiscordLolLink(
-            discord_id=discord_id,
-            summoner_name=full_name,
-            verified=False,
-        )
-    )
     _invalidate_discord_users_cache()
-    logger.info("[Discord] Auto-link criado: %s → %s", discord_id, full_name)
+    logger.info("[Discord] Vínculo confirmado pelo app (%s): %s → %s", action, discord_id, full_name)
 
-    return {
-        "action": "created",
-        "discord_id": discord_id,
-        "summoner_name": full_name,
-    }
+    return {"action": action, "discord_id": discord_id, "summoner_name": full_name}
 
 
 @router.post("/move-to-teams")

@@ -283,7 +283,7 @@
           <div class="col-actions">
             <!-- Ações simplificadas - Backend gerencia lógica -->
             <button
-              *ngIf="!hasLinkedNickname(user)"
+              *ngIf="!hasLinkedNickname(user) && user.id === localDiscord()?.id"
               class="action-btn link-btn"
               (click)="inviteToLink(user)"
             >

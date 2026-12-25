@@ -12,6 +12,7 @@ import logging
 from contextlib import suppress
 from typing import Callable
 
+from app.application.services.discord_link_service import save_link
 from app.domain.entities.discord_lol_link import DiscordLolLink
 from app.domain.exceptions import DiscordError
 from app.infrastructure.database.session import AsyncSessionLocal
@@ -100,7 +101,6 @@ async def sync() -> float:
             on_create=_link_create,
             on_delete=_link_delete,
             on_get=_link_get,
-            on_load_all=_links_load_all,
         )
     service = _service
     service.set_guild_configs(setup.guilds)
@@ -112,7 +112,6 @@ async def sync() -> float:
         _failures = min(_failures + 1, 10)
         return min(MIN_DELAY * 2 ** (_failures - 1), MAX_DELAY)
     _failures = 0
-    await service.load_links_from_db()
     return REREAD
 
 
@@ -131,45 +130,18 @@ async def _read_setup() -> DiscordSetup:
 # --- persistência dos vínculos, para os comandos do bot ---------------------
 
 
-def summoner_name_parts(summoner_name: str) -> tuple[str, str, str]:
-    """Quebra o summoner name em game_name, tag_line e nome completo."""
-    if "#" in summoner_name:
-        game_name, tag_line = summoner_name.split("#", 1)
-        return game_name, tag_line, summoner_name
-    game_name = summoner_name.strip()
-    return game_name, "BR1", f"{game_name}#BR1"
-
-
 async def _link_create(
-    discord_id: str, discord_username: str, summoner_name: str, verified: bool
-) -> None:
-    game_name, tag_line, full_name = summoner_name_parts(summoner_name)
+    discord_id: str, discord_username: str, summoner_name: str, replace: bool
+) -> str:
+    """O bot só grava pedido: quem confirma é o app (D2)."""
     async with AsyncSessionLocal() as session:
-        repo = SQLAlchemyDiscordLolLinkRepository(session)
-        existing = await repo.get_by_discord_id(discord_id)
-        if existing:
-            existing.discord_username = discord_username
-            existing.game_name = game_name
-            existing.tag_line = tag_line
-            existing.summoner_name = full_name
-            existing.verified = verified
-            existing.active = True
-            await repo.update(existing)
-        else:
-            await repo.add(
-                DiscordLolLink(
-                    discord_id=discord_id,
-                    discord_username=discord_username,
-                    game_name=game_name,
-                    tag_line=tag_line,
-                    summoner_name=full_name,
-                    region="br1",
-                    verified=verified,
-                    active=True,
-                )
-            )
+        _, full_name = await save_link(
+            SQLAlchemyDiscordLolLinkRepository(session),
+            discord_id, discord_username, summoner_name, confirmed=False, replace=replace,
+        )
         await session.commit()
     links_changed()
+    return full_name
 
 
 async def _link_delete(discord_id: str) -> None:
@@ -191,9 +163,3 @@ async def _link_get(discord_id: str) -> ds.DiscordLolLink | None:
     async with AsyncSessionLocal() as session:
         link = await SQLAlchemyDiscordLolLinkRepository(session).get_by_discord_id(discord_id)
         return _as_bot_link(link) if link and link.active else None
-
-
-async def _links_load_all() -> list[ds.DiscordLolLink]:
-    async with AsyncSessionLocal() as session:
-        links = await SQLAlchemyDiscordLolLinkRepository(session).get_active_links()
-        return [_as_bot_link(link) for link in links]

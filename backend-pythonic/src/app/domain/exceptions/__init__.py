@@ -98,9 +98,17 @@ class DiscordLinkRequiredError(DomainError):
     
     def __init__(self, summoner_name: str):
         super().__init__(
-            f"Jogador {summoner_name} precisa vincular conta Discord antes de entrar na fila",
+            f"Jogador {summoner_name} precisa vincular conta Discord antes de entrar na fila: "
+            "entre no canal de voz do lobby e clique em Vincular na sua linha do app",
             code="DISCORD_LINK_REQUIRED",
         )
+
+
+class DiscordLinkRefused(DomainError):
+    """O vínculo pedido não pode ser gravado; a mensagem diz por quê, para a pessoa."""
+
+    def __init__(self, message: str):
+        super().__init__(message, code="DISCORD_LINK_REFUSED")
 
 
 # === Match Exceptions ===

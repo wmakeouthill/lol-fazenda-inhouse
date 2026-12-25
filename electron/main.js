@@ -745,143 +745,39 @@ async function getPreGeneratedSessionInfo() {
 }
 
 // ---------------------------------------------------------------------------
-// Discord IPC auto-link
+// Discord aberto neste PC (IPC local)
 // ---------------------------------------------------------------------------
 
 /** Singleton do cliente Discord IPC (reutilizado entre chamadas). */
 let _discordIpcClient = null;
 
 /**
- * Tenta obter o usuário Discord logado localmente e vincular ao summoner via backend.
- *
- * Fluxo:
- *  1. Conecta ao Discord IPC (named pipe local — sem OAuth, sem browser)
- *  2. Recebe o usuário Discord do handshake (id, username)
- *  3. Chama POST /api/v1/discord/auto-link com discord_id + summoner_name
- *
- * Requer que o Discord esteja aberto na máquina e que DISCORD_CLIENT_ID esteja
- * configurado (Application ID do bot — visível no Discord Developer Portal).
- *
- * @param {string} summonerName - Ex: "Faker#BR1"
+ * Qual Discord está aberto neste PC, pelo pipe local (sem OAuth, sem navegador).
+ * Só lê: quem grava o vínculo é a tela, com a sessão do jogador.
+ * @returns {Promise<{success: true, id: string, username: string} | {success: false, error: string}>}
  */
-/**
- * @typedef {{ success: true, action: string, summoner: string, discordUsername: string }
- *          | { success: false, error: string }} AutoLinkResult
- */
-
-/**
- * Tenta vincular o summoner ao Discord via IPC local.
- * Retorna um objeto de resultado — não lança exceções.
- * @param {string} summonerName
- * @returns {Promise<AutoLinkResult>}
- */
-async function tryAutoLinkDiscord(summonerName) {
+async function localDiscordUser() {
   const clientId = process.env.DISCORD_CLIENT_ID;
-  if (!clientId) {
-    safeLog("[discord-ipc] DISCORD_CLIENT_ID não configurado — auto-link desabilitado");
-    return { success: false, error: "DISCORD_CLIENT_ID não configurado" };
-  }
+  if (!clientId) return { success: false, error: "DISCORD_CLIENT_ID não configurado" };
 
-  const backendBase = currentBackendBaseUrl;
-  if (!backendBase) {
-    safeLog("[discord-ipc] backendBaseUrl não disponível ainda — ignorando");
-    return { success: false, error: "Backend não conectado" };
-  }
-
-  // Reutiliza cliente já conectado
-  if (_discordIpcClient && _discordIpcClient.isConnected && _discordIpcClient.user) {
-    return _postAutoLink(backendBase, _discordIpcClient.user, summonerName);
-  }
-
-  // Cria novo cliente e conecta
-  _discordIpcClient = new DiscordIpcClient(clientId);
-  _discordIpcClient.on("disconnected", () => {
-    safeLog("[discord-ipc] Conexão com Discord encerrada");
-    _discordIpcClient = null;
-  });
-
-  try {
-    const user = await _discordIpcClient.connect();
-    safeLog(`[discord-ipc] Usuário Discord detectado: ${user.username} (${user.id})`);
-    return _postAutoLink(backendBase, user, summonerName);
-  } catch (err) {
-    safeLog("[discord-ipc] Não foi possível conectar ao Discord:", String(err));
-    _discordIpcClient = null;
-    return { success: false, error: "Discord não encontrado — abra o Discord primeiro" };
-  }
-}
-
-/**
- * Envia requisição de auto-link ao backend e retorna o resultado.
- * @param {string} backendBase
- * @param {{ id: string, username: string }} discordUser
- * @param {string} summonerName
- * @returns {Promise<AutoLinkResult>}
- */
-async function _postAutoLink(backendBase, discordUser, summonerName) {
-  const params = new URLSearchParams({
-    discord_id: discordUser.id,
-    discord_username: discordUser.username,
-    summoner_name: summonerName,
-  });
-  const url = `${backendBase}/api/v1/discord/auto-link?${params}`;
-
-  return new Promise((resolve) => {
-    const urlParsed = new URL(url);
-    const lib = urlParsed.protocol === "https:" ? https : http;
-
-    const req = lib.request(
-      {
-        hostname: urlParsed.hostname,
-        port: urlParsed.port || (urlParsed.protocol === "https:" ? 443 : 80),
-        path: urlParsed.pathname + urlParsed.search,
-        method: "POST",
-        headers: { "Content-Length": 0 },
-      },
-      (res) => {
-        let body = "";
-        res.on("data", (chunk) => (body += chunk));
-        res.on("end", () => {
-          try {
-            const json = JSON.parse(body);
-            safeLog(`[discord-ipc] Auto-link ${json.action}: ${discordUser.username} → ${summonerName}`);
-            resolve({
-              success: true,
-              action: json.action,
-              summoner: summonerName,
-              discordUsername: discordUser.username,
-            });
-          } catch (_) {
-            safeLog("[discord-ipc] Auto-link resposta inesperada:", body);
-            resolve({ success: false, error: "Resposta inesperada do backend" });
-          }
-        });
-      }
-    );
-
-    req.on("error", (err) => {
-      safeLog("[discord-ipc] Erro na requisição auto-link:", String(err));
-      resolve({ success: false, error: String(err) });
+  if (!_discordIpcClient?.isConnected || !_discordIpcClient.user) {
+    _discordIpcClient = new DiscordIpcClient(clientId);
+    _discordIpcClient.on("disconnected", () => {
+      _discordIpcClient = null;
     });
-
-    req.end();
-  });
+    try {
+      await _discordIpcClient.connect();
+    } catch (err) {
+      safeLog("[discord-ipc] Não foi possível conectar ao Discord:", String(err));
+      _discordIpcClient = null;
+      return { success: false, error: "Discord não encontrado — abra o Discord primeiro" };
+    }
+  }
+  const { id, username } = _discordIpcClient.user;
+  return { success: true, id, username };
 }
 
-/**
- * Handler IPC exposto ao renderer via preload.
- * Permite que o botão "Vincular" na fila dispare o auto-link.
- */
-ipcMain.handle("discord:auto-link", async () => {
-  const aceita = contaAceita();
-  if (!aceita) {
-    return {
-      success: false,
-      error: "League of Legends não detectado — abra o cliente primeiro",
-    };
-  }
-  return tryAutoLinkDiscord(aceita.summonerName);
-});
+ipcMain.handle("discord:local-user", () => localDiscordUser());
 
 // ✅ Fase 7: Mapeamento de eventos gRPC → handlers (usado pelo stream)
 const GRPC_EVENT_MAPPING = {

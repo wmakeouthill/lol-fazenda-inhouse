@@ -117,12 +117,12 @@ class DiscordServicer(discord_pb2_grpc.DiscordServiceServicer):
                 
                 for summoner_name in match.team1_players:
                     link = await link_repo.get_by_summoner_name(summoner_name)
-                    if link and cast(bool, link.active):
+                    if link:
                         blue_ids.append(cast(str, link.discord_id))
                 
                 for summoner_name in match.team2_players:
                     link = await link_repo.get_by_summoner_name(summoner_name)
-                    if link and cast(bool, link.active):
+                    if link:
                         red_ids.append(cast(str, link.discord_id))
             
             # Move jogadores

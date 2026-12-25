@@ -64,6 +64,8 @@ export class QueueComponent implements OnInit, OnDestroy {
   // Discord Integration (dados vindos do backend)
   isDiscordConnected = signal<boolean>(false);
   discordUsersOnline = signal<any[]>([]);
+  /** O Discord aberto neste PC: só a linha dele pode ser vinculada (E234). */
+  localDiscord = signal<{ id: string; username: string } | null>(null);
 
   // ✅ Indicador de dados stale
   isDataStale = signal<boolean>(false);
@@ -181,6 +183,7 @@ export class QueueComponent implements OnInit, OnDestroy {
     }
 
     this.setupDiscordListeners();
+    void this.findLocalDiscord();
     // ✅ Iniciar timer para atualizar tempos dos jogadores na fila
     this.startPlayersTimeUpdate();
 
@@ -257,6 +260,7 @@ export class QueueComponent implements OnInit, OnDestroy {
       if (hasChanged) {
         this.discordUsersOnline.set(newUsers);
       }
+      void this.findLocalDiscord(); // o Discord pode ter sido aberto depois do app
     });
 
     // ✅ Verificar dados stale periodicamente
@@ -711,28 +715,32 @@ export class QueueComponent implements OnInit, OnDestroy {
     return '[Vinculado]';
   }
 
-  // Vincula conta Discord ↔ LoL diretamente via API
-  // O discord_id vem do bot (usuário já identificado no canal de voz),
-  // e o summonerName vem do LCU detectado no Electron.
-  inviteToLink(user: any): void {
+  private async findLocalDiscord(): Promise<void> {
+    const app = (window as any).electronAPI;
+    if (this.localDiscord() || !app?.discordLocalUser) return;
+    const found = await app.discordLocalUser();
+    if (found?.success) this.localDiscord.set({ id: found.id, username: found.username });
+  }
+
+  // Confirma pelo app o vínculo do Discord aberto neste PC com o jogador deste LoL (D2)
+  async inviteToLink(user: any): Promise<void> {
     const player = this.currentPlayer();
     if (!player?.displayName) {
       void this.confirmation.tell('Abra o League of Legends e faça login para vincular sua conta.');
       return;
     }
 
-    const discordId: string = user?.id;
-    const discordUsername: string = user?.displayName || user?.username || discordId;
-
-    if (!discordId) {
-      void this.confirmation.tell('Não foi possível identificar o usuário Discord. Tente novamente.');
+    const local = this.localDiscord();
+    if (!local || user?.id !== local.id) return;
+    const summonerName = player.displayName;
+    if (!await this.confirmation.ask(`Vincular o Discord ${local.username} à conta ${summonerName}?`, 'Vincular')) {
       return;
     }
+    const discordId = local.id;
 
     // Optimistic update: patch the user locally before the backend re-fetch arrives.
     // The component's comparison only checks IDs/length so it won't re-render on its
     // own when only linkedNickname changes — we force it here immediately.
-    const summonerName = player.displayName;
     const [gameName, tagLine] = summonerName.includes('#')
       ? summonerName.split('#', 2)
       : [summonerName, 'BR1'];
@@ -745,7 +753,7 @@ export class QueueComponent implements OnInit, OnDestroy {
     this.discordUsersOnline.set(patchedUsers);
     this.cdr.detectChanges();
 
-    this.apiService.postDiscordAutoLink(discordId, discordUsername, summonerName)
+    this.apiService.postDiscordAutoLink(discordId, local.username, summonerName)
       .subscribe({
         next: (_result: any) => {
           // Sincroniza com estado real do backend (confirma o vínculo)

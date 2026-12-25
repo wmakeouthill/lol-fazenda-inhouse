@@ -29,6 +29,14 @@ class DiscordLolLinkRepository(BaseRepository[DiscordLolLink]):
         ...
     
     @abstractmethod
+    async def active_by_summoner(self, summoner_name: str) -> Sequence[DiscordLolLink]:
+        """Vínculos ativos desta conta LoL, confirmados ou não."""
+
+    @abstractmethod
+    async def lock_writes(self) -> None:
+        """Uma gravação de vínculo por vez, até o fim da transação."""
+
+    @abstractmethod
     async def get_active_links(self) -> Sequence[DiscordLolLink]:
         """Retorna todos os vínculos ativos."""
         ...

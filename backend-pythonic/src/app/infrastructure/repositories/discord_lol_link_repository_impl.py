@@ -10,7 +10,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.domain.names import clean_name
+from app.domain.names import normalize_identity
 from app.domain.entities.discord_lol_link import DiscordLolLink
 from app.domain.repositories.discord_lol_link_repository import DiscordLolLinkRepository
 
@@ -78,14 +78,24 @@ class SQLAlchemyDiscordLolLinkRepository(DiscordLolLinkRepository):
         return result.scalars().first()
     
     async def get_by_summoner_name(self, summoner_name: str) -> Optional[DiscordLolLink]:
-        """Busca vínculo pelo nome de invocador."""
-        result = await self._session.execute(
-            select(DiscordLolLink).where(
-                func.lower(DiscordLolLink.summoner_name) == func.lower(clean_name(summoner_name))
-            )
+        """O vínculo que vale para esta conta: ativo e confirmado pelo app (D2, E180)."""
+        links = await self.active_by_summoner(summoner_name)
+        return next((link for link in links if link.verified), None)
+
+    async def active_by_summoner(self, summoner_name: str) -> Sequence[DiscordLolLink]:
+        # comparado em Python: o lower() do banco não segue a regra única de nome, e são
+        # poucas dezenas de vínculos
+        wanted = normalize_identity(summoner_name)
+        return [
+            link for link in await self.get_active_links()
+            if normalize_identity(link.summoner_name) == wanted
+        ]
+
+    async def lock_writes(self) -> None:
+        await self._session.execute(
+            select(func.pg_advisory_xact_lock(func.hashtext(DiscordLolLink.__tablename__)))
         )
-        return result.scalars().first()
-    
+
     async def get_active_links(self) -> Sequence[DiscordLolLink]:
         """Retorna todos os vínculos ativos."""
         result = await self._session.execute(

@@ -74,11 +74,7 @@ def config(monkeypatch):
     async def ler():
         return DiscordSetup(token=atual.token, guild_id=None, guilds={})
 
-    async def vinculos():
-        return []
-
     monkeypatch.setattr(runtime, "_read_setup", ler)
-    monkeypatch.setattr(runtime, "_links_load_all", vinculos)
     return atual
 
 
@@ -240,4 +236,3 @@ async def test_e177_vincular_sem_onde_gravar_responde_erro(monkeypatch) -> None:
     await servico._handle_vincular_command(interacao, "Nome#BR1")
 
     assert len(respostas) == 1 and respostas[0].startswith("❌"), respostas
-    assert not servico._links
