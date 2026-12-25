@@ -278,6 +278,7 @@ async def test_e97_os_emissores_ligam_antes_da_retomada(monkeypatch: pytest.Monk
     monkeypatch.setattr(
         grpc_event_emitter, "subscribe_to_event_bus", lambda: ordem.append("grpc")
     )
+    monkeypatch.setattr(grpc_event_emitter, "load_owners", nada)  # sem banco neste teste
     monkeypatch.setattr(MatchSessionRecoveryService, "restore_accepting_matches", retomou)
     monkeypatch.setattr(MatchSessionRecoveryService, "restore_draft_matches", nada)
     monkeypatch.setattr(
@@ -494,6 +495,7 @@ async def test_e149_a_lista_de_campeoes_vem_antes_das_vezes_e_nao_passa_do_prazo
     monkeypatch.setattr(main, "register_discord_event_bridges", lambda: None)
     monkeypatch.setattr(main.discord_runtime, "start", lambda: None)  # idem: não há desligamento
     monkeypatch.setattr(grpc_event_emitter, "subscribe_to_event_bus", lambda: None)
+    monkeypatch.setattr(grpc_event_emitter, "load_owners", nada)  # sem banco neste teste
     monkeypatch.setattr(MatchSessionRecoveryService, "restore_accepting_matches", nada)
     monkeypatch.setattr(MatchSessionRecoveryService, "restore_draft_matches", retomou)
     monkeypatch.setattr(

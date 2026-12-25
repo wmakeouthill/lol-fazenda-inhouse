@@ -10,7 +10,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.domain.names import clean_name
+from app.domain.names import clean_name, normalize_identity
 from app.domain.entities.discord_lol_link import DiscordLolLink
 from app.domain.entities.player import Player
 from app.domain.enums.player_state import PlayerState
@@ -89,6 +89,16 @@ class SQLAlchemyPlayerRepository(PlayerRepository):
         )
         return result.scalars().first()
     
+    async def get_by_summoner_names(self, names: list[str]) -> dict[str, Player]:
+        """Os cadastrados destes nomes numa consulta só, por `normalize_identity`."""
+        result = await self._session.execute(
+            select(Player).where(
+                _NAME.in_([func.lower(clean_name(name)) for name in names]),
+                Player.deleted_at.is_(None),
+            )
+        )
+        return {normalize_identity(p.summoner_name): p for p in result.scalars()}
+
     async def get_by_puuid(self, puuid: str) -> Optional[Player]:
         """Busca jogador pelo PUUID."""
         result = await self._session.execute(

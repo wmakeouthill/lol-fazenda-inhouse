@@ -72,6 +72,7 @@ from app.interfaces.api.v1.routers import (
     riot_router,
 )
 from app.interfaces.api.exception_handlers import setup_exception_handlers
+from app.interfaces.api.v1.champion_router import list_champions
 
 logger = logging.getLogger(__name__)
 
@@ -168,6 +169,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     from app.interfaces.grpc.event_emitter import grpc_event_emitter
 
     grpc_event_emitter.subscribe_to_event_bus()
+    await grpc_event_emitter.load_owners()  # quem perdeu a conta antes do reinício segue sem ela
     # Mantem browser mode do Angular funcional via WebSocket sem afetar o caminho gRPC do Electron.
     register_realtime_event_bridges()
     register_discord_event_bridges()
@@ -348,6 +350,8 @@ def create_app() -> FastAPI:
     # a ordem vale: a primeira rota que casa responde. `/{champion_id}` engole o que vier depois.
     app.include_router(riot_router, tags=["Riot API"])
     app.include_router(champion_router, tags=["Champions"])
+    # a tela só alcança o que está em /api (o nginx só repassa isso): só a lista entra aqui (E411)
+    app.add_api_route(f"{api_prefix}/champions/", list_champions, methods=["GET"], tags=["Champions"])
     app.include_router(config_router, prefix=f"{api_prefix}/config", tags=["Config"])
     # antes de admin_router: /api/settings e /api/logs são destes; os de administrador ficam
     # em /api/admin

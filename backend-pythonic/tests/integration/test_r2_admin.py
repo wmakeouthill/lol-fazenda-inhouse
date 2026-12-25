@@ -53,7 +53,7 @@ DO_JOGADOR = {
     "GET /api/discord/status", "GET /api/discord/users", "GET /api/discord/users/online",
     "GET /api/discord/voice-channels", "POST /api/discord/auto-link",
     "GET /", "GET /{champion_id}", "GET /name/{champion_name}", "GET /{champion_id}/icon",
-    "GET /stats/{champion_id}", "GET /popular",
+    "GET /stats/{champion_id}", "GET /popular", "GET /api/champions/",
     "GET /api/riot/summoner/puuid/{puuid}",
     "GET /api/riot/account/{game_name}/{tag_line}", "GET /api/riot/ranked/{puuid}",
     "GET /api/riot/mastery/{summoner_id}", "GET /api/riot/match-history/{puuid}",

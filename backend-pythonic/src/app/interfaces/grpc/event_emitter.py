@@ -7,6 +7,9 @@ from pathlib import Path
 from typing import Dict, Set
 from uuid import uuid4
 
+from sqlalchemy import select
+
+from app.domain.entities.account_owner import AccountOwner
 from app.domain.names import normalize_identity
 from app.domain.session_identity import installation_of, without_sessions
 from app.infrastructure.cache.concurrency import event_bus
@@ -47,6 +50,9 @@ TERMINAL_EVENT_TYPES = {
 # posto na fila de um canal, manda o servidor encerrá-lo (E284)
 ACCOUNT_TAKEN = object()
 
+# recém-ligado, o dono guardado ainda pode estar voltando: o app antigo leva até 2 minutos
+CARENCIA_DO_DONO = 120.0
+
 
 class GrpcEventEmitter:
     """
@@ -61,6 +67,9 @@ class GrpcEventEmitter:
         self._pending_critical_events: Dict[str, Dict[str, dict]] = {}
         self._evicted: Dict[str, Set[str]] = {}  # jogador -> PCs que perderam a conta (E284)
         self._owner: Dict[str, str] = {}  # jogador -> último PC que abriu a conta (E303)
+        self._restored: Set[str] = set()  # lidos do banco, sem novo dono desde então (E357)
+        self._grace_until = 0.0
+        self._saving = asyncio.Lock()
         self._lock = asyncio.Lock()
         self._subscribed_events = False
 
@@ -149,6 +158,7 @@ class GrpcEventEmitter:
             if previous:
                 evicted.add(previous)
             self._owner[summoner_key] = installation
+            self._restored.discard(summoner_key)
             evicted.discard(installation)
             for session_id in self._summoner_sessions.get(summoner_key, set()):
                 theirs = installation_of(session_id)
@@ -156,11 +166,38 @@ class GrpcEventEmitter:
                     evicted.add(theirs)
                     for queue in self._listeners.get(session_id, ()):
                         queue.put_nowait(ACCOUNT_TAKEN)
+        await self._save_owner(summoner_key)
 
-    def lift_eviction(self, summoner_name: str, custom_session_id: str) -> None:
+    async def lift_eviction(self, summoner_name: str, custom_session_id: str) -> None:
         """O LoL acabou de entrar na conta neste PC: ele deixa de ser o abandonado (E293)."""
         summoner_key = self._normalize_summoner_key(summoner_name)
-        self._evicted.get(summoner_key, set()).discard(installation_of(custom_session_id))
+        evicted = self._evicted.get(summoner_key, set())
+        if installation_of(custom_session_id) in evicted:
+            evicted.discard(installation_of(custom_session_id))
+            await self._save_owner(summoner_key)
+
+    async def load_owners(self) -> None:
+        """Na subida: quem tinha cada conta antes de o servidor parar (E357)."""
+        async with AsyncSessionLocal() as session:
+            saved = (await session.execute(select(AccountOwner))).scalars().all()
+        for row in saved:
+            self._owner[row.summoner_key] = row.owner
+            self._evicted[row.summoner_key] = set(row.evicted)
+            self._restored.add(row.summoner_key)
+        self._grace_until = time.monotonic() + CARENCIA_DO_DONO
+
+    async def _save_owner(self, summoner_key: str) -> None:
+        async with self._saving:  # o que se grava é o estado de agora, na ordem em que mudou
+            owner = self._owner.get(summoner_key)
+            if not owner:
+                return
+            async with AsyncSessionLocal() as session:
+                await session.merge(AccountOwner(
+                    summoner_key=summoner_key,
+                    owner=owner,
+                    evicted=sorted(self._evicted.get(summoner_key, ())),
+                ))
+                await session.commit()
 
     def held_elsewhere(self, summoner_name: str, custom_session_id: str) -> bool:
         """Este PC perdeu a conta e quem a tomou segue conectado: não toma de volta."""
@@ -168,6 +205,8 @@ class GrpcEventEmitter:
         summoner_key = self._normalize_summoner_key(summoner_name)
         if installation not in self._evicted.get(summoner_key, ()):
             return False
+        if summoner_key in self._restored and time.monotonic() < self._grace_until:
+            return True
         return any(
             installation_of(session_id) not in ("", installation)
             for session_id in self._summoner_sessions.get(summoner_key, ())

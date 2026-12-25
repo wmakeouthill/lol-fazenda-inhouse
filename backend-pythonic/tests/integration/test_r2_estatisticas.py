@@ -113,3 +113,12 @@ async def test_e328_o_que_ja_estava_calculado_com_numero_aparece_com_nome(api: A
     assert ranking["favoriteChampion"] == "Campeao 32"
     assert ranking["favoriteChampionGames"] == 5
     assert ranking["playerStatsDraft"] == [UM_CARTAO]
+
+
+async def test_e411_a_lista_de_campeoes_responde_onde_a_tela_alcanca(api: Api) -> None:
+    resposta = await api.pedir("/champions/", metodo="GET", nome=ANA)
+
+    assert resposta.status_code == 200
+    campeao = next(c for c in resposta.json() if c["id"] == 32)
+    assert campeao["name"] == "Campeao 32"
+    assert {"key", "image_url"} <= campeao.keys()

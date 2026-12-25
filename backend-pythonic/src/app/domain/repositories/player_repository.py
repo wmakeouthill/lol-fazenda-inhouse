@@ -21,6 +21,11 @@ class PlayerRepository(BaseRepository[Player]):
         ...
     
     @abstractmethod
+    async def get_by_summoner_names(self, names: list[str]) -> dict[str, Player]:
+        """Vários jogadores de uma vez, por `normalize_identity`."""
+        ...
+
+    @abstractmethod
     async def get_by_puuid(self, puuid: str) -> Optional[Player]:
         """Busca jogador pelo PUUID."""
         ...

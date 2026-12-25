@@ -358,11 +358,9 @@ class QueueService:
         """Retorna estado atual da fila."""
         players = await self._queue_repo.get_all_in_queue()
         # o MMR mostrado é o do cadastro agora: o elo pode ter chegado depois da entrada (E230)
-        # shortcut: uma consulta por pessoa na fila; juntar numa só se a fila passar de dezenas
-        registered = {
-            p.summoner_name: await self._player_repo.get_by_summoner_name(p.summoner_name)
-            for p in players
-        }
+        registered = await self._player_repo.get_by_summoner_names(
+            [p.summoner_name for p in players]
+        )
         
         return QueueStateResponse(
             players=[
@@ -373,7 +371,7 @@ class QueueService:
                     fill=p.is_fill,
                     custom_lp=int(p.custom_lp or 0),
                     custom_mmr=int(
-                        getattr(registered[p.summoner_name], "custom_mmr", None)
+                        getattr(registered.get(normalize_identity(p.summoner_name)), "custom_mmr", None)
                         or p.custom_mmr or 1200
                     ),
                     joined_at=p.join_time,

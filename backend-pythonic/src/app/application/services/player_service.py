@@ -323,7 +323,7 @@ class PlayerService:
             wins=player.wins,
             losses=player.losses,
             custom_mmr=player.custom_mmr,
-            custom_peak_mmr=player.custom_peak_mmr,
+            custom_peak_mmr=player.shown_peak_mmr,
             custom_games_played=player.custom_games_played,
             custom_wins=player.custom_wins,
             custom_losses=player.custom_losses,

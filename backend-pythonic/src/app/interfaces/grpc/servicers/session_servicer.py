@@ -156,7 +156,7 @@ class SessionServicer(session_pb2_grpc.SessionServiceServicer):
             # sem a marca vale a lembrança de quem perdeu; a vaga na fila ou em partida
             # continua protegida pelo take_over_session nos dois casos
             if lol_just_logged_in(context):
-                grpc_event_emitter.lift_eviction(summoner_name, custom_session_id)
+                await grpc_event_emitter.lift_eviction(summoner_name, custom_session_id)
 
             # o app chama isto ao abrir: é aqui que o mesmo PC retoma a vaga (RF7)
             if grpc_event_emitter.held_elsewhere(

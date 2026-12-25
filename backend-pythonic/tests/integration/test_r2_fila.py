@@ -6,7 +6,9 @@ import asyncio
 from datetime import datetime
 
 import pytest
+from sqlalchemy import event
 
+from app.infrastructure.database.session import AsyncSessionLocal
 from tests.integration.conftest import Api, ate, consultar, nomes, sessao_de
 
 
@@ -177,3 +179,28 @@ async def test_e157_o_aviso_da_fila_leva_o_mmr_de_cada_um(api: Api) -> None:
     aviso = [d for e, d in api.eventos if e == "queue.queue_update"][-1]
 
     assert aviso["data"][0]["customMmr"] > 0
+
+
+async def test_e373_ler_a_fila_nao_consulta_uma_vez_por_pessoa(api: Api) -> None:
+    motor = AsyncSessionLocal.kw["bind"].sync_engine
+    feitas: list[str] = []
+
+    def anotar(_conexao, _cursor, comando, *_) -> None:
+        feitas.append(comando)
+
+    async def consultas() -> int:
+        feitas.clear()
+        event.listen(motor, "before_cursor_execute", anotar)
+        try:
+            estado = (await api.http.get("/queue/status")).json()
+        finally:
+            event.remove(motor, "before_cursor_execute", anotar)
+        assert estado["playersInQueue"] == len(estado["playersInQueueList"])
+        return len(feitas)
+
+    todos = nomes(9)
+    await api.enfileirar(todos[:2])
+    com_dois = await consultas()
+    await api.enfileirar(todos[2:])
+
+    assert await consultas() == com_dois
