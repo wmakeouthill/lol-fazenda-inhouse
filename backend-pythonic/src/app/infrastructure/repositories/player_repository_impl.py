@@ -6,10 +6,11 @@ Implementação concreta do PlayerRepository usando SQLAlchemy async.
 
 from typing import Any, Optional, Sequence, cast
 
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.domain.names import clean_name
 from app.domain.entities.discord_lol_link import DiscordLolLink
 from app.domain.entities.player import Player
 from app.domain.enums.player_state import PlayerState
@@ -78,7 +79,7 @@ class SQLAlchemyPlayerRepository(PlayerRepository):
         """Busca jogador pelo nome de invocador."""
         result = await self._session.execute(
             select(Player).where(
-                func.lower(Player.summoner_name) == func.lower(summoner_name),
+                func.lower(Player.summoner_name) == func.lower(clean_name(summoner_name)),
                 Player.deleted_at.is_(None),
             )
         )
@@ -181,7 +182,7 @@ class SQLAlchemyPlayerRepository(PlayerRepository):
             select(func.count())
             .select_from(Player)
             .where(
-                func.lower(Player.summoner_name) == func.lower(summoner_name),
+                func.lower(Player.summoner_name) == func.lower(clean_name(summoner_name)),
                 Player.deleted_at.is_(None),
             )
         )
@@ -196,7 +197,7 @@ class SQLAlchemyPlayerRepository(PlayerRepository):
         """Atualiza estado do jogador."""
         await self._session.execute(
             update(Player)
-            .where(func.lower(Player.summoner_name) == func.lower(summoner_name))
+            .where(func.lower(Player.summoner_name) == func.lower(clean_name(summoner_name)))
             .values(state=new_state)
         )
         return await self.get_by_summoner_name(summoner_name)
@@ -215,7 +216,7 @@ class SQLAlchemyPlayerRepository(PlayerRepository):
             update(Player)
             .where(
                 func.lower(Player.summoner_name).in_(
-                    [func.lower(name) for name in summoner_names]
+                    [func.lower(clean_name(name)) for name in summoner_names]
                 )
             )
             .values(state=new_state)

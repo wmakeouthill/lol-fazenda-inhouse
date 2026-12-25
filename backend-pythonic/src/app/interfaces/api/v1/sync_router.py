@@ -12,6 +12,7 @@ from pydantic import BaseModel
 from sqlalchemy import select, func
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.domain.names import clean_name
 from app.interfaces.api.v1.dependencies.admin import require_admin
 from app.application.services.active_match_payload_builder import (
     build_active_match_payload,
@@ -61,6 +62,7 @@ async def get_sync_status(
         if not custom_session_id:
             return {"status": status}
         
+        summonerName = clean_name(summonerName)
         # Verifica se está em partida ativa (draft ou game)
         current_match = await match_service.get_current_match(summonerName)
         if current_match and is_custom_session_owner(

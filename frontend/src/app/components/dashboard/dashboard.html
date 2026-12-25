@@ -93,10 +93,14 @@
   <div class="welcome-no-player" *ngIf="!player">
     <div class="welcome-content">
       <h1>🎮 LoL Matchmaking</h1>
+      @if (identifying) {
+      <p role="status">Identificando sua conta no League of Legends...</p>
+      } @else {
       <p>Configure seus dados para começar a usar o sistema</p>
       <button class="btn btn-primary" (click)="onOpenSettings()">
         <span>⚙️ Configurar Dados</span>
       </button>
+      }
     </div>
   </div>
 

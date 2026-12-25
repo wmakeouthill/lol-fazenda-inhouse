@@ -21,10 +21,12 @@ except ImportError:
 from app.interfaces.admin_access import deny_grpc_non_admin
 from app.interfaces.grpc.errors import fail
 from app.application.services.session_takeover_service import take_over_session
-from app.interfaces.grpc.event_emitter import grpc_event_emitter
+from app.interfaces.grpc.event_emitter import ACCOUNT_TAKEN, grpc_event_emitter
 from app.interfaces.grpc.session_metadata import get_custom_session_id
 
 logger = logging.getLogger(__name__)
+
+CONTA_EM_OUTRO_PC = "Esta conta já está aberta em outro computador."
 
 class SessionServicer(session_pb2_grpc.SessionServiceServicer):
     async def OpenEventStream(
@@ -47,6 +49,10 @@ class SessionServicer(session_pb2_grpc.SessionServiceServicer):
 
         logger.info(f"OpenEventStream started for {summoner_name} (session: {custom_session_id})")
         
+        if grpc_event_emitter.held_elsewhere(summoner_name, custom_session_id):
+            await context.abort(grpc.StatusCode.PERMISSION_DENIED, CONTA_EM_OUTRO_PC)
+            return
+
         queue: asyncio.Queue = asyncio.Queue()
         await grpc_event_emitter.register_listener(
             summoner_name, 
@@ -72,6 +78,8 @@ class SessionServicer(session_pb2_grpc.SessionServiceServicer):
             while True:
                 # Espera por eventos da fila
                 event = await queue.get()
+                if event is ACCOUNT_TAKEN:
+                    break
                 yield event
                 
         except asyncio.CancelledError:
@@ -85,6 +93,9 @@ class SessionServicer(session_pb2_grpc.SessionServiceServicer):
                 queue,
                 custom_session_id if custom_session_id else "",
             )
+
+        # só o break acima chega aqui: a conta abriu em outro PC
+        await context.abort(grpc.StatusCode.PERMISSION_DENIED, CONTA_EM_OUTRO_PC)
 
     async def Heartbeat(
         self, 
@@ -134,16 +145,7 @@ class SessionServicer(session_pb2_grpc.SessionServiceServicer):
             )
         
         try:
-            # Tenta parsear token como JSON (pode conter dados do LCU)
-            token_data = None
-            if token:
-                try:
-                    token_data = json.loads(token)
-                except:
-                    pass  # Token não é JSON, tratar como string simples
-            
-            # Validação básica - em produção, validar contra dados do LCU ou banco
-            # Por enquanto, apenas confirma se temos summoner_name e token
+            # o token é a própria sessão do app (conferida acima); sem ele não confirma
             if not token:
                 logger.warning(f"ConfirmIdentity sem token para {summoner_name}")
                 return session_pb2.ConfirmIdentityResponse(
@@ -152,15 +154,18 @@ class SessionServicer(session_pb2_grpc.SessionServiceServicer):
                 )
             
             # o app chama isto ao abrir: é aqui que o mesmo PC retoma a vaga (RF7)
-            if not await take_over_session(summoner_name, custom_session_id):
+            if grpc_event_emitter.held_elsewhere(
+                summoner_name, custom_session_id
+            ) or not await take_over_session(summoner_name, custom_session_id):
                 logger.warning("ConfirmIdentity recusado (outra instalação): %s", summoner_name)
                 context.set_code(grpc.StatusCode.PERMISSION_DENIED)
-                context.set_details("Esta conta já está aberta em outro computador.")
+                context.set_details(CONTA_EM_OUTRO_PC)
                 return session_pb2.ConfirmIdentityResponse(
                     success=False,
-                    message="Esta conta já está aberta em outro computador.",
+                    message=CONTA_EM_OUTRO_PC,
                 )
-            
+            await grpc_event_emitter.claim_account(summoner_name, custom_session_id)
+
             logger.info("Identity confirmed for %s", summoner_name)
             return session_pb2.ConfirmIdentityResponse(
                 success=True,

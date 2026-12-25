@@ -112,6 +112,7 @@ const electronAPI = {
   // ✅ CANCELLATION EVENTS
   onDraftCancelled: (callback) => ipcRenderer.on("draft-cancelled", callback),
   onGameCancelled: (callback) => ipcRenderer.on("game-cancelled", callback),
+  onGameTimeout: (callback) => ipcRenderer.on("game-timeout", callback),
 
   // ✅ QUEUE EVENTS
   onQueueUpdate: (callback) => ipcRenderer.on("queue-update", callback),

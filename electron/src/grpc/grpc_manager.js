@@ -300,7 +300,10 @@ class GrpcManager {
       console.error('[GrpcManager] Stream error:', e);
       if (this.stream === activeStream) {
         this.stream = null;
-        this.scheduleStreamReconnect('stream-error');
+        // 7: o servidor encerrou o canal porque a conta abriu em outro PC (E284); insiste devagar
+        const tomada = e.code === 7;
+        if (tomada) this.onIdentity?.(summonerName, customSessionId, e);
+        this.scheduleStreamReconnect('stream-error', tomada ? 30000 : undefined);
       }
       if (onError) onError(e);
     });

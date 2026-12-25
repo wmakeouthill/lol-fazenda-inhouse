@@ -22,6 +22,7 @@ export class ElectronEventsService {
   public matchCancelled: WritableSignal<any> = signal(null);
   public draftCancelled: WritableSignal<any> = signal(null);
   public gameCancelled: WritableSignal<any> = signal(null);
+  public gameTimeout: WritableSignal<any> = signal(null);
 
   // === ACCEPTANCE EVENTS (SIGNALS) ===
   public acceptanceTimer: WritableSignal<any> = signal(null);
@@ -64,6 +65,7 @@ export class ElectronEventsService {
   public readonly matchCancelled$: Observable<any> = toObservable(this.matchCancelled);
   public readonly draftCancelled$: Observable<any> = toObservable(this.draftCancelled);
   public readonly gameCancelled$: Observable<any> = toObservable(this.gameCancelled);
+  public readonly gameTimeout$: Observable<any> = toObservable(this.gameTimeout);
   public readonly acceptanceTimer$: Observable<any> = toObservable(this.acceptanceTimer);
   public readonly acceptanceProgress$: Observable<any> = toObservable(this.acceptanceProgress);
   public readonly draftTimer$: Observable<any> = toObservable(this.draftTimer);
@@ -141,6 +143,11 @@ export class ElectronEventsService {
           console.log('🎯 [ElectronEvents] game-cancelled recebido:', data);
           // ✅ SIGNALS FIX: Criar nova referência para evitar mutação
           this.gameCancelled.set({ ...data });
+        });
+
+        // opcional: app instalado antes desta versão não tem o ouvinte
+        globalThis.window.electronAPI.onGameTimeout?.((event: any, data: any) => {
+          this.gameTimeout.set({ ...data });
         });
 
         // ✅ ACCEPTANCE_TIMER: Timer de aceitação - atualizar contador

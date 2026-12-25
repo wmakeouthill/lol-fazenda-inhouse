@@ -1,5 +1,5 @@
 import { Injectable } from '@angular/core';
-import { BehaviorSubject, Observable } from 'rxjs';
+import { BehaviorSubject, Observable, filter } from 'rxjs';
 import { ApiService } from './api';
 
 @Injectable({
@@ -13,7 +13,8 @@ export class DiscordIntegrationService {
 
   // Observables para componentes
   private readonly usersSubject = new BehaviorSubject<any[]>([]);
-  private readonly connectionSubject = new BehaviorSubject<boolean>(false);
+  /** null: o servidor ainda não respondeu (E290). */
+  private readonly connectionSubject = new BehaviorSubject<boolean | null>(null);
 
   // Contador de instâncias para debug
   private static instanceCount = 0;
@@ -356,7 +357,7 @@ export class DiscordIntegrationService {
   }
 
   onConnectionChange(): Observable<boolean> {
-    return this.connectionSubject.asObservable();
+    return this.connectionSubject.pipe(filter((connected): connected is boolean => connected !== null));
   }
 
   checkConnection(): void {

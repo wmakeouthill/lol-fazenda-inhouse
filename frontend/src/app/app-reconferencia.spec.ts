@@ -200,4 +200,35 @@ describe('Reconferência da fase 18 na tela', () => {
 
     expect(registro.calls.allArgs().some((dados) => dados.includes(app))).toBeFalse();
   });
+
+  it('partida parada há 2 horas avisa quem está nela e não sai da tela (E279)', async () => {
+    const fixture = TestBed.createComponent(App);
+    const app = fixture.componentInstance as any;
+    app.gameData = { matchId: 7 };
+    app.inGamePhase = true;
+
+    (app.electronEvents as any).gameTimeout.set({ data: { matchId: 7 }, matchId: 7 });
+    fixture.detectChanges();
+    await assenta();
+
+    expect(caixa()?.textContent).toContain('informe o vencedor ou cancele');
+    expect(app.inGamePhase).toBeTrue();
+  });
+
+  it('quando a partida cai, a fila é conferida antes de oferecer "Entrar" (E282)', () => {
+    const app = TestBed.createComponent(App).componentInstance as any;
+    const http = TestBed.inject(HttpTestingController);
+    app.currentPlayer = ana;
+    app.draftData = { matchId: 7 };
+    app.inDraftPhase = true;
+    app.queueMembershipKnown.set(true);
+
+    app.handleCancelled({ matchId: 7 });
+
+    expect(app.queueMembershipKnown()).toBeFalse(); // o botão diz "Verificando a fila..."
+    http.match((pedido) => pedido.url.includes('/queue/status'))
+      .forEach((pedido) => pedido.flush({ playersInQueue: 1, isActive: true, isCurrentPlayerInQueue: true }));
+    expect(app._isInQueueSignal()).toBeTrue();
+    expect(app.queueMembershipKnown()).toBeTrue();
+  });
 });

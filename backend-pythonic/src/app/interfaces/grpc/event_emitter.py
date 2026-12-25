@@ -7,7 +7,8 @@ from pathlib import Path
 from typing import Dict, Set
 from uuid import uuid4
 
-from app.domain.session_identity import without_sessions
+from app.domain.names import normalize_identity
+from app.domain.session_identity import installation_of, without_sessions
 from app.infrastructure.cache.concurrency import event_bus
 from app.infrastructure.cache.state_manager import state_manager
 from app.infrastructure.database.session import AsyncSessionLocal
@@ -33,12 +34,18 @@ CRITICAL_EVENT_TYPES = {
     "draft.draft_started",
     "game.started",
 }
+# todo aviso publicado está aqui, com quem vai aos apps e por quê (E279)
+PUBLISHED_EVENTS = json.loads(Path(__file__).with_name("avisos.json").read_text("utf-8"))
 TERMINAL_EVENT_TYPES = {
     "match.cancelled",
     "draft.cancelled",
     "game.cancelled",
     "game.ended",
 }
+
+
+# posto na fila de um canal, manda o servidor encerrá-lo (E284)
+ACCOUNT_TAKEN = object()
 
 
 class GrpcEventEmitter:
@@ -52,6 +59,7 @@ class GrpcEventEmitter:
         self._summoner_sessions: Dict[str, Set[str]] = {}
         self._session_metadata: Dict[str, dict] = {}
         self._pending_critical_events: Dict[str, Dict[str, dict]] = {}
+        self._evicted: Dict[str, Set[str]] = {}  # jogador -> PCs que perderam a conta (E284)
         self._lock = asyncio.Lock()
         self._subscribed_events = False
 
@@ -127,44 +135,39 @@ class GrpcEventEmitter:
             custom_session_id,
         )
 
+    async def claim_account(self, summoner_name: str, custom_session_id: str):
+        """A conta passou para este PC: encerra os canais dela nos outros (E284)."""
+        installation = installation_of(custom_session_id)
+        if not installation:
+            return
+        summoner_key = self._normalize_summoner_key(summoner_name)
+        async with self._lock:
+            evicted = self._evicted.setdefault(summoner_key, set())
+            evicted.discard(installation)
+            for session_id in self._summoner_sessions.get(summoner_key, set()):
+                theirs = installation_of(session_id)
+                if theirs and theirs != installation:
+                    evicted.add(theirs)
+                    for queue in self._listeners.get(session_id, ()):
+                        queue.put_nowait(ACCOUNT_TAKEN)
+
+    def held_elsewhere(self, summoner_name: str, custom_session_id: str) -> bool:
+        """Este PC perdeu a conta e quem a tomou segue conectado: não toma de volta."""
+        installation = installation_of(custom_session_id)
+        summoner_key = self._normalize_summoner_key(summoner_name)
+        if installation not in self._evicted.get(summoner_key, ()):
+            return False
+        return any(
+            installation_of(session_id) not in ("", installation)
+            for session_id in self._summoner_sessions.get(summoner_key, ())
+        )
+
     def subscribe_to_event_bus(self):
         """Inscreve nos eventos do event_bus (executado na inicializacao)."""
         if self._subscribed_events:
             return
 
-        events = [
-            # Match / acceptance
-            "match.found",
-            "match.acceptance_timer",
-            "match.player_accepted",
-            "match.player_declined",
-            "match.cancelled",
-            "match.vote_cast",
-            "match.vote_result",
-            "match_vote_progress",
-            "match_vote_update",
-            "match_linked",
-            # Draft
-            "draft.draft_started",
-            "draft.draft_action",
-            "draft.draft_completed",
-            "draft.timer",
-            "draft.confirmation_update",
-            "draft.confirmed",
-            "draft.cancelled",
-            # Queue
-            "queue.queue_update",
-            # Game
-            "game.started",
-            "game.ended",
-            "game.stats_update",
-            "game.lp_update",
-            "game.loading",
-            # LCU
-            "lcu.request",
-            "lcu.connected",
-            "lcu.disconnected",
-        ]
+        events = [nome for nome, destino in PUBLISHED_EVENTS.items() if destino["apps"]]
 
         for event_type in events:
             event_bus.subscribe(event_type, self._create_handler(event_type))
@@ -315,8 +318,6 @@ class GrpcEventEmitter:
         elif event_type in {"draft.cancelled", "game.cancelled"}:
             normalized_payload = await self._attach_match_recipients(normalized_payload)
         elif event_type in {
-            "match.vote_cast",
-            "match.vote_result",
             "match_vote_progress",
             "match_vote_update",
             "match_linked",
@@ -325,9 +326,8 @@ class GrpcEventEmitter:
         elif event_type.startswith("draft.") or event_type in {
             "game.started",
             "game.ended",
-            "game.stats_update",
             "game.lp_update",
-            "game.loading",
+            "game.timeout",
         }:
             # o tique de 1s não leva o draft junto: a tela só usa o tempo
             normalized_payload = await self._attach_match_recipients(
@@ -604,7 +604,7 @@ class GrpcEventEmitter:
 
     @staticmethod
     def _normalize_summoner_key(value: str) -> str:
-        return str(value or "").strip().lower()
+        return normalize_identity(value)
 
     def _track_pending_critical_event_locked(
         self,

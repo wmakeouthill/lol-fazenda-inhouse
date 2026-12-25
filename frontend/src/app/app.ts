@@ -146,8 +146,11 @@ export class App implements OnInit, OnDestroy {
   private specialStatus: { id: string; value: boolean } | null = null;
   // segredos que o servidor diz ter, sem devolver o valor
   configuredSettings: string[] = [];
+  /** Falso depois que a busca da conta desistiu e a tela oferece configurar (E290). */
+  identifyingPlayer = true;
+
   discordStatus = {
-    isConnected: false,
+    isConnected: null as boolean | null,
     botUsername: '',
     queueSize: 0,
     activeMatches: 0,
@@ -382,6 +385,15 @@ export class App implements OnInit, OnDestroy {
     // ✅ GAME_CANCELLED: Voltar para fila
     this.electronEvents.gameCancelled$.subscribe(cancelData => {
       if (cancelData) this.handleCancelled(cancelData);
+    });
+
+    // a partida segue aberta: só quem está nela pode encerrar
+    this.electronEvents.gameTimeout$.subscribe(timeout => {
+      if (!timeout) return;
+      void this.confirmation.tell(
+        'A partida passou de 2 horas sem resultado. Para sair dela, informe o vencedor ou cancele a partida.',
+        timeout.data?.matchId ?? timeout.matchId,
+      );
     });
 
     // ✅ ACCEPTANCE_TIMER: Atualizar timer de aceitação
@@ -684,6 +696,7 @@ export class App implements OnInit, OnDestroy {
     this.audioService.stopMatchFound();
     this.clearActiveStates();
     this.currentView = 'queue';
+    this.recheckQueue();
 
     const declinedBy = data.declined_by || data.declinedBy || /^declined_by_(.+)$/.exec(data.reason ?? '')?.[1];
     // quem recusou já é avisado pela própria recusa
@@ -695,6 +708,13 @@ export class App implements OnInit, OnDestroy {
       this.addNotification('warning', 'Partida cancelada', reason);
     }
     this.cdr.detectChanges();
+  }
+
+  /** A partida caiu: quem volta à fila só o servidor sabe. Até a resposta, "Verificando a fila". */
+  private recheckQueue(): void {
+    this.queueMembershipKnown.set(false);
+    this._isInQueueSignal.set(false);
+    this.refreshQueueStatus();
   }
 
   private isOtherMatch(data: any): boolean {
@@ -2746,7 +2766,7 @@ export class App implements OnInit, OnDestroy {
         // ✅ CORREÇÃO: Mesmo com erro 409, sair da interface
         this._showMatchFoundSignal.set(false);
         this.matchFoundData = null;
-        this._isInQueueSignal.set(false);
+        this.recheckQueue();
       } else if (error.message) {
         errorMessage = error.message;
       }
@@ -2866,6 +2886,7 @@ export class App implements OnInit, OnDestroy {
         console.log(`⚠️ [App] Jogador ainda indisponível (tentativa ${attempt}):`, error);
       }
       if (attempt === 3) {
+        this.identifyingPlayer = false;
         this.addNotification('error', 'League of Legends fechado', 'Abra o League of Legends e entre na sua conta.');
       }
       await this.sleep(Math.min(500 * attempt, 5000));

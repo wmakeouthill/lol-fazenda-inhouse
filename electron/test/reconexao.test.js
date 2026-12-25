@@ -23,18 +23,26 @@ const { SessionService } = grpc.loadPackageDefinition(
   })
 ).lol_fazenda.gateway.v1;
 
-function ligarServidor(porta) {
+function ligarServidor(porta, rotas = {}) {
   const servidor = new grpc.Server();
   servidor.addService(SessionService.service, {
     Heartbeat: (_chamada, responder) => responder(null, { server_timestamp_ms: Date.now(), pong: true }),
     ConfirmIdentity: (_chamada, responder) => responder(null, { success: true }),
     OpenEventStream: (chamada) => chamada.write({ event_type: "CONNECTED", payload_json: "{}" }),
+    ...rotas,
   });
   return new Promise((resolver, rejeitar) =>
     servidor.bindAsync(`127.0.0.1:${porta}`, grpc.ServerCredentials.createInsecure(), (erro, ligada) =>
       erro ? rejeitar(erro) : resolver({ servidor, porta: ligada })
     )
   );
+}
+
+function desligar(ligado) {
+  GrpcManager.stopStream();
+  clearInterval(GrpcManager.heartbeatInterval);
+  for (const cliente of Object.values(GrpcManager)) if (cliente instanceof grpc.Client) cliente.close();
+  ligado.servidor.forceShutdown();
 }
 
 const esperar = (ms) => new Promise((resolver) => setTimeout(resolver, ms));
@@ -81,10 +89,41 @@ test("E141: depois de o servidor voltar, os eventos voltam em até 5 s", async (
     process.stdout.write(`# E141: ${fora / 1000} s fora, eventos de volta em ${levou.toFixed(1)} s\n`);
     assert.ok(levou <= 5, `levou ${levou.toFixed(1)} s`);
   } finally {
-    GrpcManager.stopStream();
-    clearInterval(GrpcManager.heartbeatInterval);
-    for (const cliente of Object.values(GrpcManager)) if (cliente instanceof grpc.Client) cliente.close();
-    ligado.servidor.forceShutdown();
+    desligar(ligado);
     Object.assign(console, { log, warn, error });
+  }
+});
+
+test("E284: o servidor encerra o canal porque a conta abriu em outro PC, e o app fica sabendo na hora", async () => {
+  const { log, error } = console;
+  const registros = [];
+  console.log = (texto) => registros.push(String(texto));
+  console.error = () => {};
+  let chamada;
+  const ligado = await ligarServidor(0, {
+    OpenEventStream: (c) => {
+      chamada = c;
+      c.write({ event_type: "CONNECTED", payload_json: "{}" });
+    },
+  });
+  let avisado;
+  const aviso = new Promise((resolver) => (avisado = resolver));
+  // a confirmação que abriu o canal também passa aqui, sem erro
+  GrpcManager.onIdentity = (nome, sessao, erro) => erro && avisado({ nome, sessao, codigo: erro.code });
+  try {
+    GrpcManager.init(`127.0.0.1:${ligado.porta}`);
+    await new Promise((resolver) => GrpcManager.startStream("Eu#BR1", "player_eu__install_a__session_1", resolver));
+    chamada.emit("error", { code: grpc.status.PERMISSION_DENIED, details: "aberta em outro computador" });
+
+    assert.deepStrictEqual(await Promise.race([aviso, esperar(3000)]), {
+      nome: "Eu#BR1",
+      sessao: "player_eu__install_a__session_1",
+      codigo: grpc.status.PERMISSION_DENIED,
+    });
+    assert.ok(registros.some((r) => r.includes("in 30000ms")), "insiste devagar");
+  } finally {
+    desligar(ligado);
+    GrpcManager.onIdentity = undefined;
+    Object.assign(console, { log, error });
   }
 });

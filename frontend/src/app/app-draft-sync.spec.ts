@@ -54,6 +54,7 @@ describe('App: sincronia do draft', () => {
     apiService: { getCurrentCustomSessionId: () => 'sessao', getMyActiveMatch: () => of(answer) },
     checkAndRestoreActiveMatch: jasmine.createSpy('restore').and.resolveTo(),
     clearActiveStates: jasmine.createSpy('clear'),
+    recheckQueue: jasmine.createSpy('recheck'),
     missingMatchCount: 0,
     ...extra,
   }), 'currentPlayer', { value: { gameName: 'Caio', tagLine: 'BR1', displayName: 'Caio#BR1' } }) as any;
@@ -71,5 +72,6 @@ describe('App: sincronia do draft', () => {
     await target.checkSyncStatus();
     expect(target.clearActiveStates).toHaveBeenCalled();
     expect(target.currentView).toBe('queue');
+    expect(target.recheckQueue).toHaveBeenCalled(); // E282
   });
 });

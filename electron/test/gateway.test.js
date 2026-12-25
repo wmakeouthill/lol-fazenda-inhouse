@@ -574,3 +574,31 @@ test("E265: parar o canal durante a confirmação só a descarta", async () => {
     assert.deepStrictEqual(timers, []);
   }
 });
+
+// a tabela do servidor: aviso que vai aos apps tem de ter tratador aqui e ouvinte na tela (E279)
+test("E279: cada aviso que o servidor manda aos apps chega a quem a tela escuta", async () => {
+  const avisos = JSON.parse(lerFonte("../backend-pythonic/src/app/interfaces/grpc/avisos.json"));
+  const canais = new Map(
+    [...lerFonte("preload.js").matchAll(/(\w+): \(callback\) =>\s*ipcRenderer\.on\(\s*"([\w-]+)"/g)]
+      .map(([, metodo, canal]) => [canal, metodo])
+  );
+  const ouvintes = [
+    "../frontend/src/app/services/electron-events.service.ts",
+    "../frontend/src/app/app.ts",
+  ].map(lerFonte).join("\n");
+  // o servidor junta os dois num aviso só antes de mandar
+  const comoSai = (nome) => (nome.startsWith("match.player_") ? "match.acceptance_progress" : nome);
+
+  const perdidos = [];
+  for (const [nome, { apps }] of Object.entries(avisos)) {
+    if (!apps) continue;
+    const app = carregar();
+    await app.contexto.dispatchGrpcGatewayEvent(
+      evento(comoSai(nome), { version: 1, teams: equipes, recipients: destinatarios })
+    );
+    const canal = app.tela[0]?.canal;
+    if (!canal || !new RegExp(`\\.${canais.get(canal)}(\\?\\.)?\\(`).test(ouvintes)) perdidos.push(`${nome} (${canal ?? "sem canal"})`);
+  }
+
+  assert.deepStrictEqual(perdidos, []);
+});

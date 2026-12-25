@@ -95,6 +95,23 @@ describe('Aceite, cancelamento e contadores', () => {
     fixture.destroy();
   });
 
+  it('E287: sem conexão e com o prazo vencido, os botões desligam e a janela diz que caiu', () => {
+    const { fixture, tela, passar, botoes } = janela();
+    fixture.componentRef.setInput('offline', true);
+    fixture.detectChanges();
+    // com tempo sobrando dá para tentar: a rede pode voltar
+    expect(botoes().map((b) => b.disabled)).toEqual([false, false]);
+
+    passar(31000);
+
+    expect(botoes().map((b) => b.disabled)).toEqual([true, true]);
+    expect(tela.querySelector('.timer-message')!.textContent).toContain('A conexão caiu');
+    fixture.componentRef.setInput('offline', false);
+    fixture.detectChanges();
+    expect(tela.querySelector('.timer-message')!.textContent).toContain('0s para aceitar');
+    fixture.destroy();
+  });
+
   it('E73: aceitar e recusar mandam um pedido só, e a falha libera os botões', async () => {
     const app = novoApp();
     const controle = TestBed.inject(HttpTestingController);

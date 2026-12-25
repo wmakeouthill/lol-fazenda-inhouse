@@ -7,6 +7,7 @@ from typing import Optional, Sequence
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.domain.names import clean_name
 from app.domain.entities.match_acceptance import MatchAcceptance
 from app.domain.repositories.match_acceptance_repository import MatchAcceptanceRepository
 
@@ -53,7 +54,7 @@ class SQLAlchemyMatchAcceptanceRepository(MatchAcceptanceRepository):
         result = await self._session.execute(
             select(MatchAcceptance).where(
                 MatchAcceptance.match_id == match_id,
-                MatchAcceptance.summoner_name == summoner_name,
+                MatchAcceptance.summoner_name == clean_name(summoner_name),
             )
         )
         return result.scalars().first()

@@ -11,9 +11,9 @@
       <span class="status" [class.connected]="lcuStatus.isConnected" [class.disconnected]="!lcuStatus.isConnected">
         🎮 {{ lcuStatus.isConnected ? 'LoL Cliente' : 'LoL Offline' }}
       </span>
-      <span class="status" [class.connected]="discordStatus.isConnected"
-        [class.disconnected]="!discordStatus.isConnected">
-        🤖 {{ discordStatus.isConnected ? 'Discord Bot' : 'Discord Off' }}
+      <span class="status" [class.connected]="discordStatus.isConnected === true"
+        [class.disconnected]="discordStatus.isConnected === false">
+        🤖 {{ discordStatus.isConnected === null ? 'Discord…' : discordStatus.isConnected ? 'Discord Bot' : 'Discord Off' }}
       </span>
     </div>
   </header>
@@ -66,7 +66,7 @@
     <!-- Dashboard -->
     @case ('dashboard') {
     <div class="view-container">
-      <app-dashboard [player]="currentPlayer" [queueStatus]="queueStatus" (joinQueue)="setCurrentView('queue')"
+      <app-dashboard [player]="currentPlayer" [identifying]="identifyingPlayer" [queueStatus]="queueStatus" (joinQueue)="setCurrentView('queue')"
         (viewHistory)="setCurrentView('history')" (openSettings)="setCurrentView('settings')">
       </app-dashboard>
     </div>
@@ -908,7 +908,7 @@
   </main>
 
   <!-- Match Found Modal -->
-  <app-match-found [matchData]="matchFoundData" [isVisible]="_showMatchFoundSignal()" [responseState]="matchResponse"
+  <app-match-found [matchData]="matchFoundData" [isVisible]="_showMatchFoundSignal()" [responseState]="matchResponse" [offline]="!isConnected"
     (acceptMatch)="onAcceptMatch($event)" (declineMatch)="onDeclineMatch($event)">
   </app-match-found>
 

@@ -18,6 +18,7 @@ import { Subscription } from 'rxjs';
 })
 export class DashboardComponent implements OnInit, OnDestroy, OnChanges {
   @Input() player: Player | null = null;
+  @Input() identifying = false;
   @Input() queueStatus: QueueStatus = {
     playersInQueue: 0,
     averageWaitTime: 0,
@@ -341,75 +342,6 @@ export class DashboardComponent implements OnInit, OnDestroy, OnChanges {
     this.loadCustomMatchesFromDatabase();
   }
 
-  private loadFromLCU(): void {
-    // ✅ CORREÇÃO TEMPORÁRIA: Desabilitar completamente para evitar loop
-    console.log('🚫 [DASHBOARD] LCU loading temporariamente desabilitado para evitar loop');
-    this.recentMatches = [];
-    this.isLoadingMatches = false;
-    this.matchHistoryError = 'Carregamento do League of Legends desabilitado temporariamente.';
-    return;
-  }
-
-  private loadFromLCUOriginal(): void {
-    // ✅ CORREÇÃO TEMPORÁRIA: Desabilitar completamente para evitar loop
-    console.log('� [DASHBOARD] LCU Original loading temporariamente desabilitado para evitar loop');
-    this.recentMatches = [];
-    this.isLoadingMatches = false;
-    this.matchHistoryError = 'Carregamento alternativo do League of Legends desabilitado temporariamente.';
-    return;
-  }
-
-  private loadFromRiotAPI(): void {
-    // Only attempt Riot API if absolutely necessary and show minimal error feedback
-    console.log('📡 Attempting to load match history from Riot API as fallback...');
-
-    const riotHistorySub = this.apiService.getPlayerMatchHistoryFromRiot(this.player!.puuid!, this.player!.region || 'br1', 5)
-      .subscribe({
-        next: (response) => {
-          this.processRiotApiMatches(response);
-          this.isLoadingMatches = false;
-          console.log('✅ Match history loaded from Riot API successfully');
-        },
-        error: (error) => {
-          // Suppress verbose error logging for Riot API failures when service is down
-          if (error.message?.includes('Riot API') || error.message?.includes('503') || error.message?.includes('API')) {
-            console.log('🚫 Riot API unavailable for match history - using fallback data');
-          } else {
-            console.warn('⚠️ Failed to load match history from Riot API:', error.message);
-          }
-
-          // Set a more user-friendly error message instead of technical details
-          this.matchHistoryError = 'Histórico indisponível - dados do League of Legends serão usados quando possível';
-          this.generateMockData(); // Fallback para dados mock
-          this.isLoadingMatches = false;
-        }
-      });
-
-    this.subscriptions.push(riotHistorySub);
-  }
-
-  private processRiotApiMatches(response: any): void {
-    if (response && response.matches && Array.isArray(response.matches)) {
-      // A API retorna apenas IDs, então vamos usar dados básicos mockados por enquanto
-      // Em uma implementação completa, faria chamadas para cada matchId para obter detalhes
-      this.recentMatches = response.matches.slice(0, 5).map((matchId: number, index: number) => {
-        return {
-          id: index + 1,
-          timestamp: Date.now() - (index * 60 * 60 * 1000), // Simular timestamps
-          isVictory: Math.random() > 0.5, // Temporário até obter dados reais
-          duration: 1500 + Math.floor(Math.random() * 1200), // 25-45 min
-          mmrChange: this.calculateMMRChange(Math.random() > 0.5),
-          gameMode: 'Ranked Solo',
-          champion: 'Unknown', // Temporário
-          kda: '0/0/0' // Temporário
-        };
-      });
-    } else {
-      // Fallback para LCU se não conseguir dados da Riot API
-      this.loadFromLCU();
-    }
-  }
-
   private processLCUMatches(response: any): void {
     // A estrutura do LCU agora retorna { success: true, matches: [...] }
     let games = null;
@@ -505,13 +437,8 @@ export class DashboardComponent implements OnInit, OnDestroy, OnChanges {
       // Força a detecção de mudanças
       this.cdr.detectChanges();
     } else {
-      this.generateMockData();
+      this.recentMatches = [];
     }
-  }
-
-  private calculateMMRChange(isWin: boolean): number {
-    const baseChange = Math.floor(Math.random() * 10) + 10; // 10-20 pontos
-    return isWin ? baseChange : -baseChange;
   }
 
   private formatGameMode(gameMode: string): string {
@@ -696,44 +623,6 @@ export class DashboardComponent implements OnInit, OnDestroy, OnChanges {
 
   // ========== FIM DOS MÉTODOS DE RANK MELHORADOS ==========
 
-  // Método para gerar dados de exemplo quando não há dados reais
-  generateMockData(): void {
-    this.recentMatches = [
-      {
-        id: 1,
-        timestamp: Date.now() - 1000 * 60 * 30, // 30 minutes ago
-        isVictory: true,
-        duration: 1800, // 30 minutes
-        mmrChange: 15,
-        gameMode: 'Personalizada',
-        champion: 'Jinx',
-        kda: '12/3/8'
-      },
-      {
-        id: 2,
-        timestamp: Date.now() - 1000 * 60 * 60 * 2, // 2 hours ago
-        isVictory: false,
-        duration: 1500, // 25 minutes
-        mmrChange: -12,
-        gameMode: 'ARAM',
-        champion: 'Yasuo',
-        kda: '8/7/5'
-      },
-      {
-        id: 3,
-        timestamp: Date.now() - 1000 * 60 * 60 * 5, // 5 hours ago
-        isVictory: true,
-        duration: 2100, // 35 minutes
-        mmrChange: 18,
-        gameMode: 'Personalizada',
-        champion: 'Thresh',
-        kda: '2/2/18'
-      }
-    ];
-
-    // Remover o erro se houver dados mockados
-    this.matchHistoryError = null;
-  }
   ngOnInit(): void {
     console.log('⚠️ [DASHBOARD] ngOnInit called - Component being initialized!');
     console.log('⚠️ [DASHBOARD] Player:', this.player?.displayName);
@@ -981,10 +870,9 @@ export class DashboardComponent implements OnInit, OnDestroy, OnChanges {
       this.lcuFallbackAttempted = true;
       this.loadFromLCUSafe();
     } else {
-      console.log('📝 [DASHBOARD] Using mock data (fallback already attempted)');
-      this.generateMockData();
+      this.recentMatches = [];
       this.isLoadingMatches = false;
-      this.matchHistoryError = 'Nenhuma partida customizada encontrada. Jogue partidas customizadas para ver o histórico.';
+      this.matchHistoryError = null;
       this.fallbackCompleted = true; // ✅ MARCAR COMO CONCLUÍDO
       this.cdr.detectChanges(); // Forçar detecção de mudanças
     }
@@ -1010,9 +898,9 @@ export class DashboardComponent implements OnInit, OnDestroy, OnChanges {
         },
         error: (error) => {
           console.warn('⚠️ [DASHBOARD] LCU fallback failed:', error);
-          this.generateMockData();
+          this.recentMatches = [];
           this.isLoadingMatches = false;
-          this.matchHistoryError = 'Histórico indisponível - usando dados de exemplo';
+          this.matchHistoryError = 'Histórico indisponível no momento.';
           this.fallbackCompleted = true; // ✅ MARCAR COMO CONCLUÍDO
           this.cdr.detectChanges(); // Forçar detecção de mudanças
         }

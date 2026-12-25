@@ -902,6 +902,7 @@ const GRPC_EVENT_MAPPING = {
   "game.ended": "game_ended",
   "game.lp_update": "game_lp_update",
   "game.cancelled": "game_cancelled",
+  "game.timeout": "game_timeout",
 };
 
 function buildGrpcEventEnvelope(event, mappedType) {
@@ -1765,6 +1766,7 @@ const WEB_SOCKET_HANDLERS = new Map([
   ["spectator_unmuted", handleSpectatorUnmutedEvent],
   ["draft_cancelled", handleDraftCancelledEvent],
   ["game_cancelled", handleGameCancelledEvent],
+  ["game_timeout", handleGameTimeoutEvent],
   ["queue_update", handleQueueUpdateMessage],
   ["backend_connection_success", handleBackendConnectionSuccessMessage],
   ["player_session_updated", handlePlayerSessionUpdatedMessage],
@@ -3242,6 +3244,13 @@ async function handleGameCancelledEvent(json) {
   } catch (error) {
     safeLog("❌ [game-cancelled] Erro ao processar game_cancelled:", error);
   }
+}
+
+// passou de 2 h sem resultado: a partida segue aberta, a tela só avisa
+async function handleGameTimeoutEvent(json) {
+  const currentSummoner = await getCurrentSummonerFromLCU();
+  if (!(await isMatchFoundForThisPlayer(json.data || json, currentSummoner))) return;
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("game-timeout", json);
 }
 
 // ✅ NOVO: Sistema de Validação de Ações do Jogo

@@ -1021,3 +1021,65 @@ async def test_parar_so_volta_depois_que_o_servidor_morreu(servidor: Servidor) -
     servidor.parar()
     abertas = [p for p in (servidor.porta, servidor.porta_grpc) if _porta_aberta(p)]
     assert not abertas, "o servidor antigo ainda responde: o reinício falaria com ele"
+
+
+@pytest.mark.parametrize(
+    ("etapa", "aviso"),
+    [
+        ("aceite", "match_cancelled"),
+        ("draft", "draft_cancelled"),
+        ("confirmacao", "draft_cancelled"),
+        ("partida", "game_cancelled"),
+    ],
+)
+async def test_e279_cancelar_tira_os_10_em_cada_etapa(novos, etapa: str, aviso: str) -> None:
+    clientes = await novos(*_nomes())
+    if etapa == "aceite":
+        await entrar_na_fila(clientes)
+        match_id = await partida_encontrada(clientes)
+    else:
+        match_id = await ate_o_draft(clientes)
+    if etapa in ("confirmacao", "partida"):
+        await jogar(clientes, match_id)
+    if etapa == "partida":
+        respostas = await asyncio.gather(*[c.confirmar(match_id) for c in clientes])
+        assert [r.status_code for r in respostas] == [200] * 10
+        assert await esperar(
+            lambda: all(c.recebidos("game_started", match_id) for c in clientes), 8
+        )
+
+    resposta = await clientes[3].post(f"match/{match_id}/cancel", {})
+
+    assert resposta.status_code == 200, resposta.text
+    assert await esperar(
+        lambda: all(c.recebidos(aviso, match_id) for c in clientes), 8
+    ), f"{aviso} chegou a {sum(bool(c.recebidos(aviso, match_id)) for c in clientes)} de 10"
+
+
+async def test_e284_quem_perde_a_conta_para_outro_pc_fica_sabendo(novos, servidor: Servidor) -> None:
+    nome = _nomes(1)[0]
+    (pc1,) = await novos(nome)
+    assert await pc1.confirmar_identidade() is True
+    pc2 = Cliente(nome, servidor.porta, servidor.porta_grpc, "install_outro_pc")
+    try:
+        await pc2.conectar()
+        assert await pc2.confirmar_identidade() is True
+
+        fechado = grpc.StatusCode.PERMISSION_DENIED
+        assert await esperar(lambda: pc1.canal_encerrado == fechado, 8), pc1.canal_encerrado
+        # o PC antigo insiste (o app novo e o antigo): não toma a conta de volta
+        assert await pc1.confirmar_identidade() == fechado
+        pc1.canal_encerrado = None
+        with pytest.raises(AssertionError):
+            await pc1.conectar()
+        assert pc1.canal_encerrado == fechado
+        assert pc2.canal_encerrado is None
+    finally:
+        await pc2.fechar()
+
+    # o outro fechou o app: a conta volta para quem pedir
+    fim = asyncio.get_running_loop().time() + 8
+    while await pc1.confirmar_identidade() is not True:
+        assert asyncio.get_running_loop().time() < fim, "a conta não voltou"
+        await asyncio.sleep(0.1)
+    await pc1.conectar()

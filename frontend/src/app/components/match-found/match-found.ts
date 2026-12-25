@@ -38,6 +38,7 @@ export class MatchFoundComponent implements OnInit, OnDestroy {
   isVisible = input<boolean>(false);
   /** Resposta do próprio jogador: enquanto está no ar ou já aceita, não há novo clique. */
   responseState = input<'idle' | 'sending' | 'accepted'>('idle');
+  offline = input(false);
 
   // ✅ MODERNIZADO: Usando output() para @Output
   acceptMatch = output<number>();
@@ -68,7 +69,10 @@ export class MatchFoundComponent implements OnInit, OnDestroy {
       .some(player => player.isCurrentUser && player.acceptanceStatus === 'accepted');
   });
 
-  canAnswer = computed(() => this.responseState() === 'idle' && !this.iAccepted());
+  /** O prazo venceu sem conexão: nenhuma resposta chega mais ao servidor. */
+  lostAtDeadline = computed(() => this.offline() && this.acceptTimeLeft() <= 0);
+
+  canAnswer = computed(() => this.responseState() === 'idle' && !this.iAccepted() && !this.lostAtDeadline());
 
   // ✅ MODERNIZADO: Timer urgente com computed
   isTimerUrgent = computed(() => this.acceptTimeLeft() <= 10);

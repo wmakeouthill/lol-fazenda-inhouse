@@ -10,6 +10,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.domain.names import clean_name
 from app.domain.entities.discord_lol_link import DiscordLolLink
 from app.domain.repositories.discord_lol_link_repository import DiscordLolLinkRepository
 
@@ -80,7 +81,7 @@ class SQLAlchemyDiscordLolLinkRepository(DiscordLolLinkRepository):
         """Busca vínculo pelo nome de invocador."""
         result = await self._session.execute(
             select(DiscordLolLink).where(
-                func.lower(DiscordLolLink.summoner_name) == func.lower(summoner_name)
+                func.lower(DiscordLolLink.summoner_name) == func.lower(clean_name(summoner_name))
             )
         )
         return result.scalars().first()

@@ -52,6 +52,7 @@ $dark-panel: #1a1a2e;
   align-items: center;
   justify-content: space-between;
   gap: 20px;
+  flex-wrap: wrap; // o que não cabe desce de linha, em vez de ser cortado (E285)
 }
 
 .title-section {
@@ -167,6 +168,9 @@ $dark-panel: #1a1a2e;
 
 .status-section {
   display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  min-width: 0;
   align-items: center;
   gap: 8px;
   text-align: right;

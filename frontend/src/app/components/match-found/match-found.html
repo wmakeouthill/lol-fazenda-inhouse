@@ -273,7 +273,7 @@
           <span class="time-left">{{ acceptTimeLeft() }}</span>
         </div>
         <div class="timer-message">
-          <p>{{ acceptTimeLeft() }}s para aceitar</p>
+          <p role="status">{{ lostAtDeadline() ? 'A conexão caiu. Aguardando o servidor voltar.' : acceptTimeLeft() + 's para aceitar' }}</p>
         </div>
       </div>
 

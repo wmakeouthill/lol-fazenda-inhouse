@@ -51,6 +51,7 @@ class Cliente:
         self.eventos: list[tuple[str, dict[str, Any]]] = []
         self._canal: grpc.aio.Channel | None = None
         self._leitura: asyncio.Task | None = None
+        self.canal_encerrado: grpc.StatusCode | None = None  # o servidor fechou o canal
 
     def novo_sid(self) -> str:
         """Mesmo PC e mesmo nome, processo novo do app."""
@@ -82,8 +83,8 @@ class Cliente:
             async for evento in stub.OpenEventStream(pedido, metadata=self._metadados):
                 tipo = evento.event_type.lower().replace(".", "_")
                 self.eventos.append((tipo, json.loads(evento.payload_json or "{}")))
-        except grpc.aio.AioRpcError:
-            pass  # servidor caiu ou o canal foi fechado
+        except grpc.aio.AioRpcError as erro:
+            self.canal_encerrado = erro.code()  # servidor caiu ou o canal foi fechado
 
     async def fechar(self) -> None:
         if self._canal is not None:

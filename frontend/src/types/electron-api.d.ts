@@ -47,6 +47,7 @@ declare global {
       onMatchCancelled: (callback: (event: any, data: any) => void) => void;
       onDraftCancelled: (callback: (event: any, data: any) => void) => void;
       onGameCancelled: (callback: (event: any, data: any) => void) => void;
+      onGameTimeout?: (callback: (event: any, data: any) => void) => void;
 
       // === QUEUE EVENTS ===
       onQueueUpdate: (callback: (event: any, data: any) => void) => void;

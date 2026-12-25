@@ -10,6 +10,7 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.domain.names import clean_name
 from app.domain.entities.queue_player import QueuePlayer
 from app.domain.enums.lane import Lane
 from app.domain.repositories.queue_player_repository import QueuePlayerRepository
@@ -82,7 +83,7 @@ class SQLAlchemyQueuePlayerRepository(QueuePlayerRepository):
             active_only: Se True, retorna apenas se estiver ativo na fila
         """
         query = select(QueuePlayer).where(
-            func.lower(QueuePlayer.summoner_name) == func.lower(summoner_name)
+            func.lower(QueuePlayer.summoner_name) == func.lower(clean_name(summoner_name))
         )
         if active_only:
             query = query.where(QueuePlayer.active.is_(True))
@@ -133,7 +134,7 @@ class SQLAlchemyQueuePlayerRepository(QueuePlayerRepository):
             select(func.count())
             .select_from(QueuePlayer)
             .where(
-                func.lower(QueuePlayer.summoner_name) == func.lower(summoner_name),
+                func.lower(QueuePlayer.summoner_name) == func.lower(clean_name(summoner_name)),
                 QueuePlayer.active.is_(True)
             )
         )
@@ -144,7 +145,7 @@ class SQLAlchemyQueuePlayerRepository(QueuePlayerRepository):
         """Remove jogador da fila pelo nome."""
         result = cast(CursorResult[Any], await self._session.execute(
             delete(QueuePlayer).where(
-                func.lower(QueuePlayer.summoner_name) == func.lower(summoner_name)
+                func.lower(QueuePlayer.summoner_name) == func.lower(clean_name(summoner_name))
             )
         ))
         return (result.rowcount or 0) > 0
@@ -158,7 +159,7 @@ class SQLAlchemyQueuePlayerRepository(QueuePlayerRepository):
         result = cast(CursorResult[Any], await self._session.execute(
             delete(QueuePlayer).where(
                 func.lower(QueuePlayer.summoner_name).in_(
-                    [func.lower(name) for name in summoner_names]
+                    [func.lower(clean_name(name)) for name in summoner_names]
                 )
             )
         ))
@@ -177,7 +178,7 @@ class SQLAlchemyQueuePlayerRepository(QueuePlayerRepository):
         """Atualiza status de aceitação."""
         await self._session.execute(
             update(QueuePlayer)
-            .where(func.lower(QueuePlayer.summoner_name) == func.lower(summoner_name))
+            .where(func.lower(QueuePlayer.summoner_name) == func.lower(clean_name(summoner_name)))
             .values(
                 acceptance_status=1 if accepted else 2,
             )
