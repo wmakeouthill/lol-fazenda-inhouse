@@ -7,7 +7,7 @@ Task que monitora a fila e cria partidas automaticamente.
 import logging
 from typing import Optional
 
-from app.infrastructure.cache.concurrency import event_bus
+from app.infrastructure.cache.concurrency import DistributedLock, event_bus
 from app.infrastructure.database.session import AsyncSessionLocal
 from app.infrastructure.repositories.queue_player_repository_impl import (
     SQLAlchemyQueuePlayerRepository,
@@ -60,7 +60,8 @@ class MatchmakingOrchestratorTask(BackgroundTask):
         try:
             self._creating_match = True
             
-            async with AsyncSessionLocal() as session:
+            # a trava vale até o commit da partida: ninguém entra nem sai da fila no meio
+            async with DistributedLock("queue").acquire(), AsyncSessionLocal() as session:
                 # 1. Verifica se há jogadores suficientes
                 queue_service = QueueService(
                     SQLAlchemyPlayerRepository(session),
@@ -120,34 +121,33 @@ class MatchmakingOrchestratorTask(BackgroundTask):
                 # quem ficou na fila precisa ver que os 10 saíram
                 remaining = await queue_service.get_queue_state()
                 await publish_queue_update(remaining, [p.summoner_name for p in remaining.players])
-                
-                logger.info(
-                    f"[Matchmaking] ✅ Match #{match.id} criada! "
-                    f"Blue: {match.team1_players[:5]} | "
-                    f"Red: {match.team2_players[:5]}"
-                )
-                
-                # 5. Inicia processo de aceitação (fora da transação DB)
-                acceptance_service = get_match_acceptance_service()
-                await acceptance_service.create_acceptance(
-                    match_id=match.id,
-                    player_names=summoner_names,
-                    timeout_seconds=30,
-                    player_session_ids=player_session_ids,
-                )
-                
-                logger.info(
-                    f"[Matchmaking] 🎯 Sessão de aceitação iniciada para match #{match.id}"
-                )
-                
-                # 6. Publica evento de match criada
-                await event_bus.publish("matchmaking.match_created", {
-                    "match_id": match.id,
-                    "players": summoner_names,
-                    "team1": match.team1_players,
-                    "team2": match.team2_players,
-                    "customSessionIds": list(player_session_ids.values()),
-                })
+
+            logger.info(
+                f"[Matchmaking] ✅ Match #{match.id} criada! "
+                f"Blue: {match.team1_players[:5]} | "
+                f"Red: {match.team2_players[:5]}"
+            )
+            
+            # 5. Inicia processo de aceitação (fora da transação e da trava)
+            acceptance_service = get_match_acceptance_service()
+            await acceptance_service.create_acceptance(
+                match_id=match.id,
+                player_names=summoner_names,
+                player_session_ids=player_session_ids,
+            )
+            
+            logger.info(
+                f"[Matchmaking] 🎯 Sessão de aceitação iniciada para match #{match.id}"
+            )
+            
+            # 6. Publica evento de match criada
+            await event_bus.publish("matchmaking.match_created", {
+                "match_id": match.id,
+                "players": summoner_names,
+                "team1": match.team1_players,
+                "team2": match.team2_players,
+                "customSessionIds": list(player_session_ids.values()),
+            })
                 
         except Exception as e:
             logger.error(f"[Matchmaking] ❌ Erro ao criar match: {e}", exc_info=True)

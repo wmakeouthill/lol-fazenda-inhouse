@@ -146,7 +146,11 @@ class MatchAcceptanceService:
 
         # Auto-accept bots (se habilitado)
         if self._auto_accept_bots:
-            await self._auto_accept_bot_players(match_id, player_names)
+            tarefa = asyncio.create_task(
+                self._auto_accept_bot_players(match_id, player_names)
+            )
+            self._background_tasks.add(tarefa)
+            tarefa.add_done_callback(self._background_tasks.discard)
         
         return state
 
@@ -677,6 +681,8 @@ class MatchAcceptanceService:
                     custom_mmr=custom_mmr,
                     custom_session_id=entry.get("customSessionId"),
                 )
+                if entry.get("joinTime"):  # quem não teve culpa mantém o lugar
+                    queue_player.join_time = datetime.fromisoformat(str(entry["joinTime"]))
                 await queue_repo.remove_by_summoner_name(name)
                 await queue_repo.add(queue_player)
                 

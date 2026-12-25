@@ -414,6 +414,11 @@ class MatchmakingService:
                 "customSessionId": queue_player.custom_session_id if queue_player else None,
                 "mmr": mmr_by_name.get(name.lower(), 0),
                 "customLp": custom_lp_value,
+                "joinTime": (
+                    queue_player.join_time.isoformat()
+                    if queue_player and queue_player.join_time
+                    else None
+                ),
                 "teamIndex": index,
                 "team": 1 if index < 5 else 2,
                 "primaryLane": primary_lane,

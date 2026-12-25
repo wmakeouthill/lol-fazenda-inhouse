@@ -38,7 +38,7 @@ from app.interfaces.api.v1.dependencies.services import (
     get_queue_service,
     get_idempotency_service,
 )
-from app.application.services.queue_service import QueueService
+from app.application.services.queue_service import QueueService, publish_queue_events
 from app.application.services.idempotency_service import (
     IdempotencyService,
     IdempotencyConflictError,
@@ -96,6 +96,7 @@ async def get_queue_status(
                 primaryLane=player.primary_lane.value,
                 secondaryLane=player.secondary_lane.value,
                 isCurrentPlayer=is_current,
+                joinTime=getattr(player, "joined_at", None),
             )
         )
 
@@ -151,9 +152,9 @@ async def join_queue(
     if header_session_id:
         request.custom_session_id = header_session_id
     elif not request.custom_session_id:
-        logger.warning(
-            "[Queue] join sem X-Custom-Session-Id summoner=%s — eventos gRPC podem nao chegar",
-            request.summoner_name,
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Reabra o aplicativo para entrar na fila: a sessão dele não foi enviada.",
         )
     
     payload = {
@@ -213,6 +214,13 @@ async def join_queue(
         status_code=status.HTTP_201_CREATED,
         response_body=result_payload,
     )
+    await publish_queue_events(
+        summoner_name=request.summoner_name,
+        custom_session_id=request.custom_session_id or "",
+        state=state,
+        player_left=False,
+        position=position,
+    )
 
     logger.info(
         "[Idempotency] completed queue.join key=%s summoner=%s",
@@ -231,7 +239,7 @@ async def join_queue(
 async def leave_queue(
     response: Response,
     x_summoner_name: str = Depends(required_summoner_name_header),
-    idempotency_key: str = Header(..., alias="Idempotency-Key", max_length=100),
+    idempotency_key: Optional[str] = Header(None, alias="Idempotency-Key", max_length=100),
     x_custom_session_id: Optional[str] = Header(None, alias="X-Custom-Session-Id"),
     service: QueueService = Depends(get_queue_service),
     idempotency_service: IdempotencyService = Depends(get_idempotency_service),
@@ -239,29 +247,32 @@ async def leave_queue(
     """
     Remove jogador da fila de matchmaking.
     """
-    payload = {
-        "action": "queue.leave",
-        "summoner_name": x_summoner_name,
-    }
+    # a tela sem Electron sai sem chave: aí não há o que repetir
+    idempotency_result = None
+    if idempotency_key:
+        payload = {
+            "action": "queue.leave",
+            "summoner_name": x_summoner_name,
+        }
 
-    try:
-        idempotency_result = await idempotency_service.begin(
-            scope="queue.leave",
-            key=idempotency_key,
-            payload=payload,
-        )
-    except IdempotencyConflictError as exc:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+        try:
+            idempotency_result = await idempotency_service.begin(
+                scope="queue.leave",
+                key=idempotency_key,
+                payload=payload,
+            )
+        except IdempotencyConflictError as exc:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
 
-    if idempotency_result.is_replay and idempotency_result.response_body is not None:
-        logger.info(
-            "[Idempotency] replay queue.leave key=%s summoner=%s",
-            idempotency_key,
-            x_summoner_name,
-        )
-        if response is not None and idempotency_result.response_status is not None:
-            response.status_code = idempotency_result.response_status
-        return idempotency_result.response_body
+        if idempotency_result.is_replay and idempotency_result.response_body is not None:
+            logger.info(
+                "[Idempotency] replay queue.leave key=%s summoner=%s",
+                idempotency_key,
+                x_summoner_name,
+            )
+            if response is not None and idempotency_result.response_status is not None:
+                response.status_code = idempotency_result.response_status
+            return idempotency_result.response_body
 
     await service.leave_queue(x_summoner_name, custom_session_id=x_custom_session_id)
     result_payload = {
@@ -269,10 +280,17 @@ async def leave_queue(
         "message": f"Jogador {x_summoner_name} removido da fila",
     }
 
-    await idempotency_service.complete(
-        idempotency_result.request,
-        status_code=status.HTTP_200_OK,
-        response_body=result_payload,
+    if idempotency_result:
+        await idempotency_service.complete(
+            idempotency_result.request,
+            status_code=status.HTTP_200_OK,
+            response_body=result_payload,
+        )
+    await publish_queue_events(
+        summoner_name=x_summoner_name,
+        custom_session_id=x_custom_session_id or "",
+        state=await service.get_queue_state(),
+        player_left=True,
     )
 
     logger.info(

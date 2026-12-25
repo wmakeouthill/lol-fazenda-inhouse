@@ -37,6 +37,7 @@ class QueuePlayerInfo(BaseModel):
     primary_lane: str = Field(default="fill", alias="primaryLane", description="Lane preferencial")
     secondary_lane: str = Field(default="fill", alias="secondaryLane", description="Lane secundária")
     is_current_player: bool = Field(default=False, alias="isCurrentPlayer", description="Se é o jogador atual")
+    join_time: Optional[datetime] = Field(default=None, alias="joinTime", description="Quando entrou na fila")
     custom_session_id: Optional[str] = Field(
         default=None,
         alias="customSessionId",

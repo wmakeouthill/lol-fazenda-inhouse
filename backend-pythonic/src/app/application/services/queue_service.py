@@ -186,6 +186,10 @@ class QueueService:
         2. Verifica se tem partida em andamento
         3. Limpa estados inconsistentes automaticamente
         """
+        # a partida ativa vale mais que o estado gravado no jogador
+        if current_match:
+            raise PlayerBusyError(summoner_name, player.state)
+
         # Estados válidos que permitem entrar na fila
         if player.state in (PlayerState.IDLE.value, PlayerState.DISCONNECTED.value):
             # Verifica se há registros inativos na fila e limpa
@@ -207,18 +211,12 @@ class QueueService:
             await self._player_repo.update_state(summoner_name, PlayerState.IDLE)
             return
 
-        # Se não tem partida mas o estado diz que está ocupado, corrige
-        if not current_match:
-            # Limpa estado inconsistente
-            await self._player_repo.update_state(summoner_name, PlayerState.IDLE)
-            # Limpa qualquer entrada inativa na fila
-            queue_entry = await self._queue_repo.get_by_summoner_name(summoner_name, active_only=False)
-            if queue_entry and not queue_entry.active:
-                await self._queue_repo.delete(queue_entry.id)
-            return
-
-        # Se tem partida em andamento, não pode entrar na fila
-        raise PlayerBusyError(summoner_name, player.state)
+        # Sem partida ativa, mas o estado diz que está ocupado: corrige
+        await self._player_repo.update_state(summoner_name, PlayerState.IDLE)
+        # Limpa qualquer entrada inativa na fila
+        queue_entry = await self._queue_repo.get_by_summoner_name(summoner_name, active_only=False)
+        if queue_entry and not queue_entry.active:
+            await self._queue_repo.delete(queue_entry.id)
 
     async def _ensure_not_in_queue(self, summoner_name: str) -> None:
         if await self._queue_repo.is_in_queue(summoner_name):
@@ -255,6 +253,8 @@ class QueueService:
         """
         summoner_name = clean_name(summoner_name)
         async with DistributedLock("queue").acquire():
+            current_match = await self._find_current_match(summoner_name)
+
             # Verifica se está realmente na fila (apenas ativos)
             if not await self._queue_repo.is_in_queue(summoner_name):
                 # Limpa qualquer registro inativo que possa existir
@@ -264,8 +264,9 @@ class QueueService:
                 )
                 if queue_entry and not queue_entry.active:
                     await self._queue_repo.delete(queue_entry.id)
-                # Garante que o estado do jogador está correto
-                await self._player_repo.update_state(summoner_name, PlayerState.IDLE)
+                # Garante que o estado do jogador está correto (em partida, o dela vale)
+                if not current_match:
+                    await self._player_repo.update_state(summoner_name, PlayerState.IDLE)
                 raise PlayerNotInQueueError(summoner_name)
 
             queue_entry = await self._queue_repo.get_by_summoner_name(
@@ -355,20 +356,20 @@ class QueueService:
     ) -> int:
         """
         Remove jogadores da fila para uma partida.
-        
+        Quem chama segura a trava da fila até o commit da partida.
+
         Returns:
             Número de jogadores removidos
         """
-        async with DistributedLock("queue").acquire():
-            removed = await self._queue_repo.remove_many(summoner_names)
-            
-            # Atualiza estados
-            await self._player_repo.bulk_update_state(
-                summoner_names,
-                PlayerState.ACCEPTING_MATCH,
-            )
-            
-            return removed
+        removed = await self._queue_repo.remove_many(summoner_names)
+
+        # Atualiza estados
+        await self._player_repo.bulk_update_state(
+            summoner_names,
+            PlayerState.ACCEPTING_MATCH,
+        )
+
+        return removed
 
     @staticmethod
     def _build_queue_rating_snapshot(player: Player) -> tuple[int, int]:
@@ -502,7 +503,7 @@ async def publish_queue_update(state: QueueStateResponse, recipients: list[str])
             "primaryLane": player.primary_lane.value,
             "secondaryLane": player.secondary_lane.value,
             "queuePosition": position,
-            "joinTime": player.joined_at.isoformat(),
+            "joinTime": player.joined_at.isoformat() if player.joined_at else None,
             "waitTimeSeconds": player.wait_time_seconds,
             "isCurrentPlayer": False,
         }
@@ -524,3 +525,30 @@ async def publish_queue_update(state: QueueStateResponse, recipients: list[str])
             ],
         },
     )
+
+
+async def publish_queue_events(
+    *,
+    summoner_name: str,
+    custom_session_id: str = "",
+    state: QueueStateResponse,
+    player_left: bool,
+    position: int | None = None,
+) -> None:
+    queue_event = "queue.player_left" if player_left else "queue.player_joined"
+    recipients = [player.summoner_name for player in state.players]
+    event_recipients = sorted({summoner_name, *recipients})
+
+    event_payload = {
+        "summonerName": summoner_name,
+        "queueSize": state.total_players,
+        "recipients": event_recipients,
+    }
+    if custom_session_id:
+        event_payload["customSessionId"] = custom_session_id
+        event_payload["targetCustomSessionId"] = custom_session_id
+    if position is not None:
+        event_payload["position"] = position
+
+    await event_bus.publish(queue_event, event_payload)
+    await publish_queue_update(state, event_recipients)

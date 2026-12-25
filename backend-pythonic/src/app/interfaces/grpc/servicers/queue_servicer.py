@@ -3,7 +3,7 @@ import logging
 import grpc
 
 from app.domain.names import normalize_identity
-from app.application.services.queue_service import QueueService, publish_queue_update
+from app.application.services.queue_service import QueueService, publish_queue_events
 from app.domain.enums.lane import Lane
 from app.domain.exceptions import (
     DiscordLinkRequiredError,
@@ -16,7 +16,6 @@ from app.domain.schemas.queue_schema import (
     JoinQueueRequest as DomainJoinQueueRequest,
     QueueStateResponse,
 )
-from app.infrastructure.cache.concurrency import event_bus
 from app.infrastructure.config.settings import settings
 from app.infrastructure.database.session import AsyncSessionLocal
 from app.infrastructure.repositories.discord_lol_link_repository_impl import (
@@ -79,7 +78,7 @@ class QueueServicer(queue_pb2_grpc.QueueServiceServicer):
                 )
                 await session.commit()
 
-            await _publish_queue_events(
+            await publish_queue_events(
                 summoner_name=summoner_name,
                 custom_session_id=custom_session_id,
                 state=state,
@@ -143,7 +142,7 @@ class QueueServicer(queue_pb2_grpc.QueueServiceServicer):
                 state = await service.get_queue_state()
                 await session.commit()
 
-            await _publish_queue_events(
+            await publish_queue_events(
                 summoner_name=summoner_name,
                 custom_session_id=custom_session_id,
                 state=state,
@@ -178,30 +177,3 @@ def _require_discord_validation() -> bool:
         or settings.DISCORD_GUILD_ID
         or settings.DISCORD_QUEUE_CHANNEL_ID
     )
-
-
-async def _publish_queue_events(
-    *,
-    summoner_name: str,
-    custom_session_id: str = "",
-    state: QueueStateResponse,
-    player_left: bool,
-    position: int | None = None,
-) -> None:
-    queue_event = "queue.player_left" if player_left else "queue.player_joined"
-    recipients = [player.summoner_name for player in state.players]
-    event_recipients = sorted({summoner_name, *recipients})
-
-    event_payload = {
-        "summonerName": summoner_name,
-        "queueSize": state.total_players,
-        "recipients": event_recipients,
-    }
-    if custom_session_id:
-        event_payload["customSessionId"] = custom_session_id
-        event_payload["targetCustomSessionId"] = custom_session_id
-    if position is not None:
-        event_payload["position"] = position
-
-    await event_bus.publish(queue_event, event_payload)
-    await publish_queue_update(state, event_recipients)

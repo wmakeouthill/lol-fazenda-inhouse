@@ -199,6 +199,7 @@ async def test_queue_join_idempotent_replay() -> None:
     key = str(uuid.uuid4())
     headers = {
         "X-Summoner-Name": "Player#BR1",
+        "X-Custom-Session-Id": "sessao-1",
         "Idempotency-Key": key,
     }
     payload = {
@@ -263,6 +264,7 @@ async def test_queue_join_parallel_same_key() -> None:
     key = str(uuid.uuid4())
     headers = {
         "X-Summoner-Name": "Parallel#BR1",
+        "X-Custom-Session-Id": "sessao-1",
         "Idempotency-Key": key,
     }
     payload = {
