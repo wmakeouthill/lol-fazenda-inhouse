@@ -6,7 +6,7 @@ import { Component, OnInit, OnDestroy, ChangeDetectorRef, ChangeDetectionStrateg
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { HttpClient } from '@angular/common/http';
-import { ChampionService } from '../../services/champion.service';
+import { ChampionService, championFromActions } from '../../services/champion.service';
 import { DataDragonService } from '../../services/data-dragon.service';
 import { BotService } from '../../services/bot.service';
 import { DraftanyModalComponent } from './draft-champion-modal';
@@ -951,7 +951,7 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
       }
     }
 
-    return champion || null;
+    return champion || championFromActions(this.session(), championId);
   }
 
   // ✅ NOVO: Carregar campeões no início do draft

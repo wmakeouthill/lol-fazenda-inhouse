@@ -1,4 +1,4 @@
-import { provideHttpClientTesting } from '@angular/common/http/testing';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { of, throwError } from 'rxjs';
 import { App } from './app';
@@ -148,5 +148,79 @@ describe('Configuração do Discord (E240, E253 a E255)', () => {
     expect(new Set(larguras).size).withContext(larguras.join(' ')).toBe(1);
     expect(tela.textContent).toContain('ID do canal de voz');
     expect(tela.textContent).not.toContain('Nome do canal de voz');
+  });
+
+  // pela tela, com o servidor respondendo como responde com um Discord falso (E377)
+  it('clicar nos três botões grava, mostra a recusa, a falta de permissão e o bot religando (E377)', async () => {
+    const { fixture, app, avisos, ultimo } = abrir();
+    spyOn(app, 'isSpecialUser').and.returnValue(true);
+    spyOn(app.discordService, 'checkConnection');
+    spyOn(app.discordService, 'requestDiscordUsers');
+    const http = TestBed.inject(HttpTestingController);
+    const tela = fixture.nativeElement as HTMLElement;
+    const desenhar = () => { fixture.changeDetectorRef.markForCheck(); fixture.detectChanges(); };
+    app.setCurrentView('settings');
+    app.setupDiscordStatusListener();
+    desenhar();
+    await fixture.whenStable();
+    const digitar = (id: string, valor: string) => {
+      const campo = tela.querySelector<HTMLInputElement>(`#${id}`)!;
+      campo.value = valor;
+      campo.dispatchEvent(new Event('input'));
+    };
+    const clicar = (botao: string) =>
+      [...tela.querySelectorAll('button')].find((b) => b.textContent!.includes(botao))!.click();
+    const responde = (rota: string, corpo: object, status = 200) => {
+      const pedido = http.expectOne((p) => p.url.endsWith(rota));
+      pedido.flush(corpo, { status, statusText: '' });
+      return pedido.request.body;
+    };
+    const situacao = (corpo: object) => {
+      app.discordService.lastStatusRequest = 0;
+      app.discordService.requestDiscordStatus();
+      responde('/discord/status', corpo);
+      desenhar();
+      http.match((p) => p.url.endsWith('/discord/users')); // a lista não é o assunto
+    };
+
+    digitar('discordBotToken', ' token-falso ');
+    clicar('Configurar Discord Bot');
+    expect(responde('/config/discord-token', { message: 'Token do Discord configurado com sucesso' }))
+      .toEqual({ token: 'token-falso' });
+    expect(ultimo().slice(0, 3)).toEqual(['success', 'Token Configurado', 'Token do Discord configurado com sucesso']);
+    clicar('Configurar Discord Bot');
+    responde('/config/discord-token', { detail: 'O Discord recusou este token. Nada foi gravado.' }, 400);
+    expect(ultimo()[2]).toBe('O Discord recusou este token. Nada foi gravado.');
+
+    // o botão do servidor grava servidor e canal juntos: sem o canal, diz o que falta
+    digitar('discordGuildId', '111111111111111111');
+    clicar('Configurar Guild ID');
+    expect(ultimo()[1]).toBe('Canal Vazio');
+    digitar('discordChannel', 'canal-geral');
+    clicar('Configurar Canal');
+    responde('/config/discord-channel', { detail: 'ID do canal inválido: são de 17 a 20 números.' }, 400);
+    expect(ultimo()[2]).toBe('ID do canal inválido: são de 17 a 20 números.');
+
+    digitar('discordChannel', '222222222222222222');
+    clicar('Configurar Guild ID');
+    expect(responde('/config/discord-channel', { message: 'Canal do Discord configurado com sucesso' }))
+      .toEqual({ channelId: '222222222222222222', guildId: '111111111111111111' });
+    expect(ultimo()[0]).toBe('success');
+
+    const falta = 'O bot está sem permissão para mover pessoas entre canais.';
+    situacao({ isConnected: true, username: 'RoboDaCasa', problem: falta });
+    expect(tela.querySelector('.aviso-discord')?.textContent).toContain(falta);
+    expect(tela.textContent).toContain('Discord Bot conectado');
+
+    situacao({ isConnected: false });
+    expect(tela.textContent).not.toContain('Discord Bot conectado');
+    expect(tela.textContent).toContain('Discord Off');
+    avisos.calls.reset();
+    clicar('Configurar Canal'); // com o bot religando o servidor grava sem conferir no Discord
+    responde('/config/discord-channel', { message: 'Canal do Discord configurado com sucesso' });
+    expect(ultimo()[0]).toBe('success');
+    situacao({ isConnected: true, username: 'RoboDaCasa' });
+    expect(tela.textContent).toContain('Discord Bot conectado');
+    expect(tela.querySelector('.aviso-discord')).toBeNull();
   });
 });

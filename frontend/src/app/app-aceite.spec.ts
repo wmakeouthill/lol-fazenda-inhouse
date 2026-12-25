@@ -67,6 +67,26 @@ describe('Aceite, cancelamento e contadores', () => {
     return { fixture, tela, mostrar, passar, botoes, componente: fixture.componentInstance };
   };
 
+  it('E399: tempo restante zero continua zero na tela do aceite', () => {
+    const app = novoApp();
+    app.handleMatchFound({ data: partida({ secondsRemaining: 12 }) });
+
+    app.handleBackendMessage({ type: 'acceptance_timer', matchId: 7, secondsRemaining: 0 });
+
+    expect(app.matchFoundData.acceptanceTimer).toBe(0);
+  });
+
+  it('E397: aviso de aceite que chega depois do cancelamento não abre contagem; a partida seguinte abre', () => {
+    const app = novoApp();
+    app.handleCancelled({ matchId: 7 });
+
+    app.handleMatchFound({ data: partida({ secondsRemaining: 30 }) });
+    expect(app._showMatchFoundSignal()).toBeFalse();
+
+    app.handleMatchFound({ data: partida({ matchId: 8, secondsRemaining: 30 }) });
+    expect(app._showMatchFoundSignal()).toBeTrue();
+  });
+
   it('E73: a contagem não congela ao clicar; com o pedido no ar os botões travam', () => {
     const { fixture, passar, botoes, componente } = janela();
     botoes()[0].click();
@@ -209,9 +229,10 @@ describe('Aceite, cancelamento e contadores', () => {
   it('E78: os outros motivos também são ditos', () => {
     const app = novoApp();
     const aviso = spyOn(app, 'addNotification');
-    for (const reason of ['timeout', 'confirmation_timeout', 'qualquer_outro']) {
-      app.handleMatchFound({ data: partida() });
-      app.handleCancelled({ data: { matchId: 7, reason } });
+    // cada partida com o seu número, como o servidor faz: o aviso de uma já cancelada é ignorado (E397)
+    for (const [matchId, reason] of [[7, 'timeout'], [8, 'confirmation_timeout'], [9, 'qualquer_outro']]) {
+      app.handleMatchFound({ data: partida({ matchId }) });
+      app.handleCancelled({ data: { matchId, reason } });
     }
     expect(aviso.calls.allArgs().map((a: any) => a[2])).toEqual([
       'O tempo para aceitar acabou.',

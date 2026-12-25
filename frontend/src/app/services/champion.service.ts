@@ -1,8 +1,19 @@
 import { Injectable } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { Observable, of, BehaviorSubject } from 'rxjs';
-import { map, catchError, switchMap, tap } from 'rxjs/operators';
+import { map, catchError, switchMap, tap, timeout } from 'rxjs/operators';
+import { ApiService } from './api';
 import { DataDragonService } from './data-dragon.service';
+
+const LIST_TIMEOUT_MS = 8000;
+
+/** Sem lista nenhuma, o nome que o servidor mandou na própria ação (E411). */
+export function championFromActions(session: any, championId: number): { id: string; key: string; name: string } | null {
+  const players = [session?.teams?.blue, session?.teams?.red].flatMap(team => team?.players ?? []);
+  const action = [...(session?.phases ?? []), ...(session?.actions ?? []), ...players.flatMap(p => p.actions ?? [])]
+    .find(a => String(a?.championId) === String(championId) && a.championName);
+  return action ? { id: action.championName, key: String(championId), name: action.championName } : null;
+}
 
 export interface ChampionData {
   id: string;
@@ -38,7 +49,8 @@ export class ChampionService {
 
   constructor(
     private http: HttpClient,
-    private dataDragon: DataDragonService
+    private dataDragon: DataDragonService,
+    private api: ApiService
   ) { }
 
 
@@ -151,15 +163,16 @@ export class ChampionService {
   /**
    * Load all champions from Data Dragon
    */
-  private loadChampions(): Observable<ChampionResponse> {
+  private loadChampions(): Observable<unknown> {
     if (this.championsLoaded) {
-      return of({} as ChampionResponse);
+      return of(true);
     }
 
     this.loadingSubject.next(true);
 
     return this.dataDragon.resolveVersion().pipe(
-      switchMap(() => this.http.get<ChampionResponse>(`${this.dataDragon.baseUrl}/data/pt_BR/champion.json`)),
+      switchMap(() => this.http.get<ChampionResponse>(`${this.dataDragon.baseUrl}/data/pt_BR/champion.json`)
+        .pipe(timeout(LIST_TIMEOUT_MS))),
       tap(response => {
         console.log('🔍 [ChampionService] Loaded champions from Data Dragon:', Object.keys(response.data).length);
 
@@ -167,15 +180,41 @@ export class ChampionService {
         Object.values(response.data).forEach(champion => {
           this.championsCache.set(champion.key, champion);
         });
-
-        this.championsLoaded = true;
-        this.loadingSubject.next(false);
       }),
       catchError(error => {
         console.error('❌ [ChampionService] Error loading champions:', error);
+        return of(null);
+      }),
+      // sem a lista da Riot, ou sem saber a versão (a reserva é velha), o servidor completa (E411, E407)
+      switchMap(riot => riot && this.dataDragon.isResolved
+        ? of(true)
+        : this.loadFromServer().pipe(map(server => !!riot || server))),
+      tap(loaded => {
+        this.championsLoaded = loaded;
         this.loadingSubject.next(false);
-        return of({} as ChampionResponse);
       })
+    );
+  }
+
+  /** Acrescenta o que falta com a lista do próprio servidor; diz se veio a lista de verdade. */
+  private loadFromServer(): Observable<boolean> {
+    return this.http.get<any[]>(`${this.api.getBaseUrl()}/champions/`).pipe(
+      timeout(LIST_TIMEOUT_MS),
+      map(list => {
+        // sem imagem é a lista de reserva do servidor: vale para os nomes e pergunta de novo depois
+        const version = /\/cdn\/([^/]+)\//.exec(list[0]?.image_url ?? '')?.[1];
+        if (version) this.dataDragon.suggestVersion(version);
+        for (const champion of list) {
+          const key = String(champion.id);
+          if (this.championsCache.has(key)) continue;
+          this.championsCache.set(key, {
+            id: champion.key, key, name: champion.name, title: champion.title, tags: champion.tags,
+            image: { full: `${champion.key}.png` },
+          } as ChampionData);
+        }
+        return !!version;
+      }),
+      catchError(() => of(false))
     );
   }
 

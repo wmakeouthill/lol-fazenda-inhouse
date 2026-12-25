@@ -6,6 +6,7 @@ import { Player, QueueStatus, Match } from '../../interfaces';
 import { ApiService } from '../../services/api';
 import { ChampionService } from '../../services/champion.service';
 import { DataDragonService } from '../../services/data-dragon.service';
+import { recentGames } from '../../services/lol-history';
 import { Subscription } from 'rxjs';
 
 @Component({
@@ -86,6 +87,11 @@ export class DashboardComponent implements OnDestroy, OnChanges {
         this.dataLoaded = true;
       }, 100);
     });
+  }
+
+  /** Carregando até a primeira resposta: antes dela, "nenhuma partida" seria chute (E427). */
+  get matchesPending(): boolean {
+    return this.isLoadingMatches || (!this.fallbackCompleted && !this.matchHistoryError);
   }
 
   private resetDashboardState(): void {
@@ -268,6 +274,12 @@ export class DashboardComponent implements OnDestroy, OnChanges {
     if (this.isLoadingMatches) {
       console.log('⏳ [DASHBOARD] Already loading matches, skipping...');
       return;
+    }
+
+    // "Tentar Novamente": as travas de uma vez só valem para a carga automática, não depois do erro (E417)
+    if (this.matchHistoryError) {
+      this.customMatchesAttempted = this.lcuFallbackAttempted = this.fallbackCompleted = false;
+      this.matchHistoryError = null;
     }
 
     // ✅ CORREÇÃO: Se já tem dados e não precisa recarregar, skip
@@ -801,7 +813,7 @@ export class DashboardComponent implements OnDestroy, OnChanges {
     console.log('🎮 [DASHBOARD] Attempting safe LCU load (one-time fallback)...');
 
     const playerIdentifier = this.getPlayerIdentifier(this.player!);
-    const lcuSub = this.apiService.getLCUMatchHistoryAll(3) // Buscar últimas 3 partidas
+    const lcuSub = recentGames(this.apiService, 3) // últimas 3; logo após abrir o LoL, insiste (E417)
       .subscribe({
         next: (response) => {
           console.log('✅ [DASHBOARD] LCU match history loaded:', response);

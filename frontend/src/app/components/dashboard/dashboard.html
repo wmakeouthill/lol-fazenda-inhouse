@@ -191,7 +191,7 @@
     <h2>📈 Atividade Recente</h2>
 
     <!-- Loading State -->
-    <div class="loading-matches" *ngIf="isLoadingMatches">
+    <div class="loading-matches" *ngIf="matchesPending">
       <div class="loading-spinner">⏳</div>
       <p>Carregando histórico de partidas...</p>
     </div>
@@ -272,12 +272,12 @@
     <!-- No matches state -->
     <div
       class="no-matches"
-      *ngIf="recentMatches.length === 0 && !isLoadingMatches && !matchHistoryError"
+      *ngIf="recentMatches.length === 0 && !matchesPending && !matchHistoryError"
     >
       <div class="no-matches-icon">🎮</div>
       <p>Nenhuma partida recente encontrada</p>
       <p class="no-matches-subtitle">
-        Jogue algumas partidas para ver sua atividade aqui!
+        O LoL não trouxe partidas no histórico. Se ele acabou de abrir, elas podem ainda não ter carregado.
       </p>
     </div>
 

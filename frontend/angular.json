@@ -99,6 +99,7 @@
               "src/testing/sem-canal-ao-vivo.ts"
             ],
             "tsConfig": "tsconfig.spec.json",
+            "karmaConfig": "karma.conf.js",
             "inlineStyleLanguage": "scss",
             "assets": [
               {

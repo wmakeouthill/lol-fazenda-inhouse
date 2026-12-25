@@ -47,7 +47,7 @@
           <ng-container *ngFor="let ban of getTeamBans('blue'); let i = index; trackBy: trackByChampion">
             <div class="banned-champion">
               <img class="banned-img" [src]="ban.image || (dataDragon.baseUrl + '/img/champion/' + ban.id + '.png')"
-                [alt]="ban.name" />
+                [alt]="ban.name" (error)="$any($event.target).src = 'assets/images/champion-placeholder.svg'" />
               <span class="banned-name">{{ ban.name }}</span>
               <span class="auto-choice" *ngIf="isAutomaticChoice(ban.id)">escolha automática</span>
             </div>
@@ -65,7 +65,7 @@
           <div class="pick-slot" [class.current-turn]="isCurrentPlayer(player)">
             <ng-container *ngIf="getPlayerPick('blue', player) as champ; else pickPlaceholder">
               <img class="champion-img"
-                [src]="champ.image || (dataDragon.baseUrl + '/img/champion/' + champ.id + '.png')" [alt]="champ.name" />
+                [src]="champ.image || (dataDragon.baseUrl + '/img/champion/' + champ.id + '.png')" [alt]="champ.name" (error)="$any($event.target).src = 'assets/images/champion-placeholder.svg'" />
               <div class="pick-info">
                 <div class="player-header">
                   <div class="player-info-text">
@@ -134,7 +134,7 @@
           <ng-container *ngFor="let ban of getTeamBans('red'); let i=index; trackBy: trackByChampion">
             <div class="banned-champion">
               <img class="banned-img" [src]="ban.image || (dataDragon.baseUrl + '/img/champion/' + ban.id + '.png')"
-                [alt]="ban.name" />
+                [alt]="ban.name" (error)="$any($event.target).src = 'assets/images/champion-placeholder.svg'" />
               <span class="banned-name">{{ ban.name }}</span>
               <span class="auto-choice" *ngIf="isAutomaticChoice(ban.id)">escolha automática</span>
             </div>
@@ -152,7 +152,7 @@
           <div class="pick-slot" [class.current-turn]="isCurrentPlayer(player)">
             <ng-container *ngIf="getPlayerPick('red', player) as champ; else pickPlaceholderRed">
               <img class="champion-img"
-                [src]="champ.image || (dataDragon.baseUrl + '/img/champion/' + champ.id + '.png')" [alt]="champ.name" />
+                [src]="champ.image || (dataDragon.baseUrl + '/img/champion/' + champ.id + '.png')" [alt]="champ.name" (error)="$any($event.target).src = 'assets/images/champion-placeholder.svg'" />
               <div class="pick-info">
                 <div class="player-header">
                   <div class="player-info-text">

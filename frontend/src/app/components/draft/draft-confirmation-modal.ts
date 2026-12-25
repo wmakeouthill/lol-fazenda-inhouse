@@ -5,7 +5,7 @@ import { computed, Component, OnInit, OnDestroy, ChangeDetectionStrategy, Change
 import { CommonModule } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
 import { firstValueFrom, Subscription } from 'rxjs';
-import { ChampionService } from '../../services/champion.service';
+import { ChampionService, championFromActions } from '../../services/champion.service';
 import { DataDragonService } from '../../services/data-dragon.service';
 import { ApiService } from '../../services/api';
 import { ElectronEventsService } from '../../services/electron-events.service';
@@ -289,7 +289,7 @@ export class DraftConfirmationModalComponent implements OnInit, OnDestroy {
       }
     }
 
-    return champion;
+    return champion || championFromActions(this.session(), championId);
   }
 
   // ✅ NOVO: Verificar se jogador confirmou

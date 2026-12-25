@@ -62,6 +62,27 @@ describe('Partida em andamento', () => {
     fixture.destroy();
   });
 
+  // o draft guardado pelo servidor traz o nome em cada ação (E425)
+  const acao = (type: string, team: number, championId: number, championName: string) =>
+    ({ type, team, championId, championName, status: 'completed' });
+  const acoes = [acao('ban', 1, 1, 'Annie'), acao('ban', 2, 2, 'Olaf'), acao('pick', 1, 32, 'Amumu')];
+
+  for (const [onde, extra] of [['só nas ações', {}], ['também em blueBans/redBans', { blueBans: [1], redBans: [2] }]] as const) {
+    it(`E425: sem a lista da Riot, bans e escolhas usam o nome que o servidor mandou (${onde})`, () => {
+      const { fixture, texto, chegar } = reaberta({
+        team1: [{ summonerName: 'Ana#BR1', championId: 32 }], team2: [{ summonerName: 'Bia#BR1' }],
+        pickBanData: { actions: acoes, phases: acoes }, ...extra,
+      });
+      (TestBed.inject(ChampionService).getChampionName as jasmine.Spy).and.callFake((id: number) => `Champion ${id}`);
+      chegar(); // a carga terminou sem a lista
+
+      const bans = Array.from(fixture.nativeElement.querySelectorAll('.ban-item'), (b: any) => b.textContent.trim());
+      expect(bans).toEqual(['Annie', 'Olaf']);
+      expect(texto()).toContain('🏆 Amumu');
+      fixture.destroy();
+    });
+  }
+
   it('E326: a duração continua do tempo que o servidor conta, sem recomeçar em 0:00', () => {
     const { fixture, texto } = reaberta({
       team1: [{ summonerName: 'Ana#BR1' }], team2: [{ summonerName: 'Bia#BR1' }], pickBanData: { elapsedSeconds: 754 },

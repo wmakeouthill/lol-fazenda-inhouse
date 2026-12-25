@@ -1,7 +1,7 @@
 import { Injectable } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { BehaviorSubject, Observable, of } from 'rxjs';
-import { catchError, map, shareReplay } from 'rxjs/operators';
+import { catchError, map, shareReplay, timeout } from 'rxjs/operators';
 
 /**
  * Serviço centralizado para gerenciar a versão do Data Dragon.
@@ -26,6 +26,7 @@ export class DataDragonService {
     resolveVersion(): Observable<string> {
         if (this._initialized) return of(this.version);
         this._latest$ ??= this.http.get<string[]>('https://ddragon.leagueoflegends.com/api/versions.json').pipe(
+            timeout(8000),
             map(versions => {
                 // a configurada que chegou durante a consulta vence
                 if (!this._initialized && versions?.[0]) this._version$.next(versions[0]);
@@ -38,6 +39,16 @@ export class DataDragonService {
             shareReplay(1),
         );
         return this._latest$;
+    }
+
+    /** A versão veio da configuração ou do Data Dragon, e não da reserva. */
+    get isResolved(): boolean {
+        return this._initialized || !!this._latest$;
+    }
+
+    /** A versão que o servidor usa, quando não há configurada (E407). */
+    suggestVersion(version: string): void {
+        if (!this._initialized) this._version$.next(version);
     }
 
     /** Observable da versão atual do Data Dragon */

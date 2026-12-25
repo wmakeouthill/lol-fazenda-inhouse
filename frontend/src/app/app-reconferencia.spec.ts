@@ -245,4 +245,30 @@ describe('Reconferência da fase 18 na tela', () => {
 
     expect(app.gameData.elapsedSeconds).toBe(64);
   });
+
+  it('o aviso de fim de outra partida não fecha a tela nem a pergunta desta; o desta fecha (E363)', async () => {
+    const fixture = TestBed.createComponent(App);
+    const app = fixture.componentInstance as any;
+    const cancelou = cancelamentos();
+    const fim = async (aviso: object) => {
+      app.electronEvents.gameEnded.set(aviso);
+      fixture.detectChanges();
+      await assenta();
+    };
+    app.currentPlayer = ana;
+    app.draftData = { matchId: 8 };
+    app.inDraftPhase = true;
+    const saida = app.exitDraft();
+    await assenta();
+
+    await fim({ matchId: 7 });
+    expect(app.inDraftPhase).toBeTrue();
+    expect(caixa()).not.toBeNull();
+
+    await fim({ match_id: 8 }); // o monitor do jogo manda só com este nome
+    expect(app.inDraftPhase).toBeFalse();
+    expect(caixa()).toBeNull();
+    await saida;
+    expect(cancelou).toEqual([]);
+  });
 });

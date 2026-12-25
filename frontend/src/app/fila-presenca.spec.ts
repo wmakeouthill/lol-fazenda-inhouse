@@ -1,7 +1,7 @@
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
-import { NEVER, of, Subject } from 'rxjs';
+import { NEVER, of, Subject, throwError } from 'rxjs';
 import { App } from './app';
 import { LaneSelectorComponent } from './components/lane-selector/lane-selector';
 import { QueueComponent } from './components/queue/queue';
@@ -312,6 +312,35 @@ describe('Presença na fila', () => {
       await consulta('none');
 
       expect(aviso).not.toHaveBeenCalled();
+    });
+
+    // o servidor não tem canal em tempo real para o navegador: só a consulta pode avisar
+    it('E361: no navegador, sem o app, a consulta começa e a saída da fila avisa uma vez', async () => {
+      (App.prototype as any).initializeAppSequence.and.callThrough();
+      spyOn(servidor, 'checkHealth').and.returnValue(of({} as any));
+      spyOn(servidor, 'onWebSocketReady').and.returnValue(throwError(() => new Error('Timeout')));
+      for (const alheio of ['setupDiscordStatusListener', 'startLCUStatusCheck',
+        'loadConfigFromDatabase', 'startPeriodicUpdates']) spyOn(app, alheio);
+      const micro = async () => { for (let i = 0; i < 20; i++) await null; };
+      const passa = async (status: string) => {
+        situacao = { status };
+        app.lastBackendAction = 0;
+        jasmine.clock().tick(app.POLLING_INTERVAL_MS);
+        await micro();
+      };
+
+      jasmine.clock().install();
+      try {
+        await app.initializeAppSequence();
+        await passa('in_queue');
+        await passa('none');
+        await passa('none');
+
+        expect(aviso).toHaveBeenCalledOnceWith(...perdi);
+      } finally {
+        app.stopIntelligentPolling();
+        jasmine.clock().uninstall();
+      }
     });
   });
 });

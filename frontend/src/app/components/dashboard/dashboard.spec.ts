@@ -1,6 +1,6 @@
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
-import { TestBed } from '@angular/core/testing';
+import { discardPeriodicTasks, fakeAsync, TestBed, tick } from '@angular/core/testing';
 import { of, Subject, throwError } from 'rxjs';
 import { App } from '../../app';
 import { ApiService } from '../../services/api';
@@ -30,15 +30,17 @@ describe('Conta sem partidas', () => {
     return tela;
   };
 
-  it('E288: o painel mostra a atividade vazia, nunca partidas de exemplo', () => {
+  it('E288: o painel mostra a atividade vazia, nunca partidas de exemplo', fakeAsync(() => {
     spyOn(api, 'getLCUMatchHistoryAll').and.returnValue(nada);
     const tela = painel();
+    tick(60_000);
+    discardPeriodicTasks();
     expect(tela.recentMatches).toEqual([]);
     expect(tela.matchHistoryError).toBeNull();
-  });
+  }));
 
   it('E288: sem o LoL, diz que o histórico está indisponível e não inventa', () => {
-    spyOn(api, 'getLCUMatchHistoryAll').and.returnValue(throwError(() => new Error('LoL fechado')));
+    spyOn(api, 'getLCUMatchHistoryAll').and.returnValue(throwError(() => new Error('lockfile not found')));
     const tela = painel();
     expect(tela.recentMatches).toEqual([]);
     expect(tela.matchHistoryError).toBe('Histórico indisponível no momento.');
@@ -210,7 +212,7 @@ describe('Atividade Recente ao abrir o app', () => {
       pedidos.push({ nome, resposta });
       return resposta;
     });
-    spyOn(api, 'getLCUMatchHistoryAll').and.returnValue(throwError(() => new Error('LoL fechado')));
+    spyOn(api, 'getLCUMatchHistoryAll').and.returnValue(throwError(() => new Error('lockfile not found')));
     spyOn(api, 'getCustomMatchesCount').and.returnValue(of({ success: true, count: 1 }));
     spyOn(api, 'getLeaderboard').and.returnValue(of({ success: true, data: [] }));
     spyOn(TestBed.inject(ChampionService), 'isLoaded').and.returnValue(true);
@@ -295,4 +297,136 @@ describe('Atividade Recente ao abrir o app', () => {
     responde(1);
     expect(lidas()).toEqual([2]);
   });
+});
+
+// Logo depois de abrir, o LoL recusa o histórico ou o devolve vazio (E417)
+describe('Atividade Recente com o LoL ainda carregando', () => {
+  const recusado = throwError(() => new Error('LCU status 400: {}'));
+  const comJogo = of({ success: true, matches: [{ gameId: 7, gameCreation: 1, gameDuration: 900 }] });
+  let doBanco: any;
+  let lidas: jasmine.Spy;
+
+  function painel(respostas: any[]) {
+    TestBed.configureTestingModule({ providers: [provideHttpClient(), provideHttpClientTesting()] });
+    const api = TestBed.inject(ApiService);
+    doBanco = spyOn(api, 'getCustomMatches').and.returnValue(nada);
+    lidas = spyOn(api, 'getLCUMatchHistoryAll')
+      .and.callFake(() => (respostas.length > 1 ? respostas.shift() : respostas[0]));
+    spyOn(api, 'getCustomMatchesCount').and.returnValue(of({ success: true, count: 0 }));
+    spyOn(api, 'getLeaderboard').and.returnValue(of({ success: true, data: [] }));
+    spyOn(TestBed.inject(ChampionService), 'isLoaded').and.returnValue(true);
+    const fixture = TestBed.createComponent(DashboardComponent);
+    const tela = fixture.componentInstance as any;
+    tela.player = eu;
+    tela.loadRecentMatches();
+    const tela_ = () => {
+      fixture.detectChanges();
+      return fixture.nativeElement as HTMLElement;
+    };
+    return { fixture, tela, html: tela_ };
+  }
+
+  it('E417: clicar em "Tentar Novamente" busca de novo depois da recusa', fakeAsync(() => {
+    const respostas: any[] = [recusado];
+    const { tela, html } = painel(respostas);
+    tick(60_000);
+    expect(tela.matchHistoryError).toBe('Histórico indisponível no momento.');
+
+    respostas[0] = comJogo;
+    const botao = Array.from(html().querySelectorAll('button'))
+      .find(b => b.textContent!.includes('Tentar Novamente'))!;
+    botao.click();
+    tick(60_000);
+    discardPeriodicTasks();
+
+    expect(tela.recentMatches.length).toBe(1);
+    expect(tela.matchHistoryError).toBeNull();
+  }));
+
+  it('E417: vazio e recusado, depois o jogo: mostra o jogo sem ninguém clicar', fakeAsync(() => {
+    const { tela } = painel([nada, recusado, comJogo]);
+    tick(60_000);
+    discardPeriodicTasks();
+
+    expect(tela.recentMatches.length).toBe(1);
+    expect(tela.matchHistoryError).toBeNull();
+  }));
+
+  it('E417: vazio até o fim não trata a pessoa como quem nunca jogou', fakeAsync(() => {
+    const { html } = painel([nada]);
+    tick(60_000);
+    discardPeriodicTasks();
+    const texto = html().textContent!.replace(/\s+/g, ' ');
+
+    expect(texto).toContain('O LoL não trouxe partidas no histórico.');
+    expect(texto).not.toContain('Jogue algumas partidas');
+  }));
+
+  it('E417: na troca de conta durante a insistência, a leitura da anterior não entra', fakeAsync(() => {
+    const { tela } = painel([nada, comJogo]);
+    tick(1_000);
+
+    doBanco.and.returnValue(of({ success: true, matches: [{ id: 99, winnerTeam: 'team1',
+      team1_players: ['Bia#BR1'], team2_players: [], created_at: new Date().toISOString() }] }));
+    tela.player = { id: 2, gameName: 'Bia', tagLine: 'BR1', summonerName: 'Bia#BR1' };
+    tela.ngOnChanges();
+    tick(60_000);
+    discardPeriodicTasks();
+
+    expect(lidas.calls.count()).toBe(1);
+    expect(tela.recentMatches.map((m: any) => m.id)).toEqual([99]);
+  }));
+
+  it('E417: sair do painel durante a insistência encerra a busca', fakeAsync(() => {
+    const { fixture, tela } = painel([nada, comJogo]);
+    tick(1_000);
+
+    fixture.destroy();
+    tick(60_000);
+    discardPeriodicTasks();
+
+    expect(lidas.calls.count()).toBe(1);
+    expect(tela.recentMatches).toEqual([]);
+  }));
+});
+
+// "Nenhuma partida recente" só depois de alguém responder que não há (E427)
+describe('Atividade Recente antes da primeira resposta', () => {
+  for (const campeoesProntos of [true, false]) {
+    it(`E427: carregando, sem piscar "nenhuma partida" (campeões ${campeoesProntos ? 'já' : 'ainda não'} carregados)`, fakeAsync(() => {
+      TestBed.configureTestingModule({ providers: [provideHttpClient(), provideHttpClientTesting()] });
+      const api = TestBed.inject(ApiService);
+      const banco = new Subject<any>();
+      const campeoes = new Subject<any>();
+      spyOn(api, 'getCustomMatches').and.returnValue(banco);
+      spyOn(api, 'getLCUMatchHistoryAll').and.returnValue(nada);
+      spyOn(api, 'getCustomMatchesCount').and.returnValue(of({ success: true, count: 0 }));
+      spyOn(api, 'getLeaderboard').and.returnValue(of({ success: true, data: [] }));
+      spyOn(TestBed.inject(ChampionService), 'isLoaded').and.returnValue(campeoesProntos);
+      spyOn(TestBed.inject(ChampionService), 'preloadChampions').and.returnValue(campeoes);
+      const fixture = TestBed.createComponent(DashboardComponent);
+      const texto = () => {
+        fixture.detectChanges();
+        return (fixture.nativeElement as HTMLElement).textContent!;
+      };
+      const carregando = () => {
+        const agora = texto();
+        expect(agora).toContain('Carregando histórico de partidas');
+        expect(agora).not.toContain('Nenhuma partida recente');
+      };
+
+      fixture.componentRef.setInput('player', eu);
+      carregando(); // antes de a busca começar
+      campeoes.next({});
+      tick(100);
+      carregando(); // o servidor ainda não respondeu
+      banco.next({ success: true, matches: [] });
+      carregando(); // o LoL veio vazio: ainda insiste
+      tick(60_000);
+      discardPeriodicTasks();
+
+      expect(texto()).toContain('Nenhuma partida recente encontrada');
+      expect(texto()).not.toContain('Carregando histórico de partidas');
+    }));
+  }
 });

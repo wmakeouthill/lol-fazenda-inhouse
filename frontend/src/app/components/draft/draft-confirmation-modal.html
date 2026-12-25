@@ -50,7 +50,7 @@
               class="ban-slot"
               *ngFor="let ban of getTeamBans('blue'); let i = index"
             >
-              <img [src]="ban.image" [alt]="ban.name" class="ban-img" />
+              <img [src]="ban.image" [alt]="ban.name" (error)="$any($event.target).src = 'assets/images/champion-placeholder.svg'" class="ban-img" />
               <span class="ban-name">{{ ban.name }}</span>
               <span class="auto-choice" *ngIf="isAutomaticChoice(ban)">escolha automática</span>
             </div>
@@ -104,7 +104,7 @@
                 <div class="champion-info" *ngIf="slot.champion">
                   <img
                     [src]="slot.champion.image"
-                    [alt]="slot.champion.name"
+                    [alt]="slot.champion.name" (error)="$any($event.target).src = 'assets/images/champion-placeholder.svg'"
                     class="champion-img"
                   />
                   <span class="champion-name"> {{ slot.champion.name }} </span>
@@ -128,7 +128,7 @@
               class="ban-slot"
               *ngFor="let ban of getTeamBans('red'); let i = index"
             >
-              <img [src]="ban.image" [alt]="ban.name" class="ban-img" />
+              <img [src]="ban.image" [alt]="ban.name" (error)="$any($event.target).src = 'assets/images/champion-placeholder.svg'" class="ban-img" />
               <span class="ban-name">{{ ban.name }}</span>
               <span class="auto-choice" *ngIf="isAutomaticChoice(ban)">escolha automática</span>
             </div>
@@ -182,7 +182,7 @@
                 <div class="champion-info" *ngIf="slot.champion">
                   <img
                     [src]="slot.champion.image"
-                    [alt]="slot.champion.name"
+                    [alt]="slot.champion.name" (error)="$any($event.target).src = 'assets/images/champion-placeholder.svg'"
                     class="champion-img"
                   />
                   <span class="champion-name">{{ slot.champion.name }}</span>

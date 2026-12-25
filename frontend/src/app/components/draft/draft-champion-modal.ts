@@ -115,6 +115,7 @@ export class DraftanyModalComponent implements OnInit, OnChanges {
           if (loaded) {
             // ✅ CORREÇÃO CRÍTICA: Buscar TODOS os campeões do ChampionService
             this.champions = this.championService.getAllChampions();
+            this.invalidateCache(); // a grade desenhada antes da lista chegar ficava vazia
             console.log(`✅ [DraftanyModal] ${this.champions.length} campeões carregados!`);
             console.log('🔍 [DraftanyModal] Primeiros 5 campeões:', this.champions.slice(0, 5).map(c => ({ id: c.id, name: c.name })));
             this.organizeChampionsByRole();
