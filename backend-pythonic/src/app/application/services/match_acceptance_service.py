@@ -9,7 +9,7 @@ import asyncio
 import logging
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Optional, Any, cast
+from typing import Any, Awaitable, Callable, Optional, cast
 
 from app.domain.bots import is_system_bot
 from app.domain.names import stored_name
@@ -132,25 +132,42 @@ class MatchAcceptanceService:
             player_session_ids=player_session_ids,
         )
         
-        match_found_payload = await self._build_match_found_payload(
+        try:
+            await self._announce_match_found(
+                match_id, player_names, timeout, player_session_ids
+            )
+        finally:
+            # liga mesmo que o aviso falhe: sem ele a partida nunca venceria
+            self._start_timer(match_id, timeout)
+
+        self._schedule_bot_accepts(match_id, player_names)
+        
+        return state
+
+    async def _announce_match_found(
+        self,
+        match_id: int,
+        player_names: list[str],
+        timeout_seconds: int,
+        player_session_ids: Optional[dict[str, str]],
+    ) -> None:
+        payload = await self._build_match_found_payload(
             match_id=match_id,
             player_names=player_names,
-            timeout_seconds=timeout,
+            timeout_seconds=timeout_seconds,
             player_session_ids=player_session_ids,
         )
 
         # CRÍTICO: dispara os dois caminhos ao mesmo tempo para todos os 10 jogadores.
         await asyncio.gather(
-            self._notify_match_found(player_names, match_found_payload),
-            event_bus.publish("match.found", match_found_payload),
+            self._notify_match_found(player_names, payload),
+            event_bus.publish("match.found", payload),
         )
-        
-        # Inicia timer DEPOIS de notificar (para não bloquear)
-        self._start_timer(match_id, timeout)
 
-        self._schedule_bot_accepts(match_id, player_names)
-        
-        return state
+    def is_live(self, match_id: int) -> bool:
+        """A partida em aceite tem um cronômetro andando."""
+        timer = self._active_timers.get(match_id)
+        return timer is not None and not timer.done()
 
     async def restore_session(
         self,
@@ -161,6 +178,7 @@ class MatchAcceptanceService:
         timeout_seconds: Optional[int] = None,
         player_session_ids: Optional[dict[str, str]] = None,
         version: int = 0,
+        announce_if_new: bool = False,
     ) -> str:
         """
         Reconstroi sessao de aceitacao em memoria a partir do estado persistido.
@@ -179,6 +197,7 @@ class MatchAcceptanceService:
         async with self._lock:
             self._stop_timer(match_id)
 
+            nunca_avisada = await state_manager.get_acceptance_state(match_id) is None
             await state_manager.remove_acceptance(match_id)
             state = await state_manager.create_acceptance(
                 match_id=match_id,
@@ -223,6 +242,10 @@ class MatchAcceptanceService:
         elif outcome == "timed_out":
             await self._handle_timeout(match_id)
         else:
+            if announce_if_new and nunca_avisada:
+                await self._announce_match_found(
+                    match_id, player_names, timeout, player_session_ids
+                )
             self._schedule_bot_accepts(
                 match_id, [n for n, ok in state.players.items() if ok is None]
             )
@@ -1149,10 +1172,40 @@ class MatchAcceptanceService:
     
     async def cancel_while_accepting(self, match_id: int, reason: str) -> Any:
         """
-        Cancela a partida que ainda está em aceite: libera os 10 e devolve à fila
-        quem aceitou, tudo na mesma transação.
+        Cancela a partida que ainda está em aceite e devolve à fila quem aceitou.
 
         Retorna a partida cancelada, ou None se ela já tinha saído do aceite.
+        """
+        from app.domain.entities.match_acceptance import MatchAcceptance
+
+        async def aceitaram(session: Any, match: Any) -> list[str]:
+            return list(await session.scalars(
+                select(MatchAcceptance.summoner_name)
+                .where(MatchAcceptance.match_id == match.id)
+                .where(MatchAcceptance.accepted.is_(True))
+                .order_by(MatchAcceptance.id)
+            ))
+
+        match = await self.cancel_and_requeue(
+            match_id, reason, MatchStatus.ACCEPTING, aceitaram
+        )
+        if match is not None:
+            self._stop_timer(match_id)
+        return match
+
+    async def cancel_and_requeue(
+        self,
+        match_id: int,
+        reason: str,
+        from_status: MatchStatus,
+        returning: Callable[[Any, Any], Awaitable[Optional[list[str]]]],
+    ) -> Any:
+        """
+        Cancela a partida que está em `from_status`: libera os 10 e devolve à fila
+        os nomes que `returning` indicar, tudo na mesma transação.
+
+        Retorna a partida cancelada, ou None se ela já saiu dessa etapa ou se
+        `returning` respondeu None (não há o que cancelar).
         """
         from app.infrastructure.database.session import AsyncSessionLocal
         from app.infrastructure.repositories.player_repository_impl import SQLAlchemyPlayerRepository
@@ -1161,7 +1214,6 @@ class MatchAcceptanceService:
         )
         from app.application.services.queue_service import QueueService, publish_queue_update
         from app.domain.entities.match import Match
-        from app.domain.entities.match_acceptance import MatchAcceptance
         from app.domain.enums.player_state import PlayerState
 
         fila = None
@@ -1173,15 +1225,11 @@ class MatchAcceptanceService:
                 match = await session.scalar(
                     select(Match).where(Match.id == match_id).with_for_update()
                 )
-                if not match or match.status != MatchStatus.ACCEPTING.value:
+                if not match or match.status != from_status.value:
                     return None
-
-                accepted = list(await session.scalars(
-                    select(MatchAcceptance.summoner_name)
-                    .where(MatchAcceptance.match_id == match_id)
-                    .where(MatchAcceptance.accepted.is_(True))
-                    .order_by(MatchAcceptance.id)
-                ))
+                accepted = await returning(session, match)
+                if accepted is None:
+                    return None
 
                 match.cancel()
                 match.pick_ban_data = {
@@ -1212,7 +1260,6 @@ class MatchAcceptanceService:
                 except Exception:
                     logger.exception("[Acceptance] Falha ao ler a fila. match_id=%s", match_id)
 
-        self._stop_timer(match_id)
         if fila is not None:
             await publish_queue_update(fila, [p.summoner_name for p in fila.players])
         return match

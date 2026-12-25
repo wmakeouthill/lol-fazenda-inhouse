@@ -216,6 +216,35 @@ class DraftConfirmationService:
 
         return await self._transition_to_in_progress(match_id, pick_ban_data)
 
+    async def expire(self, match_id: int) -> None:
+        """
+        O prazo da confirmação venceu: começa se os 10 confirmaram; senão cancela,
+        e quem confirmou volta à fila.
+        """
+        from app.application.services.draft_service import get_draft_service
+        from app.application.services.match_acceptance_service import (
+            get_match_acceptance_service,
+        )
+
+        if await self.transition_if_ready(match_id):
+            return
+
+        async def confirmaram(_session: Any, match: Any) -> Optional[list[str]]:
+            nomes = list((match.pick_ban_data or {}).get("confirmations") or [])
+            return None if len(nomes) >= TOTAL_PLAYERS else nomes
+
+        motivo = "confirmation_timeout"
+        cancelled = await get_match_acceptance_service().cancel_and_requeue(
+            match_id, motivo, MatchStatus.DRAFT, confirmaram
+        )
+        if cancelled is None:
+            return
+        await get_draft_service().cancel_draft(match_id, motivo, broadcast=False)
+        async with AsyncSessionLocal() as session:
+            await self._build_match_service(session).publish_cancel_event(
+                cancelled, MatchStatus.DRAFT, motivo
+            )
+
     async def auto_confirm_bots(
         self,
         match_id: int,
@@ -264,6 +293,8 @@ class DraftConfirmationService:
         pick_ban_data: dict[str, Any],
     ) -> dict[str, Any]:
         """Transiciona a partida para IN_PROGRESS quando todos confirmaram."""
+        from app.application.services.draft_service import get_draft_service
+
         try:
             # a etapa fica travada até o aviso sair: um cancelamento entra depois
             async with match_stage_lock(match_id).acquire():
@@ -309,7 +340,7 @@ class DraftConfirmationService:
 
                     updated_match = await match_service.get_by_id(match_id)
 
-                await self._start_monitoring(updated_match)
+                await get_draft_service().finish_draft(match_id)
                 game_data = await self._build_game_data(
                     updated_match,
                     current_pick_ban_data,
@@ -319,6 +350,13 @@ class DraftConfirmationService:
                     current_pick_ban_data,
                     game_data,
                 )
+                # depois do aviso: monitor com defeito não cala o começo do jogo
+                try:
+                    await self._start_monitoring(updated_match)
+                except Exception:
+                    logger.exception(
+                        "[DraftConfirmation] Monitor não ligou. match_id=%s", match_id
+                    )
 
                 logger.info(
                     "[DraftConfirmation] Partida %s transicionou para IN_PROGRESS "

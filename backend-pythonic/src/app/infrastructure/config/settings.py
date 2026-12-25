@@ -137,6 +137,7 @@ class Settings(BaseSettings):
     MATCH_ACCEPTANCE_TIMEOUT_SECONDS: int = 30
     MATCH_ACCEPTANCE_BOT_DELAY_SECONDS: int = 3
     DRAFT_ACTION_TIMEOUT_SECONDS: int = 45  # ✅ Aumentado de 30 para 45 segundos (consistência com DEFAULT_TIMER_SECONDS)
+    DRAFT_CONFIRMATION_TIMEOUT_SECONDS: int = 300  # quem não confirma não prende os outros
     DRAFT_BOT_ACTION_DELAY_SECONDS: int = 5  # ✅ Aumentado de 3 para 5 segundos para dar mais margem antes do bot auto-pick
     
     # === CORS ===

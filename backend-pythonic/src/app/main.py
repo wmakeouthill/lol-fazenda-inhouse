@@ -43,6 +43,7 @@ from app.infrastructure.tasks.discord_broadcast_task import DiscordBroadcastTask
 from app.infrastructure.tasks.draft_timeout_task import DraftTimeoutTask
 from app.infrastructure.tasks.game_monitoring_task import GameMonitoringTask
 from app.infrastructure.tasks.match_acceptance_timeout_task import MatchAcceptanceTimeoutTask
+from app.infrastructure.tasks.match_recovery_task import MatchRecoveryTask
 from app.infrastructure.tasks.matchmaking_orchestrator_task import MatchmakingOrchestratorTask
 from app.infrastructure.tasks.queue_broadcast_task import QueueBroadcastTask
 from app.application.services.database_seeder_service import DatabaseSeederService
@@ -167,6 +168,14 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     monitoring_service.set_lcu_fetcher(fetch_lcu_game_details)
     monitoring_service.set_match_completer(complete_monitored_match)
 
+    # os emissores ligam antes da retomada, senão os avisos dela não chegam a ninguém
+    from app.interfaces.grpc.event_emitter import grpc_event_emitter
+
+    grpc_event_emitter.subscribe_to_event_bus()
+    # Mantem browser mode do Angular funcional via WebSocket sem afetar o caminho gRPC do Electron.
+    register_realtime_event_bridges()
+    register_discord_event_bridges()
+
     async with AsyncSessionLocal() as session:
         session_recovery_service = MatchSessionRecoveryService(
             session=session,
@@ -201,13 +210,11 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             len(restored_matches),
         )
 
-    # Mantem browser mode do Angular funcional via WebSocket sem afetar o caminho gRPC do Electron.
-    register_realtime_event_bridges()
-    register_discord_event_bridges()
-
     # task_manager.register(QueueBroadcastTask())
     if task_manager.get_task("matchmaking_orchestrator") is None:
         task_manager.register(MatchmakingOrchestratorTask())
+    if task_manager.get_task("match_recovery") is None:
+        task_manager.register(MatchRecoveryTask())
     # task_manager.register(MatchmakingOrchestratorTask())  # ← NOVO: Matchmaking automático
     # task_manager.register(CleanupTask())
     # task_manager.register(DiscordBroadcastTask())
@@ -221,10 +228,6 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
     # === gRPC Server ===
     from app.interfaces.grpc.server import start_grpc_server, stop_grpc_server
-    from app.interfaces.grpc.event_emitter import grpc_event_emitter
-    
-    # Inscreve o emitter nos eventos
-    grpc_event_emitter.subscribe_to_event_bus()
     
     # Inicia servidor gRPC (não-bloqueante)
     print("🚀 Chamando start_grpc_server()...")

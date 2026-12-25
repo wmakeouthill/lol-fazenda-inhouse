@@ -4,6 +4,7 @@ Recupera sessoes volateis de accepting e draft apos restart do backend.
 
 from __future__ import annotations
 
+import logging
 from datetime import datetime, timezone
 from typing import Any, Optional
 
@@ -16,6 +17,9 @@ from app.domain.entities.match import Match
 from app.domain.entities.match_acceptance import MatchAcceptance
 from app.domain.enums.match_status import MatchStatus
 from app.domain.repositories.match_repository import MatchRepository
+
+
+logger = logging.getLogger(__name__)
 
 
 class MatchSessionRecoveryService:
@@ -33,14 +37,33 @@ class MatchSessionRecoveryService:
         self._acceptance_service = acceptance_service
         self._draft_service = draft_service
 
-    async def restore_accepting_matches(self) -> list[dict[str, Any]]:
-        """Reconcilia partidas em ACCEPTING apos restart."""
+    async def stalled_matches(self) -> set[int]:
+        """Partidas em aceite ou draft sem nada andando por elas."""
+        self._session.expire_all()
+        parados: set[int] = set()
+        for match in await self._match_repository.get_by_status(MatchStatus.ACCEPTING):
+            if not self._acceptance_service.is_live(match.id):
+                parados.add(match.id)
+        for match in await self._match_repository.get_by_status(MatchStatus.DRAFT):
+            if self._draft_service.needs_recovery(match.id, match.pick_ban_data):
+                parados.add(match.id)
+        return parados
+
+    async def restore_accepting_matches(
+        self, only: Optional[set[int]] = None
+    ) -> list[dict[str, Any]]:
+        """
+        Reconcilia partidas em ACCEPTING.
+
+        Sem `only` é a subida do servidor: o prazo recomeça inteiro. Com `only` é a
+        varredura de partidas paradas: o prazo é o original.
+        """
         self._session.expire_all()
         matches = await self._match_repository.get_by_status(MatchStatus.ACCEPTING)
         restored_matches: list[dict[str, Any]] = []
 
         for match in matches:
-            if match.id is None:
+            if match.id is None or (only is not None and match.id not in only):
                 continue
 
             player_names = list(match.all_players)
@@ -48,19 +71,25 @@ class MatchSessionRecoveryService:
                 continue
 
             acceptance_statuses = await self._load_acceptance_statuses(match.id)
-            outcome = await self._acceptance_service.restore_session(
-                match_id=match.id,
-                player_names=player_names,
-                player_statuses=acceptance_statuses,
-                started_at=self._resolve_acceptance_started_at(match),
-                version=int((match.pick_ban_data or {}).get("version") or 0),
-                timeout_seconds=self._resolve_acceptance_timeout_seconds(match),
-                player_session_ids={
-                    entry["summonerName"]: entry["customSessionId"]
-                    for entry in match.participants_data or []
-                    if entry.get("customSessionId")
-                },
-            )
+            try:
+                outcome = await self._acceptance_service.restore_session(
+                    match_id=match.id,
+                    player_names=player_names,
+                    player_statuses=acceptance_statuses,
+                    started_at=None if only is None else self._resolve_acceptance_started_at(match),
+                    version=int((match.pick_ban_data or {}).get("version") or 0),
+                    # o "timeoutSeconds" gravado na partida é o da vez do draft, não o do aceite
+                    timeout_seconds=self._acceptance_service.default_timeout_seconds,
+                    player_session_ids={
+                        entry["summonerName"]: entry["customSessionId"]
+                        for entry in match.participants_data or []
+                        if entry.get("customSessionId")
+                    },
+                    announce_if_new=only is not None,
+                )
+            except Exception:
+                logger.exception("[Retomada] aceite não retomado. match_id=%s", match.id)
+                continue
             restored_matches.append(
                 {
                     "match_id": match.id,
@@ -76,8 +105,10 @@ class MatchSessionRecoveryService:
 
         return restored_matches
 
-    async def restore_draft_matches(self) -> list[dict[str, Any]]:
-        """Reidrata drafts ativos apos restart."""
+    async def restore_draft_matches(
+        self, only: Optional[set[int]] = None
+    ) -> list[dict[str, Any]]:
+        """Reidrata drafts ativos: todos na subida do servidor, ou só os de `only`."""
         self._session.expire_all()
         matches = await self._match_repository.get_by_status(MatchStatus.DRAFT)
         restored_matches: list[dict[str, Any]] = []
@@ -85,11 +116,21 @@ class MatchSessionRecoveryService:
         for match in matches:
             if match.id is None or not isinstance(match.pick_ban_data, dict):
                 continue
+            if only is not None and match.id not in only:
+                continue
 
-            outcome = await self._draft_service.restore_draft(
-                match.id,
-                match.pick_ban_data,
-            )
+            try:
+                if only is None:
+                    outcome = await self._draft_service.restore_draft(
+                        match.id,
+                        match.pick_ban_data,
+                        full_time=True,
+                    )
+                else:
+                    outcome = await self._draft_service.restore_stalled_draft(match.id)
+            except Exception:
+                logger.exception("[Retomada] draft não retomado. match_id=%s", match.id)
+                continue
             if outcome == "skipped":
                 continue
 
@@ -130,14 +171,6 @@ class MatchSessionRecoveryService:
             if resolved is not None:
                 return resolved
         return None
-
-    def _resolve_acceptance_timeout_seconds(self, match: Match) -> int:
-        """Recupera timeout persistido ou usa o default configurado."""
-        timeout = self._coerce_optional_int(
-            (match.pick_ban_data or {}).get("timeoutSeconds"),
-            self._acceptance_service.default_timeout_seconds,
-        )
-        return max(1, timeout)
 
     def _resolve_current_index(self, pick_ban_data: dict[str, Any]) -> int:
         """Recupera o ponteiro atual do draft para logs de startup."""

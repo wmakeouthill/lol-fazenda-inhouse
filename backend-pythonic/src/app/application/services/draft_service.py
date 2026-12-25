@@ -234,7 +234,12 @@ class DraftService:
             timer_seconds=timer,
         )
 
-        await self._update_pick_ban_data_for_draft_start(match_id, timer)
+        try:
+            await self._update_pick_ban_data_for_draft_start(match_id, timer)
+        except Exception:
+            # sem gravar não há draft: sem estado na memória a varredura abre de novo
+            await state_manager.remove_draft(match_id)
+            raise
         
         # Atualiza estado inicial
         await self._update_draft_phase(match_id)
@@ -247,16 +252,44 @@ class DraftService:
         
         return draft
 
+    def needs_recovery(self, match_id: int, pick_ban_data: Optional[dict[str, Any]]) -> bool:
+        """Partida em draft sem nada andando por ela."""
+        timer = self._active_timers.get(match_id)
+        if timer is None or timer.done():
+            return True
+        data = pick_ban_data or {}
+        if self._resolve_current_action_index(data) < self.TOTAL_ACTIONS:
+            return False
+        confirmed = {normalize_identity(n) for n in data.get("confirmations") or []}
+        if len(confirmed) >= 10:
+            return True  # todos confirmaram e o jogo não começou
+        return match_id not in self._active_bot_confirmations and any(
+            is_system_bot(n) and normalize_identity(n) not in confirmed
+            for n in build_recipients_from_pick_ban_data(data)
+        )
+
+    async def restore_stalled_draft(self, match_id: int) -> str:
+        """Retoma com o servidor no ar: relê o banco, a partida pode ter mudado."""
+        async with self._lock:
+            async with AsyncSessionLocal() as session:
+                locked = await DraftPersistenceService(session).lock_match(match_id)
+            if not locked or locked[0] != MatchStatus.DRAFT.value:
+                return "skipped"
+            return await self.restore_draft(match_id, locked[1])
+
     async def restore_draft(
         self,
         match_id: int,
         pick_ban_data: dict[str, Any],
+        *,
+        full_time: bool = False,
     ) -> str:
         """
         Reidrata um draft em memoria sem reiniciar a sessao do frontend.
 
         Usa apenas o snapshot persistido em `pick_ban_data` para reconstruir
-        picks, bans, ordem atual e timer remanescente apos restart do backend.
+        picks, bans, ordem atual e relógio. Com `full_time` (subida do servidor) a
+        vez recomeça inteira: o tempo fora do ar não é do jogador.
         """
         if not isinstance(pick_ban_data, dict):
             return "skipped"
@@ -265,20 +298,20 @@ class DraftService:
         phase_value = str(pick_ban_data.get("phase") or "").strip().lower()
         status_value = str(pick_ban_data.get("status") or "").strip().lower()
 
-        if current_index >= self.TOTAL_ACTIONS or phase_value in {
-            "draft_complete",
-            "in_game",
-            "post_game",
-        } or status_value in {
-            "draft_complete",
-            "in_game",
-            "post_game",
-        }:
+        if {phase_value, status_value} & {"in_game", "post_game"}:
             return "confirmation_pending"
+        complete = current_index >= self.TOTAL_ACTIONS or "draft_complete" in (
+            phase_value,
+            status_value,
+        )
 
         blue_team, red_team = self._build_teams_from_pick_ban_data(pick_ban_data)
         if not blue_team or not red_team:
-            return "skipped"
+            return "confirmation_pending" if complete else "skipped"
+        if current_index == 0 and phase_value == "match_found":
+            # o draft não chegou a abrir: abre agora
+            await self.start_draft(match_id, blue_team, red_team)
+            return "restored"
 
         timer_seconds = max(
             1,
@@ -287,15 +320,13 @@ class DraftService:
                 self._timer_seconds,
             ),
         )
+        if full_time and not complete:
+            pick_ban_data = await self._restart_action_clock(match_id, timer_seconds)
         action_started_at = self._coerce_optional_datetime(
             pick_ban_data.get("lastActionStartMs")
         ) or _utcnow()
 
-        existing_timer = self._active_timers.pop(match_id, None)
-        if existing_timer:
-            existing_timer.cancel()
-            with suppress(asyncio.CancelledError):
-                await existing_timer
+        await self._stop_task(self._active_timers, match_id)
         await self._cancel_bot_action(match_id)
         await state_manager.remove_draft(match_id)
 
@@ -317,8 +348,58 @@ class DraftService:
         draft.current_action_started_at = action_started_at
 
         self._hydrate_picks_and_bans(draft, pick_ban_data)
+        if complete:
+            await self._await_confirmations(match_id)
+            return "confirmation_pending"
         await self._activate_timer_task(match_id)
         return "restored"
+
+    async def _restart_action_clock(
+        self, match_id: int, timer_seconds: int
+    ) -> dict[str, Any]:
+        async with AsyncSessionLocal() as session:
+            persistence_service = DraftPersistenceService(session)
+            data = await persistence_service.get_pick_ban_data(match_id, for_update=True)
+            data["lastActionStartMs"] = int(time.time() * 1000)
+            data["timeRemaining"] = timer_seconds
+            await persistence_service._update_pick_ban_data(match_id, data)
+        return data
+
+    async def _await_confirmations(self, match_id: int) -> None:
+        """Draft completo: prazo para os 10 confirmarem, começo se já confirmaram, e bots."""
+        from app.application.services.draft_confirmation_service import (
+            DraftConfirmationService,
+        )
+
+        await self._stop_task(self._active_timers, match_id)
+        self._active_timers[match_id] = asyncio.create_task(
+            self._confirmation_deadline(match_id)
+        )
+        await DraftConfirmationService().transition_if_ready(match_id)
+        await self._schedule_bot_confirmation(match_id)
+
+    async def _confirmation_deadline(self, match_id: int) -> None:
+        from app.application.services.draft_confirmation_service import (
+            DraftConfirmationService,
+        )
+
+        await asyncio.sleep(settings.DRAFT_CONFIRMATION_TIMEOUT_SECONDS)
+        try:
+            await DraftConfirmationService().expire(match_id)
+        except Exception:
+            # a tarefa morre e a varredura retoma
+            logger.exception("[Draft] Falha ao vencer a confirmação. match_id=%s", match_id)
+
+    async def finish_draft(self, match_id: int) -> None:
+        """
+        O jogo começou: nada do draft fica na memória.
+
+        Sem a trava do draft: quem completa o draft já a segura ao chegar aqui.
+        """
+        await self._stop_task(self._active_timers, match_id)
+        await self._cancel_bot_action(match_id)
+        await self._cancel_bot_confirmation(match_id)
+        await state_manager.remove_draft(match_id)
     
     async def _ensure_player_session_owner(
         self,
@@ -511,41 +592,38 @@ class DraftService:
         match_id: int,
         timer_seconds: int,
     ) -> None:
-        try:
-            async with AsyncSessionLocal() as session:
-                persistence_service = DraftPersistenceService(session)
-                pick_ban_data = await persistence_service.get_pick_ban_data(match_id)
-                if not pick_ban_data:
-                    return
-
-                actions = pick_ban_data.get("actions") or []
-                first_action = actions[0] if actions else {}
-                
-                # CRÍTICO: Garantir que 'phases' existe (frontend espera 'phases', não apenas 'actions')
-                if "phases" not in pick_ban_data or not pick_ban_data.get("phases"):
-                    pick_ban_data["phases"] = list(actions) if actions else []
-                
-                pick_ban_data["phase"] = "draft"
-                pick_ban_data["status"] = "draft"
-                pick_ban_data["currentIndex"] = 0
-                pick_ban_data["currentAction"] = 0
-                pick_ban_data["currentPlayer"] = first_action.get("byPlayer")
-                pick_ban_data["currentActionType"] = first_action.get("type")
-                pick_ban_data["currentPhase"] = first_action.get("phase")
-                pick_ban_data["currentTeam"] = "blue" if first_action.get("team") == 1 else "red"
-                pick_ban_data["timeRemaining"] = timer_seconds
-                pick_ban_data["timeoutSeconds"] = timer_seconds
-                pick_ban_data["lastActionStartMs"] = int(time.time() * 1000)
-
-                await persistence_service._update_pick_ban_data(match_id, pick_ban_data)
-                draft = await state_manager.get_draft_state(match_id)
-                if draft:
-                    draft.version = pick_ban_data["version"]
-        except Exception:
-            logger.exception(
-                "[Draft] Falha ao atualizar pick_ban_data no início do draft. match_id=%s",
-                match_id,
+        async with AsyncSessionLocal() as session:
+            persistence_service = DraftPersistenceService(session)
+            # travada: quem reabre o app agora não tem a sessão nova apagada
+            pick_ban_data = await persistence_service.get_pick_ban_data(
+                match_id, for_update=True
             )
+            if not pick_ban_data:
+                return
+
+            actions = pick_ban_data.get("actions") or []
+            first_action = actions[0] if actions else {}
+            
+            # CRÍTICO: Garantir que 'phases' existe (frontend espera 'phases', não apenas 'actions')
+            if "phases" not in pick_ban_data or not pick_ban_data.get("phases"):
+                pick_ban_data["phases"] = list(actions) if actions else []
+            
+            pick_ban_data["phase"] = "draft"
+            pick_ban_data["status"] = "draft"
+            pick_ban_data["currentIndex"] = 0
+            pick_ban_data["currentAction"] = 0
+            pick_ban_data["currentPlayer"] = first_action.get("byPlayer")
+            pick_ban_data["currentActionType"] = first_action.get("type")
+            pick_ban_data["currentPhase"] = first_action.get("phase")
+            pick_ban_data["currentTeam"] = "blue" if first_action.get("team") == 1 else "red"
+            pick_ban_data["timeRemaining"] = timer_seconds
+            pick_ban_data["timeoutSeconds"] = timer_seconds
+            pick_ban_data["lastActionStartMs"] = int(time.time() * 1000)
+
+            await persistence_service._update_pick_ban_data(match_id, pick_ban_data)
+            draft = await state_manager.get_draft_state(match_id)
+            if draft:
+                draft.version = pick_ban_data["version"]
     
     async def process_ban(
         self,
@@ -612,92 +690,67 @@ class DraftService:
                 match_id, summoner_name, custom_session_id
             )
 
-            draft = await state_manager.get_draft_state(match_id)
-            if not draft:
-                raise DraftNotFoundError(match_id)
-
-            # Valida que draft está completo
-            if not draft.is_complete:
-                raise InvalidDraftActionError("Draft deve estar completo para editar picks")
-            
-            # Busca ação do jogador
+            # o banco é a única verdade: vale também logo depois de um reinício
             async with AsyncSessionLocal() as session:
                 persistence_service = DraftPersistenceService(session)
                 # linha travada até o commit: não apaga uma confirmação feita junto
                 locked = await persistence_service.lock_match(match_id)
-                
+
                 if not locked or not locked[1]:
                     raise DraftNotFoundError(match_id)
                 match_status, pick_ban_data = locked
                 if match_status != MatchStatus.DRAFT.value:
                     raise InvalidDraftActionError("A partida já começou: não dá para editar")
-                
+                if self._resolve_current_action_index(pick_ban_data) < self.TOTAL_ACTIONS:
+                    raise InvalidDraftActionError("Draft deve estar completo para editar picks")
+
                 # Encontra ação do jogador
                 actions = pick_ban_data.get("actions", [])
-                player_action = None
-                
-                for action in actions:
-                    if action.get("type") == "pick" and normalize_identity(
-                        action.get("byPlayer")
-                    ) == normalize_identity(summoner_name):
-                        player_action = action
-                        summoner_name = action["byPlayer"]  # como está gravado
-                        break
-                
+                player_action = next(
+                    (
+                        action
+                        for action in actions
+                        if action.get("type") == "pick"
+                        and normalize_identity(action.get("byPlayer"))
+                        == normalize_identity(summoner_name)
+                    ),
+                    None,
+                )
                 if not player_action:
                     raise InvalidDraftActionError(f"Jogador {summoner_name} não tem pick para editar")
-                
+                summoner_name = player_action["byPlayer"]  # como está gravado
+
+                # Valida campeão disponível (não pode estar banido ou pickado por outro)
+                old_champion_id = player_action.get("championId")
+                if any(
+                    action is not player_action and action.get("championId") == champion_id
+                    for action in actions
+                ):
+                    raise ChampionNotAvailableError(champion_id)
+
                 # Busca nome do campeão se não fornecido
                 if not champion_name:
                     champion_service = get_champion_service()
                     champion = await champion_service.get_by_id(champion_id)
                     champion_name = champion.name if champion else f"Champion_{champion_id}"
-                
-                # Valida campeão disponível (não pode estar banido ou pickado por outro)
-                old_champion_id = player_action.get("championId")
-                team = self._get_player_team(draft, summoner_name)
-                
-                # Remove campeão antigo da lista de unavailable temporariamente para validar
-                if old_champion_id and team:
-                    picks = draft.blue_picks if team == TeamSide.BLUE else draft.red_picks
-                    if summoner_name in picks:
-                        del picks[summoner_name]
-                
-                # Valida novo campeão disponível
-                if champion_id in draft.unavailable_champions:
-                    # Re-adiciona campeão antigo se estava disponível
-                    if old_champion_id and team:
-                        picks = draft.blue_picks if team == TeamSide.BLUE else draft.red_picks
-                        picks[summoner_name] = old_champion_id
-                    raise ChampionNotAvailableError(champion_id)
-                
+
                 UnifiedMatchDataMapper.replace_champion(
                     pick_ban_data, player_action, champion_id, champion_name
                 )
-                
-                # Atualiza pick no estado do draft
-                team = self._get_player_team(draft, summoner_name)
-                if team:
-                    picks = draft.blue_picks if team == TeamSide.BLUE else draft.red_picks
-                    picks[summoner_name] = champion_id
-                
-                # Recalcula unavailable_champions (já está atualizado no draft state)
-                # Atualiza pick_ban_data
                 await persistence_service._update_pick_ban_data(match_id, pick_ban_data)
+
+            draft = await state_manager.get_draft_state(match_id)
+            if draft:
                 draft.version = pick_ban_data["version"]
-                
-                # Salva estado do draft
-                await state_manager.update_draft(match_id, lambda d: None)
-                
-                # Broadcast atualização
+                self._hydrate_picks_and_bans(draft, pick_ban_data)
                 await self._broadcast_draft_update(match_id, "draft_action")
-                
-                logger.info(
-                    f"[Draft] Pick editado: match_id={match_id} "
-                    f"player={summoner_name} old_champion={old_champion_id} new_champion={champion_id}"
-                )
-                
-                return pick_ban_data
+
+            logger.info(
+                f"[Draft] Pick editado: match_id={match_id} "
+                f"player={summoner_name} old_champion={old_champion_id} new_champion={champion_id}"
+            )
+
+            return pick_ban_data
     
     async def auto_pick_random(
         self, match_id: int, action_index: Optional[int] = None
@@ -947,10 +1000,6 @@ class DraftService:
     
     async def _complete_draft(self, match_id: int) -> None:
         """Marca draft como completo."""
-        from app.application.services.draft_confirmation_service import (
-            DraftConfirmationService,
-        )
-
         draft = await state_manager.get_draft_state(match_id)
         if not draft:
             return
@@ -971,11 +1020,11 @@ class DraftService:
             "actionIndex": draft.current_action_index,
             "recipients": recipients,
         })
-        await DraftConfirmationService().transition_if_ready(match_id)
-        await self._schedule_bot_confirmation(match_id)
+        await self._await_confirmations(match_id)
 
     async def _activate_timer_task(self, match_id: int) -> None:
         """Liga timer e autoacao de bot sem resetar timestamps persistidos."""
+        await self._stop_task(self._active_timers, match_id)
         await self._cancel_bot_action(match_id)
         timer_task = asyncio.create_task(self._timer_task(match_id))
         self._active_timers[match_id] = timer_task

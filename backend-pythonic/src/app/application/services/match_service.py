@@ -264,7 +264,7 @@ class MatchService:
             cancelled = await acceptance.cancel_while_accepting(match_id, cancel_reason)
             if cancelled is not None:
                 # avisa antes de remover o aceite: o aviso usa as sessões guardadas nele
-                await self._publish_cancel_event(
+                await self.publish_cancel_event(
                     cancelled, MatchStatus.ACCEPTING, cancel_reason
                 )
                 await acceptance.cancel(match_id, cancel_reason)
@@ -291,7 +291,7 @@ class MatchService:
 
         # só depois de gravado: quem consultar ao receber o aviso já vê cancelada
         await self._cleanup_runtime_state(match_id, previous_status, cancel_reason)
-        await self._publish_cancel_event(updated, previous_status, cancel_reason)
+        await self.publish_cancel_event(updated, previous_status, cancel_reason)
 
         return self._to_response(updated)
     
@@ -480,7 +480,7 @@ class MatchService:
             pick_ban_data["teams"] = self._build_fallback_teams_payload(match)
         match.pick_ban_data = pick_ban_data
 
-    async def _publish_cancel_event(
+    async def publish_cancel_event(
         self,
         match: Match,
         previous_status: MatchStatus,

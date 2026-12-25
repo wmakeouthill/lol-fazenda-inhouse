@@ -36,7 +36,9 @@ class FakeDraftService:
     def __init__(self) -> None:
         self.calls: list[dict[str, object]] = []
 
-    async def restore_draft(self, match_id: int, pick_ban_data: dict) -> str:
+    async def restore_draft(
+        self, match_id: int, pick_ban_data: dict, *, full_time: bool = False
+    ) -> str:
         self.calls.append(
             {
                 "match_id": match_id,
@@ -135,7 +137,8 @@ async def test_match_session_recovery_restores_accepting_and_draft_matches() -> 
         }
     ]
     assert acceptance_service.calls[0]["match_id"] == 91
-    assert acceptance_service.calls[0]["timeout_seconds"] == 25
+    # o 25 gravado é o tempo da vez do draft; o aceite usa o configurado
+    assert acceptance_service.calls[0]["timeout_seconds"] == 30
     assert acceptance_service.calls[0]["player_statuses"] == {
         "Blue1#BR1": True,
         "Red1#BR1": False,

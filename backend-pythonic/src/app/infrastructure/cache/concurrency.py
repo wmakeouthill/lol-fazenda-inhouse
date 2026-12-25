@@ -80,26 +80,16 @@ class DistributedLock:
         lock = await self._get_lock(self.resource)
         self._owner_id = str(uuid4())
         
-        try:
-            await lock.acquire()
-            acquired = True
-            
-            if acquired:
-                # Registra info do lock
-                async with self._global_lock:
-                    self._lock_info[self.resource] = LockInfo(
-                        owner_id=self._owner_id,
-                        expires_at=_utcnow() + timedelta(seconds=self.ttl_seconds),
-                    )
-                
+        # `async with` só solta o que pegou: quem desiste de esperar não solta a dos outros
+        async with lock:
+            self._lock_info[self.resource] = LockInfo(
+                owner_id=self._owner_id,
+                expires_at=_utcnow() + timedelta(seconds=self.ttl_seconds),
+            )
+            try:
                 yield True
-            else:
-                yield False
-        finally:
-            if lock.locked():
-                lock.release()
-                async with self._global_lock:
-                    self._lock_info.pop(self.resource, None)
+            finally:
+                self._lock_info.pop(self.resource, None)
     
     @classmethod
     async def is_locked(cls, resource: str) -> bool:
