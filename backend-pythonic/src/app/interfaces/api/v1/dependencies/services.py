@@ -20,7 +20,6 @@ from app.application.services.match_simulation_service import MatchSimulationSer
 from app.application.services.match_service import MatchService
 from app.application.services.match_vote_flow_service import MatchVoteFlowService
 from app.application.services.match_vote_service import get_match_vote_service
-from app.application.services.matchmaking_service import MatchmakingService
 from app.application.services.player_service import PlayerService
 from app.application.services.queue_service import QueueService
 from app.application.services.special_user_service import (
@@ -167,14 +166,6 @@ def get_match_simulation_service(
         match_repository=match_repo,
         player_repository=player_repo,
     )
-
-
-def get_matchmaking_service(
-    match_repo: SQLAlchemyMatchRepository = Depends(get_match_repository),
-    player_repo: SQLAlchemyPlayerRepository = Depends(get_player_repository),
-) -> MatchmakingService:
-    """Retorna MatchmakingService."""
-    return MatchmakingService(player_repo, match_repo)
 
 
 def get_vote_service():

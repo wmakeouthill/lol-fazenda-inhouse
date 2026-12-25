@@ -110,17 +110,16 @@ class QueueHandler(BaseHandler):
             )
             return
         
-        primary_lane_value = message.data.get("primaryLane") or message.data.get("primary_lane") or "fill"
-        secondary_lane_value = message.data.get("secondaryLane") or message.data.get("secondary_lane") or "fill"
         try:
-            primary_lane = Lane(primary_lane_value)
-        except ValueError:
-            primary_lane = Lane.FILL
-
-        try:
-            secondary_lane = Lane(secondary_lane_value)
-        except ValueError:
-            secondary_lane = Lane.FILL
+            primary_lane = Lane.parse(
+                message.data.get("primaryLane") or message.data.get("primary_lane")
+            )
+            secondary_lane = Lane.parse(
+                message.data.get("secondaryLane") or message.data.get("secondary_lane")
+            )
+        except ValueError as exc:  # nunca trocar em silêncio o que a pessoa pediu (E337)
+            await self.send_error(message.connection_id, str(exc))
+            return
 
         request = JoinQueueRequest(
             summonerName=summoner_name,

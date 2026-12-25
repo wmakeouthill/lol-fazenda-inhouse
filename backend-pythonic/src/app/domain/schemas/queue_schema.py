@@ -8,7 +8,8 @@ from datetime import datetime
 from enum import Enum
 from typing import Optional
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic_core import PydanticCustomError
 
 from app.domain.enums import Lane
 
@@ -104,6 +105,14 @@ class JoinQueueRequest(BaseModel):
         alias="customSessionId",
         description="Sessao Electron/gRPC que entrou na fila",
     )
+
+    @field_validator("primary_lane", "secondary_lane", mode="before")
+    @classmethod
+    def _parse_lane(cls, value: object) -> Lane:
+        try:
+            return Lane.parse(value)
+        except ValueError as exc:  # erro próprio: o texto em português chega a quem pediu
+            raise PydanticCustomError("lane", "{motivo}", {"motivo": str(exc)}) from None
 
     model_config = ConfigDict(
         populate_by_name=True,  # Aceitar tanto snake_case quanto camelCase

@@ -395,27 +395,10 @@ export class MatchFoundComponent implements OnInit, OnDestroy {
   }
 
   /**
-   * Retorna o tipo de badge de lane (primary, secondary, autofill)
+   * Selo da lane (primary, secondary, autofill): quem calcula é o servidor
    */
   getLaneBadgeType(player: PlayerInfo): 'primary' | 'secondary' | 'autofill' | null {
-    if (!player.assignedLane) return null;
-
-    const assignedLane = player.assignedLane.toLowerCase().trim();
-    const primaryLane = (player.primaryLane || '').toLowerCase().trim();
-    const secondaryLane = (player.secondaryLane || '').toLowerCase().trim();
-
-    // Normalizar lanes (adc -> bot)
-    const normalizedAssigned = assignedLane === 'adc' ? 'bot' : assignedLane;
-    const normalizedPrimary = primaryLane === 'adc' ? 'bot' : primaryLane;
-    const normalizedSecondary = secondaryLane === 'adc' ? 'bot' : secondaryLane;
-
-    if (normalizedAssigned === normalizedPrimary) {
-      return 'primary';
-    } else if (normalizedAssigned === normalizedSecondary) {
-      return 'secondary';
-    } else {
-      return 'autofill';
-    }
+    return player.laneBadge ?? null;
   }
 
   /**

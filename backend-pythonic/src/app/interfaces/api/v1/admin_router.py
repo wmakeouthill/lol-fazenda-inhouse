@@ -18,12 +18,12 @@ from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.infrastructure.tasks.matchmaking_orchestrator_task import MatchmakingOrchestratorTask
 from app.interfaces.admin_access import is_secret_setting, redact
 from app.interfaces.api.v1.dependencies.admin import open_to_player, require_admin
 from app.interfaces.api.v1.dependencies.names import required_summoner_name_header
 from app.application.services.match_service import MatchService
 from app.application.services.match_simulation_service import MatchSimulationService
-from app.application.services.matchmaking_service import MatchmakingService, TeamAssignment
 from app.application.services.queue_service import QueueService
 from app.application.services.special_user_service import SpecialUserService
 from app.application.services.unified_log_service import LogLevel, get_unified_log_service
@@ -42,7 +42,6 @@ from app.interfaces.api.v1.dependencies.services import (
     get_event_inbox_repository,
     get_match_service,
     get_match_simulation_service,
-    get_matchmaking_service,
     get_player_repository,
     get_queue_service,
     get_setting_repository,
@@ -507,7 +506,6 @@ async def clear_queue(
 @router.post("/queue/force-match")
 async def force_create_match(
     summoner_names: list[str],
-    matchmaking_service: MatchmakingService = Depends(get_matchmaking_service),
 ):
     """Força criação de partida com jogadores específicos."""
     if len(summoner_names) != 10:
@@ -522,26 +520,11 @@ async def force_create_match(
             detail="Jogadores duplicados não são permitidos",
         )
 
-    blue_team = TeamAssignment(
-        top=summoner_names[0],
-        jungle=summoner_names[1],
-        mid=summoner_names[2],
-        adc=summoner_names[3],
-        support=summoner_names[4],
-    )
-    red_team = TeamAssignment(
-        top=summoner_names[5],
-        jungle=summoner_names[6],
-        mid=summoner_names[7],
-        adc=summoner_names[8],
-        support=summoner_names[9],
-    )
-
-    match = await matchmaking_service.force_create_match(blue_team, red_team)
+    match = await MatchmakingOrchestratorTask().force(summoner_names)
     return {
         "match_id": match.id,
-        "blue_team": blue_team.members,
-        "red_team": red_team.members,
+        "blue_team": match.team1_players,
+        "red_team": match.team2_players,
     }
 
 

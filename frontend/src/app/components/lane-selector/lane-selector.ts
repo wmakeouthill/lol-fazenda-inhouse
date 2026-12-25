@@ -77,8 +77,7 @@ export class LaneSelectorComponent implements OnInit, OnChanges, OnDestroy {
       currentPreferences: this.currentPreferences,
       currentSummonerName: this.currentSummonerName
     });
-    this.selectedPrimary = this.currentPreferences.primaryLane;
-    this.selectedSecondary = this.currentPreferences.secondaryLane;
+    this.showPreferences();
 
     // Verificar se jogador está no Discord
     this.checkPlayerOnDiscord();
@@ -90,6 +89,10 @@ export class LaneSelectorComponent implements OnInit, OnChanges, OnDestroy {
   }
 
   ngOnChanges(changes: SimpleChanges) {
+    // fechado ou abrindo: mostra o que o servidor tem; aberto, não desfaz a escolha em curso
+    if (changes['isVisible'] || (changes['currentPreferences'] && !this.isVisible)) {
+      this.showPreferences();
+    }
     if (changes['isVisible']) {
       console.log('🎯 [LaneSelector] isVisible mudou:', {
         previousValue: changes['isVisible'].previousValue,
@@ -103,6 +106,15 @@ export class LaneSelectorComponent implements OnInit, OnChanges, OnDestroy {
         this.checkPlayerOnDiscord();
       }
     }
+  }
+
+  /** O servidor chama o atirador de `adc`; os botões, de `bot` (E331). */
+  private showPreferences(): void {
+    const { primaryLane, secondaryLane } = this.currentPreferences;
+    if (!primaryLane) return;
+    const button = (lane: string) => (lane === 'adc' ? 'bot' : lane);
+    this.selectedPrimary = button(primaryLane);
+    this.selectedSecondary = button(secondaryLane);
   }
 
   selectPrimaryLane(laneId: string) {

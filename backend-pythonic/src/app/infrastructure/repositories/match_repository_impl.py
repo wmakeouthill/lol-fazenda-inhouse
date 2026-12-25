@@ -7,7 +7,7 @@ Implementação concreta do MatchRepository usando SQLAlchemy async.
 from datetime import datetime, timedelta, timezone
 from typing import Optional, Sequence
 
-from sqlalchemy import cast, ColumnElement, func, or_, select, String, update
+from sqlalchemy import cast, ColumnElement, func, or_, select, String, text, update
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -226,6 +226,45 @@ class SQLAlchemyMatchRepository(MatchRepository):
         )
         return result.scalar() or 0
     
+    async def get_recent_lanes(
+        self,
+        player_ids: list[int],
+        per_player: int,
+    ) -> dict[int, list[tuple[str, str, str]]]:
+        """Uma consulta só para os dez, sobre o que cada partida já guarda."""
+        # shortcut: varre todas as partidas iniciadas; índice quando o histórico pesar
+        result = await self._session.execute(
+            text("""
+                select player_id, assigned, first_lane, second_lane from (
+                    select p->>'playerId' as player_id,
+                           p->>'assignedLane' as assigned,
+                           p->>'primaryLane' as first_lane,
+                           p->>'secondaryLane' as second_lane,
+                           row_number() over (
+                               partition by p->>'playerId' order by m.id desc
+                           ) as age
+                    from custom_matches m
+                    cross join lateral json_array_elements(
+                        case when json_typeof(m.participants_data) = 'array'
+                        then m.participants_data else '[]'::json end
+                    ) as p
+                    where m.status in ('in_progress', 'completed')
+                      and p->>'playerId' = any(:ids)
+                      -- partida simulada pelo administrador: ninguém jogou nela (E339)
+                      and p->'metadata'->>'simulated' is distinct from 'true'
+                ) as recent
+                where age <= :per_player
+                order by age
+            """),
+            {"ids": [str(i) for i in player_ids], "per_player": per_player},
+        )
+        history: dict[int, list[tuple[str, str, str]]] = {}
+        for row in result:
+            history.setdefault(int(row.player_id), []).append(
+                (row.assigned, row.first_lane, row.second_lane)
+            )
+        return history
+
     async def get_recent(self, limit: int = 10) -> Sequence[Match]:
         """Lista partidas finalizadas mais recentes."""
         result = await self._session.execute(

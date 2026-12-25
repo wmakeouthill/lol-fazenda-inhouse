@@ -92,6 +92,18 @@ class MatchRepository(BaseRepository[Match]):
         ...
     
     @abstractmethod
+    async def get_recent_lanes(
+        self,
+        player_ids: list[int],
+        per_player: int,
+    ) -> dict[int, list[tuple[str, str, str]]]:
+        """
+        (lane dada, 1ª pedida, 2ª pedida) das últimas partidas que começaram de cada jogador,
+        a mais recente primeiro. Canceladas não contam.
+        """
+        ...
+
+    @abstractmethod
     async def get_recent(self, limit: int = 10) -> Sequence[Match]:
         """Lista partidas mais recentes (finalizadas)."""
         ...

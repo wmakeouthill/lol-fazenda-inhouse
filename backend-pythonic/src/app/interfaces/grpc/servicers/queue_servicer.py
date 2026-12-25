@@ -53,6 +53,14 @@ class QueueServicer(queue_pb2_grpc.QueueServiceServicer):
             )
 
         try:
+            primary_lane = Lane.parse(request.primary_lane)
+            secondary_lane = Lane.parse(request.secondary_lane)
+        except ValueError as exc:  # nunca trocar em silêncio o que a pessoa pediu (E333)
+            context.set_code(grpc.StatusCode.INVALID_ARGUMENT)
+            context.set_details(str(exc))
+            return queue_pb2.JoinQueueResponse(success=False, message=str(exc))
+
+        try:
             async with AsyncSessionLocal() as session:
                 service = QueueService(
                     SQLAlchemyPlayerRepository(session),
@@ -64,8 +72,8 @@ class QueueServicer(queue_pb2_grpc.QueueServiceServicer):
                 await service.join_queue(
                     DomainJoinQueueRequest(
                         summonerName=summoner_name,
-                        primaryLane=_parse_lane(request.primary_lane),
-                        secondaryLane=_parse_lane(request.secondary_lane),
+                        primaryLane=primary_lane,
+                        secondaryLane=secondary_lane,
                         region=request.region or "br1",
                         customSessionId=custom_session_id,
                     )
@@ -156,10 +164,3 @@ class QueueServicer(queue_pb2_grpc.QueueServiceServicer):
             logger.error("Erro ao sair da fila: %s", exc, exc_info=True)
             fail(context, exc)
             return queue_pb2.LeaveQueueResponse(success=False)
-
-
-def _parse_lane(raw_lane: str) -> Lane:
-    try:
-        return Lane(raw_lane)
-    except ValueError:
-        return Lane.FILL

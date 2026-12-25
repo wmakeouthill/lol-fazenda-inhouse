@@ -15,6 +15,7 @@ import json
 import time
 from typing import Any, Optional
 
+from app.domain.enums.lane import lane_badge
 from app.domain.names import normalize_identity
 from app.domain.entities.match import Match
 from app.domain.entities.player import Player
@@ -155,16 +156,7 @@ class UnifiedMatchDataMapper:
                 participant_by_name,
             )
 
-            is_autofill = UnifiedMatchDataMapper._determine_autofill(
-                assigned_lane,
-                primary_lane=primary_lane,
-                secondary_lane=secondary_lane,
-            )
-            lane_badge = UnifiedMatchDataMapper._determine_lane_badge(
-                assigned_lane,
-                primary_lane=primary_lane,
-                secondary_lane=secondary_lane,
-            )
+            badge = lane_badge(assigned_lane, primary_lane, secondary_lane)
             
             # Separar gameName e tagLine
             summoner_name = player.summoner_name or ""
@@ -183,8 +175,8 @@ class UnifiedMatchDataMapper:
                 assigned_lane=assigned_lane,  # type: ignore[call-arg]
                 primary_lane=primary_lane,  # type: ignore[call-arg]
                 secondary_lane=secondary_lane,  # type: ignore[call-arg]
-                is_autofill=is_autofill,  # type: ignore[call-arg]
-                lane_badge=lane_badge,  # type: ignore[call-arg]
+                is_autofill=badge == "autofill",  # type: ignore[call-arg]
+                lane_badge=badge,  # type: ignore[call-arg]
                 acceptance_status=0,  # Pending por padrão  # type: ignore[call-arg]
                 has_accepted=False,  # type: ignore[call-arg]
                 metadata=participant.get("metadata") if participant else None,  # type: ignore[call-arg]
@@ -218,66 +210,6 @@ class UnifiedMatchDataMapper:
         primary_lane = participant.get("primaryLane") or participant.get("primary_lane")
         secondary_lane = participant.get("secondaryLane") or participant.get("secondary_lane")
         return primary_lane, secondary_lane
-    
-    @staticmethod
-    def _determine_autofill(
-        assigned_lane: str,
-        primary_lane: str | None = None,
-        secondary_lane: str | None = None,
-    ) -> bool:
-        """
-        Determina se jogador está em autofill.
-        
-        Args:
-            assigned_lane: Lane atribuída na partida
-            primary_lane: Lane primária preferida (de QueuePlayer)
-            secondary_lane: Lane secundária preferida (de QueuePlayer)
-        
-        Returns:
-            True se está em autofill, False caso contrário
-        """
-        if not assigned_lane or not primary_lane:
-            return False
-        
-        primary = primary_lane.lower()
-        secondary = (secondary_lane or "").lower()
-        assigned = assigned_lane.lower()
-        if assigned == "bot":
-            assigned = "adc"
-        
-        return assigned != primary and assigned != secondary
-    
-    @staticmethod
-    def _determine_lane_badge(
-        assigned_lane: str,
-        primary_lane: str | None = None,
-        secondary_lane: str | None = None,
-    ) -> str:
-        """
-        Determina badge da lane (primary, secondary, autofill).
-        
-        Args:
-            assigned_lane: Lane atribuída na partida
-            primary_lane: Lane primária preferida (de QueuePlayer)
-            secondary_lane: Lane secundária preferida (de QueuePlayer)
-        
-        Returns:
-            Badge: "primary", "secondary" ou "autofill"
-        """
-        if not assigned_lane or not primary_lane:
-            return "autofill"
-        
-        primary = primary_lane.lower()
-        secondary = (secondary_lane or "").lower()
-        assigned = assigned_lane.lower()
-        if assigned == "bot":
-            assigned = "adc"
-        
-        if assigned == primary:
-            return "primary"
-        if assigned == secondary:
-            return "secondary"
-        return "autofill"
     
     @staticmethod
     def _merge_existing_data(dto: UnifiedMatchData, pick_ban_data: dict) -> None:
