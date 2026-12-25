@@ -15,6 +15,7 @@ from .event_inbox import EventInbox
 from .idempotency_request import IdempotencyRequest
 from .match_acceptance import MatchAcceptance
 from .draft_action import DraftAction
+from .account_owner import AccountOwner
 
 __all__ = [
     "Player",
@@ -28,4 +29,5 @@ __all__ = [
     "IdempotencyRequest",
     "MatchAcceptance",
     "DraftAction",
+    "AccountOwner",
 ]

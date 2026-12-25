@@ -254,6 +254,16 @@ class Player(Base):
         if new_mmr > (self.custom_peak_mmr or 0):  # jogador ainda não gravado não tem pico
             self.custom_peak_mmr = new_mmr
     
+    @property
+    def shown_peak_mmr(self) -> int:
+        """Recorde para mostrar: 0 quando o 1200 do cadastro nunca foi alcançado (E359)."""
+        reached = self.custom_mmr == 1200 and (
+            self.custom_games_played > 0 or self.current_mmr != 1200
+        )
+        if self.custom_peak_mmr == 1200 and not reached:
+            return 0
+        return self.custom_peak_mmr or 0
+
     def recalculate_custom_mmr(self) -> None:
         """A única conta do MMR: elo salvo mais LP (E231)."""
         self.update_mmr((self.current_mmr or 1200) + (self.custom_lp or 0))
