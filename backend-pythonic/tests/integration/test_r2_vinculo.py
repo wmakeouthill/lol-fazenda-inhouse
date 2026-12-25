@@ -39,6 +39,10 @@ def _bot(monkeypatch, *, existe: bool | None = True) -> ds.DiscordService:
     return servico
 
 
+async def _adiar(**_: Any) -> None:
+    """O bot adia antes de perguntar à Riot (E188)."""
+
+
 async def _comando(servico: ds.DiscordService, nome: str, discord_id: str, *args: str) -> Any:
     respostas: list[Any] = []
 
@@ -49,7 +53,10 @@ async def _comando(servico: ds.DiscordService, nome: str, discord_id: str, *args
         user=SimpleNamespace(
             id=int(discord_id), name="usuario", display_avatar=SimpleNamespace(url="http://x")
         ),
-        response=SimpleNamespace(send_message=responder),
+        response=SimpleNamespace(
+            send_message=responder, defer=_adiar, is_done=lambda: False
+        ),
+        followup=SimpleNamespace(send=responder),
     )
     await getattr(servico, f"_handle_{nome}_command")(interacao, *args)
     assert len(respostas) == 1, respostas

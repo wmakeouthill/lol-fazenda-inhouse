@@ -38,7 +38,6 @@ async def load_discord_setup(session: AsyncSession) -> DiscordSetup:
         str(row.guild_id): DiscordConfig(
             guild_id=str(row.guild_id),
             lobby_voice_channel_id=row.queue_channel_id or None,
-            notification_channel_id=row.matches_channel_id or None,
         )
         for row in rows
     }

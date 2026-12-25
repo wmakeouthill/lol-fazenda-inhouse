@@ -222,9 +222,12 @@ async def test_e177_vincular_sem_onde_gravar_responde_erro(monkeypatch) -> None:
     async def responder(texto=None, **_):
         respostas.append(texto)
 
+    async def adiar(**_):
+        pass
+
     interacao = SimpleNamespace(
         user=SimpleNamespace(id=1, name="fulano"),
-        response=SimpleNamespace(send_message=responder),
+        response=SimpleNamespace(send_message=responder, defer=adiar, is_done=lambda: False),
     )
 
     async def verificado(*_):

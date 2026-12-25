@@ -322,11 +322,10 @@ async def update_discord_config(
     server_id: Optional[str] = None,
     queue_channel_id: Optional[str] = None,
     match_channel_id: Optional[str] = None,
-    log_channel_id: Optional[str] = None,
     config_repo: SQLAlchemyDiscordConfigRepository = Depends(get_discord_config_repository),
 ):
     """Atualiza configurações do Discord."""
-    ids = (server_id, queue_channel_id, match_channel_id, log_channel_id)
+    ids = (server_id, queue_channel_id, match_channel_id)
     if any(value and not re.fullmatch(r"[0-9]{17,20}", value) for value in ids):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,

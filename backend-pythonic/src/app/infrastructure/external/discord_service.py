@@ -35,6 +35,8 @@ from app.infrastructure.external.riot_api_service import get_riot_api_service
 
 logger = logging.getLogger(__name__)
 
+_RIOT_TIMEOUT = 5.0  # conferir a conta é um extra; o pedido não espera a Riot (E188)
+
 _TEAM_CHANNELS = ("🔵 Time Azul #", "🔴 Time Vermelho #")  # azul, vermelho
 _CHANNEL_NAME = re.compile(r"^(?:🔵 Time Azul|🔴 Time Vermelho) #(\d+)$")
 
@@ -84,7 +86,6 @@ class DiscordConfig:
     """Configuração do bot para um servidor."""
     guild_id: str
     lobby_voice_channel_id: str | None = None
-    notification_channel_id: str | None = None
     admin_role_id: str | None = None
 
 
@@ -144,8 +145,7 @@ class DiscordService:
         self._problems: dict[str, str] = {}  # o que o Discord está recusando (E243)
 
         # Callbacks para eventos customizados
-        self._on_queue_join_callback: Callable[[str, str], Any] | None = None
-        self._on_queue_leave_callback: Callable[[str], Any] | None = None
+        self.on_queue_size: Callable[[], Any] | None = None  # quantos estão na fila
         
         # Callbacks para persistência no banco de dados
         self._on_link_create_callback: Callable[[str, str, str, bool], Any] | None = None  # discord_id, discord_username, summoner_name, verified
@@ -265,14 +265,6 @@ class DiscordService:
         async def on_resumed():
             self._status = BotStatus.CONNECTED
 
-        @bot.event
-        async def on_voice_state_update(
-            member: Any,
-            before: Any,
-            after: Any
-        ):
-            await self._handle_voice_state_update(member, before, after)
-
     async def _handle_ready(self) -> None:
         """Handler para evento on_ready."""
         bot = self._require_bot()
@@ -287,57 +279,10 @@ class DiscordService:
         self._status = BotStatus.CONNECTED
         self._ready_event.set()
 
-    async def _handle_voice_state_update(
-        self,
-        member: Any,
-        before: Any,
-        after: Any,
-    ) -> None:
-        """Handler para entrada/saída de canal de voz."""
-        before_id = str(before.channel.id) if before.channel else None
-        after_id = str(after.channel.id) if after.channel else None
-        await self._handle_lobby_transitions(member, before_id, after_id)
-
-    async def _handle_lobby_transitions(
-        self,
-        member: Any,
-        before_id: str | None,
-        after_id: str | None,
-    ) -> None:
-        guild_config = self._guild_configs.get(str(member.guild.id))
-        if not guild_config:
-            return
-
-        lobby_channel_id = guild_config.lobby_voice_channel_id
-        if not lobby_channel_id:
-            return
-
-        if after_id == lobby_channel_id:
-            await self._handle_lobby_join(member)
-            return
-
-        if before_id == lobby_channel_id and after_id != lobby_channel_id:
-            await self._handle_lobby_leave(member)
-
-    async def _handle_lobby_join(self, member: Any) -> None:
-        if not (self._on_queue_join_callback and self._on_link_get_callback):
-            return
-        link = await self._on_link_get_callback(str(member.id))
-        if link:
-            await self._on_queue_join_callback(link.summoner_name, str(member.id))
-
-    async def _handle_lobby_leave(self, member: Any) -> None:
-        if self._on_queue_leave_callback:
-            await self._on_queue_leave_callback(str(member.id))
-    
     def _setup_commands(self) -> None:
         """Registra slash commands."""
         bot = self._require_bot()
 
-        @bot.tree.command(name="fila", description="Entrar/sair da fila de partidas")
-        async def fila_command(interaction: Any):
-            await self._handle_fila_command(interaction)
-        
         @bot.tree.command(name="vincular", description="Vincular conta LoL")
         @app_commands.describe(summoner="Nome de invocador (ex: Faker#BR1)")
         async def vincular_command(interaction: Any, summoner: str):
@@ -364,36 +309,22 @@ class DiscordService:
     # SLASH COMMAND HANDLERS
     # ------------------------------------------------------------------------
 
-    async def _handle_fila_command(self, interaction: Any) -> None:
-        """Handler para /fila - entrar na fila de partidas."""
-        link = await self._read_link(interaction, str(interaction.user.id))
-        if not link:
-            return
-
-        if self._on_queue_join_callback:
-            await self._on_queue_join_callback(link.summoner_name, str(interaction.user.id))
-            await interaction.response.send_message(
-                f"✅ {link.summoner_name} entrou na fila!",
-                ephemeral=False
-            )
-            return
-
-        await interaction.response.send_message(
-            "✅ Fila registrada no Discord. Integração de fila indisponível.",
-            ephemeral=True,
-        )
-
     async def _handle_vincular_command(self, interaction: Any, summoner: str) -> None:
         """Handler para /vincular - pede o vínculo; quem confirma é o app (D2)."""
+        await interaction.response.defer(ephemeral=True)  # o Discord só espera 3 s (E188)
         await self._request_link(interaction, summoner, replace=False)
 
     async def _handle_status_command(self, interaction: Any) -> None:
-        """Handler para /status - ver status da fila."""
-        await interaction.response.send_message(
-            "📊 **Status da Fila**\n"
-            "Status indisponível no momento.",
-            ephemeral=True,
-        )
+        """Handler para /status - quantos estão na fila."""
+        try:
+            if not self.on_queue_size:
+                raise DiscordError("sem onde ler a fila")
+            size = await self.on_queue_size()
+        except Exception as exc:
+            logger.error("Erro ao ler a fila: %s", exc)
+            await self._reply(interaction, "❌ Erro ao consultar a fila. Tente novamente.")
+            return
+        await self._reply(interaction, f"📊 {size} na fila. A entrada é pelo app.")
 
     async def _handle_desvincular_command(self, interaction: Any) -> None:
         """Handler para /desvincular - remover vínculo."""
@@ -434,6 +365,7 @@ class DiscordService:
 
     async def _handle_alterar_command(self, interaction: Any, summoner: str) -> None:
         """Handler para /alterar - pede outra conta; quem confirma é o app (D2)."""
+        await interaction.response.defer(ephemeral=True)
         if not await self._read_link(interaction, str(interaction.user.id)):
             return
         await self._request_link(interaction, summoner, replace=True)
@@ -444,7 +376,13 @@ class DiscordService:
 
     @staticmethod
     async def _reply(interaction: Any, text: str) -> None:
-        await interaction.response.send_message(text, ephemeral=True)
+        # depois do defer, a resposta vai pelo followup
+        send = (
+            interaction.followup.send
+            if interaction.response.is_done()
+            else interaction.response.send_message
+        )
+        await send(text, ephemeral=True)
 
     async def _read_link(self, interaction: Any, discord_id: str) -> DiscordLolLink | None:
         """O vínculo como está no banco; sem ele, já responde por quê."""
@@ -494,9 +432,11 @@ class DiscordService:
     async def _verify_summoner(self, game_name: str, tag_line: str) -> bool | None:
         """A conta existe na Riot? None quando não deu para saber (E189)."""
         try:
-            account = await get_riot_api_service().get_account_by_riot_id(game_name, tag_line)
+            account = await asyncio.wait_for(
+                get_riot_api_service().get_account_by_riot_id(game_name, tag_line), _RIOT_TIMEOUT
+            )
         except Exception as exc:
-            logger.warning("Falha ao conferir a conta na Riot: %s", exc)
+            logger.warning("Falha ao conferir a conta na Riot: %r", exc)
             return None
         return account is not None
 
@@ -789,53 +729,6 @@ class DiscordService:
     # MESSAGING
     # ------------------------------------------------------------------------
     
-    async def send_notification(
-        self,
-        guild_id: str,
-        message: str,
-        embed: dict | None = None
-    ) -> bool:
-        """Envia notificação no canal configurado."""
-        if not self._bot or self._status != BotStatus.CONNECTED:
-            raise DiscordError(BOT_NOT_CONNECTED)
-        
-        config = self._guild_configs.get(guild_id)
-        if not config or not config.notification_channel_id:
-            raise DiscordError(f"Canal de notificação não configurado para guild {guild_id}")
-        
-        bot = self._require_bot()
-        guild = bot.get_guild(int(guild_id))
-        if not guild:
-            raise DiscordError(f"Guild {guild_id} não encontrada")
-        
-        channel = guild.get_channel(int(config.notification_channel_id))
-        if not channel or not isinstance(channel, discord.TextChannel):
-            raise DiscordError("Canal de notificação inválido")
-        
-        try:
-            discord_embed = None
-            if embed:
-                discord_embed = discord.Embed(
-                    title=embed.get("title"),
-                    description=embed.get("description"),
-                    color=discord.Color.from_str(embed.get("color", "#5865F2"))
-                )
-                for field_data in embed.get("fields", []):
-                    discord_embed.add_field(
-                        name=field_data["name"],
-                        value=field_data["value"],
-                        inline=field_data.get("inline", False)
-                    )
-            
-            if discord_embed is None:
-                await channel.send(content=message)
-            else:
-                await channel.send(content=message, embed=discord_embed)
-            return True
-        except Exception as e:
-            logger.error(f"Erro ao enviar notificação: {e}")
-            raise DiscordError(f"Erro ao enviar: {e}") from e
-
     async def send_message(
         self,
         guild_id: str,
@@ -852,6 +745,8 @@ class DiscordService:
         if not guild:
             raise DiscordError(f"Guild {guild_id} não encontrada")
 
+        if not channel_id.isdecimal():
+            raise DiscordError("Canal de texto inválido: informe o número (id) do canal.")
         channel = guild.get_channel(int(channel_id))
         if not channel or not isinstance(channel, discord.TextChannel):
             raise DiscordError("Canal de texto inválido")
@@ -871,48 +766,16 @@ class DiscordService:
                         inline=field_data.get("inline", False)
                     )
 
-            if discord_embed is None:
-                await channel.send(content=message)
-            else:
-                await channel.send(content=message, embed=discord_embed)
+            # com embed o texto já vai nele; ninguém é marcado (E202)
+            await channel.send(
+                content=None if discord_embed else message,
+                embed=discord_embed,
+                allowed_mentions=discord.AllowedMentions.none(),
+            )
             return True
         except Exception as e:
             logger.error(f"Erro ao enviar mensagem: {e}")
             raise DiscordError(f"Erro ao enviar: {e}") from e
-    
-    async def notify_match_found(
-        self,
-        guild_id: str,
-        player_names: list[str]
-    ) -> bool:
-        """Notifica que partida foi encontrada."""
-        embed = {
-            "title": "🎮 Partida Encontrada!",
-            "description": "Aceite a partida no cliente!",
-            "color": "#00ff00",
-            "fields": [
-                {"name": "Jogadores", "value": "\n".join(player_names), "inline": False}
-            ]
-        }
-        return await self.send_notification(guild_id, "**PARTIDA ENCONTRADA**", embed)
-    
-    async def notify_draft_started(
-        self,
-        guild_id: str,
-        blue_team: list[str],
-        red_team: list[str]
-    ) -> bool:
-        """Notifica início do draft."""
-        embed = {
-            "title": "📝 Draft Iniciado!",
-            "description": "Escolham seus campeões!",
-            "color": "#0099ff",
-            "fields": [
-                {"name": "🔵 Time Azul", "value": "\n".join(blue_team), "inline": True},
-                {"name": "🔴 Time Vermelho", "value": "\n".join(red_team), "inline": True}
-            ]
-        }
-        return await self.send_notification(guild_id, "", embed)
     
     # ------------------------------------------------------------------------
     # ACCOUNT LINKING
@@ -930,15 +793,6 @@ class DiscordService:
         guild = self._bot.get_guild(int(guild_id)) if self._bot else None
         return bool(guild) and isinstance(guild.get_channel(int(channel_id)), discord.VoiceChannel)
 
-    def set_queue_callbacks(
-        self,
-        on_join: Callable[[str, str], Any] | None = None,
-        on_leave: Callable[[str], Any] | None = None
-    ) -> None:
-        """Define callbacks para eventos de fila."""
-        self._on_queue_join_callback = on_join
-        self._on_queue_leave_callback = on_leave
-    
     def set_link_callbacks(
         self,
         on_create: Callable[[str, str, str, bool], Any] | None = None,
@@ -1159,20 +1013,6 @@ class NullDiscordService:
         await asyncio.sleep(0)
         return 0
 
-    async def send_notification(self, _guild_id: str, _message: str, _embed: dict | None = None) -> bool:
-        return await self._noop_bool(False)
-    
-    async def notify_match_found(self, _guild_id: str, _player_names: list[str]) -> bool:
-        return await self._noop_bool(False)
-    
-    async def notify_draft_started(
-        self,
-        _guild_id: str,
-        _blue_team: list[str],
-        _red_team: list[str]
-    ) -> bool:
-        return await self._noop_bool(False)
-
     async def send_message(
         self,
         _guild_id: str,
@@ -1181,13 +1021,6 @@ class NullDiscordService:
         _embed: dict | None = None
     ) -> bool:
         return await self._noop_bool(False)
-    
-    def set_queue_callbacks(
-        self,
-        _on_join: Callable[[str, str], Any] | None = None,
-        _on_leave: Callable[[str], Any] | None = None
-    ) -> None:
-        return None
     
     async def get_bot_info(self) -> dict:
         await asyncio.sleep(0)

@@ -18,7 +18,10 @@ from app.domain.exceptions import DiscordError
 from app.infrastructure.database.session import AsyncSessionLocal
 from app.infrastructure.external import discord_service as ds
 from app.infrastructure.external.discord_setup import DiscordSetup, load_discord_setup
-from app.infrastructure.repositories import SQLAlchemyDiscordLolLinkRepository
+from app.infrastructure.repositories import (
+    SQLAlchemyDiscordLolLinkRepository,
+    SQLAlchemyQueuePlayerRepository,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -106,6 +109,7 @@ async def sync() -> float:
             on_get=_link_get,
         )
     service = _service
+    service.on_queue_size = _queue_size
     service.set_guild_configs(setup.guilds)
     if service.is_connected or service.token_rejected:
         return REREAD
@@ -128,6 +132,11 @@ async def _drop() -> None:
 async def _read_setup() -> DiscordSetup:
     async with AsyncSessionLocal() as session:
         return await load_discord_setup(session)
+
+
+async def _queue_size() -> int:
+    async with AsyncSessionLocal() as session:
+        return len(await SQLAlchemyQueuePlayerRepository(session).get_all_in_queue())
 
 
 # --- persistência dos vínculos, para os comandos do bot ---------------------
