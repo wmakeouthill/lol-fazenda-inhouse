@@ -18,6 +18,10 @@
 node_modules/
 dist/
 build/
+# o ícone do instalador é a única coisa versionada em build/
+!/build/
+/build/*
+!/build/icon.ico
 *.pyc
 __pycache__/
 *.py[cod]
