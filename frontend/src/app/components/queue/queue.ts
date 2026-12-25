@@ -6,7 +6,6 @@ import { Subject, Observable } from 'rxjs';
 import { takeUntil } from 'rxjs/operators';
 import { Player, QueueStatus, QueuePreferences } from '../../interfaces';
 import { DiscordIntegrationService } from '../../services/discord-integration.service';
-import { QueueStateService } from '../../services/queue-state';
 import { LaneSelectorComponent } from '../lane-selector/lane-selector';
 import { ApiService } from '../../services/api';
 import { ProfileIconService } from '../../services/profile-icon.service';
@@ -24,7 +23,6 @@ export class QueueComponent implements OnInit, OnDestroy {
   // DEPENDENCY INJECTION (inject())
   // =============================================================================
   public readonly discordService = inject(DiscordIntegrationService);
-  private readonly queueStateService = inject(QueueStateService);
   private readonly apiService = inject(ApiService);
   private readonly profileIconService = inject(ProfileIconService);
   private readonly cdr = inject(ChangeDetectorRef);
@@ -34,6 +32,8 @@ export class QueueComponent implements OnInit, OnDestroy {
   // INPUTS & OUTPUTS (input() & output())
   // =============================================================================
   isInQueue = input<boolean>(false);
+  /** O servidor ainda não disse se este jogador está na fila: não afirmar que está fora. */
+  checkingQueue = input<boolean>(false);
   queueStatus = input<QueueStatus>({
     playersInQueue: 0,
     averageWaitTime: 0,
@@ -52,11 +52,6 @@ export class QueueComponent implements OnInit, OnDestroy {
 
   // =============================================================================
   // COMPONENT STATE (signal())
-  // =============================================================================
-  // Timer (gerenciado pelo backend, mas exibido localmente)
-  queueTimer = signal<number>(0);
-  private timerInterval?: number;
-
   // Lane selector
   showLaneSelector = signal<boolean>(false);
   queuePreferences = signal<QueuePreferences>({
@@ -102,13 +97,6 @@ export class QueueComponent implements OnInit, OnDestroy {
     return true;
   });
 
-  timerDisplay = computed(() => {
-    const timer = this.queueTimer();
-    const minutes = Math.floor(timer / 60);
-    const seconds = timer % 60;
-    return `${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`;
-  });
-
   estimatedTimeText = computed(() => {
     const status = this.queueStatus();
     if (!status.estimatedMatchTime) return 'Calculando...';
@@ -150,31 +138,11 @@ export class QueueComponent implements OnInit, OnDestroy {
       }
     });
 
-    // Effect 2: Reagir a mudanças em queueStatus
-    effect(() => {
-      const status = this.queueStatus();
-      console.log('🔄 [Queue] QueueStatus atualizado via effect:', status);
-      this.handleQueueStatusChange(status);
-    });
-
     // recarregado ou de volta à fila: as rotas vêm da vaga que o servidor diz ser a sua
     effect(() => {
       const mine: any = this.queueStatus()?.playersInQueueList?.find((p: any) => p.isCurrentPlayer);
       if (mine?.primaryLane) {
         this.queuePreferences.set({ primaryLane: mine.primaryLane, secondaryLane: mine.secondaryLane });
-      }
-    });
-
-    // Effect 3: Reagir a mudanças em isInQueue
-    effect(() => {
-      const inQueue = this.isInQueue();
-      console.log(`🎯 [Queue] Estado isInQueue mudou para: ${inQueue}`);
-
-      if (inQueue && !this.timerInterval) {
-        this.startQueueTimer();
-      } else if (!inQueue && this.timerInterval) {
-        this.stopQueueTimer();
-        this.queueTimer.set(0);
       }
     });
 
@@ -211,13 +179,6 @@ export class QueueComponent implements OnInit, OnDestroy {
     }
 
     this.setupDiscordListeners();
-    this.setupQueueStateListener();
-
-    const inQueue = this.isInQueue();
-    if (inQueue) {
-      this.startQueueTimer();
-    }
-
     // ✅ Iniciar timer para atualizar tempos dos jogadores na fila
     this.startPlayersTimeUpdate();
 
@@ -243,8 +204,6 @@ export class QueueComponent implements OnInit, OnDestroy {
   // =============================================================================
   private handleCurrentPlayerChange(newPlayer: Player): void {
     console.log('🔄 [Queue] CurrentPlayer atualizado');
-    this.queueStateService.updateCurrentPlayer(newPlayer);
-
     // Enviar dados LCU para Discord (backend gerencia a vinculação)
     if (newPlayer?.displayName) {
       console.log('🎮 [Queue] Enviando dados do LCU para identificação Discord...');
@@ -254,61 +213,10 @@ export class QueueComponent implements OnInit, OnDestroy {
     }
   }
 
-  private handleQueueStatusChange(status: QueueStatus): void {
-    const player = this.currentPlayer();
-
-    // ✅ Verificar se o jogador atual está na lista da fila
-    if (player?.displayName && status?.playersInQueueList) {
-      const playerInQueue = status.playersInQueueList.find((p: any) =>
-        p.isCurrentPlayer === true || sameName(fullName(p), fullName(player))
-      );
-
-      const currentInQueue = this.isInQueue();
-
-      if (playerInQueue && !currentInQueue) {
-        console.log('🎯 [Queue] Jogador encontrado na fila, atualizando estado:', playerInQueue);
-        // Note: isInQueue é input(), então não podemos atribuir diretamente
-        // O componente pai deve gerenciar esse estado
-        this.syncTimerWithPlayerData(playerInQueue);
-        this.startQueueTimer();
-      } else if (!playerInQueue && currentInQueue) {
-        console.log('🎯 [Queue] Jogador não encontrado na fila');
-        this.stopQueueTimer();
-        this.queueTimer.set(0);
-      } else if (playerInQueue && currentInQueue) {
-        // ✅ Se já está na fila, sincronizar timer periodicamente sem resetar
-        this.syncTimerWithPlayerData(playerInQueue, false);
-      }
-    }
-  }
-
   private cleanup(): void {
-    this.queueStateService.stopMySQLSync();
     // ✅ stopAutoRefresh() removido - WebSocket push em tempo real não precisa de polling
-    this.stopQueueTimer();
     this.stopPlayersTimeUpdate();
     this.stopActiveMatchCheck(); // ✅ NOVO: Parar verificação de partida ativa
-  }
-
-  // =============================================================================
-  // SETUP METHODS
-  // =============================================================================
-  private setupQueueStateListener(): void {
-    this.queueStateService.getQueueState().pipe(
-      takeUntil(this.destroy$)
-    ).subscribe(state => {
-      console.log('🔄 [Queue] Estado da fila atualizado via backend:', state);
-
-      // Note: isInQueue é input(), então o componente pai deve gerenciar esse estado
-      // Aqui apenas sincronizamos o timer
-
-      if (state.isInQueue && !this.timerInterval) {
-        this.startQueueTimer();
-      } else if (!state.isInQueue) {
-        this.stopQueueTimer();
-        this.queueTimer.set(0);
-      }
-    });
   }
 
   private setupDiscordListeners(): void {
@@ -396,14 +304,6 @@ export class QueueComponent implements OnInit, OnDestroy {
     // ✅ NOVO: Notificação visual para o usuário
     console.log('🔄 [Queue] Atualizando dados da fila e Discord...');
 
-    // ✅ NOVO: Forçar atualização do QueueStateService
-    const currentPlayerValue = this.currentPlayer();
-    if (currentPlayerValue?.displayName) {
-      console.log('🔄 [Queue] Atualizando QueueStateService com jogador atual...');
-      this.queueStateService.updateCurrentPlayer(currentPlayerValue);
-      this.queueStateService.forceSync();
-    }
-
     // ✅ NOVO: Forçar detecção de mudanças imediatamente
     this.cdr.detectChanges();
 
@@ -415,61 +315,10 @@ export class QueueComponent implements OnInit, OnDestroy {
     }, 3000);
   }
 
-  // =============================================================================
-  // TIMER METHODS (UI apenas - backend gerencia tempo real na fila)
-  // =============================================================================
-  private startQueueTimer(): void {
-    this.stopQueueTimer();
-
-    console.log('⏱️ [Queue] Iniciando timer da fila');
-    this.timerInterval = this.ngZone.runOutsideAngular(() => {
-      return globalThis.setInterval(() => {
-        this.ngZone.run(() => {
-          // ✅ CORRIGIDO: Calcular tempo real baseado no joinTime do jogador atual
-          this.updateQueueTimerFromCurrentPlayer();
-          this.cdr.detectChanges();
-        });
-      }, 1000);
-    });
-  }
-
-  private stopQueueTimer(): void {
-    if (this.timerInterval) {
-      console.log('⏱️ [Queue] Parando timer da fila');
-      clearInterval(this.timerInterval);
-      this.timerInterval = undefined;
-    }
-  }
-
-  // ✅ NOVO: Atualizar timer baseado no tempo real do jogador atual na fila
-  private updateQueueTimerFromCurrentPlayer(): void {
-    const currentPlayerValue = this.currentPlayer();
-    const queueStatusValue = this.queueStatus();
-
-    if (!currentPlayerValue?.displayName || !queueStatusValue?.playersInQueueList) {
-      return;
-    }
-
-    // Encontrar o jogador atual na lista da fila
-    const currentPlayerInQueue = queueStatusValue.playersInQueueList.find((player: any) =>
-      player.isCurrentPlayer === true ||
-      player.summonerName === currentPlayerValue?.displayName ||
-      (player.tagLine ? `${player.summonerName}#${player.tagLine}` : player.summonerName) === currentPlayerValue?.displayName
-    );
-
-    if (currentPlayerInQueue?.joinTime) {
-      // ✅ CORRIGIDO: Calcular tempo baseado no joinTime do servidor
-      const timeData = this.calculateTimeInQueue(currentPlayerInQueue.joinTime);
-      this.queueTimer.set(timeData.seconds);
-      console.log(`⏱️ [Queue] Timer atualizado: ${this.getTimerDisplay()} (${timeData.seconds}s)`);
-    } else {
-      // Se não encontrou o jogador na fila, incrementar timer local
-      this.queueTimer.update(v => v + 1);
-    }
-  }
-
+  /** Tempo na fila, tirado da hora de entrada: nada para ligar ou desligar (E140). */
   getTimerDisplay(): string {
-    const timer = this.queueTimer();
+    const mine: any = this.queueStatus()?.playersInQueueList?.find((p: any) => this.isCurrentPlayer(p));
+    const timer = mine?.joinTime ? this.calculateTimeInQueue(mine.joinTime).seconds : 0;
     const minutes = Math.floor(timer / 60);
     const seconds = timer % 60;
     return `${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`;
@@ -604,8 +453,6 @@ export class QueueComponent implements OnInit, OnDestroy {
   onLeaveQueue(): void {
     console.log('🔍 [Queue] Saindo da fila');
     this.leaveQueue.emit();
-    this.stopQueueTimer();
-    this.queueTimer.set(0);
   }
 
   // =============================================================================
@@ -732,16 +579,18 @@ export class QueueComponent implements OnInit, OnDestroy {
       }
 
       const diffSeconds = Math.floor(diffMs / 1000);
-      const minutes = Math.floor(diffSeconds / 60);
-      const seconds = diffSeconds % 60;
 
-      const display = minutes > 0 ? `${minutes}m ${seconds}s` : `${seconds}s`;
-
-      return { seconds: diffSeconds, display };
+      return { seconds: diffSeconds, display: this.formatDuration(diffSeconds) };
     } catch (error) {
       console.warn('⚠️ [Queue] Erro ao calcular tempo na fila:', error);
       return { seconds: 0, display: '0s' };
     }
+  }
+
+  formatDuration(total: number): string {
+    const minutes = Math.floor(total / 60);
+    const seconds = Math.floor(total % 60);
+    return minutes > 0 ? `${minutes}m ${seconds}s` : `${seconds}s`;
   }
 
   getTimeInQueue(player: any): string {
@@ -1065,22 +914,4 @@ export class QueueComponent implements OnInit, OnDestroy {
     }
   }
 
-  // ✅ NOVO: Sincronizar timer com dados do jogador na fila
-  private syncTimerWithPlayerData(playerData: any, resetTimer: boolean = true): void {
-    if (!playerData?.joinTime) {
-      return;
-    }
-
-    // ✅ CORRIGIDO: Usar método auxiliar para garantir consistência
-    const timeData = this.calculateTimeInQueue(playerData.joinTime);
-
-    if (resetTimer) {
-      // ✅ SIMPLIFICADO: Apenas inicializar timer na primeira vez
-      this.queueTimer.set(timeData.seconds);
-      console.log(`🔄 [Queue] Timer inicializado: ${timeData.seconds}s (${this.getTimerDisplay()})`);
-    } else {
-      // ✅ REMOVIDO: Lógica de ajuste - o timer agora se auto-atualiza com tempo real
-      console.log(`🔄 [Queue] Timer auto-atualizado: ${this.queueTimer()}s (servidor: ${timeData.seconds}s)`);
-    }
-  }
 }

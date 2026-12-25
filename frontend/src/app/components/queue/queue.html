@@ -87,7 +87,7 @@
   <div class="queue-stats">
     <div class="stat-card">
       <div class="stat-icon">
-        <i class="icon-users"></i>
+        <i aria-hidden="true">👥</i>
       </div>
       <div class="stat-content">
         <span class="stat-number">{{ queueStatus().playersInQueue }}</span>
@@ -97,7 +97,7 @@
 
     <div class="stat-card">
       <div class="stat-icon">
-        <i class="icon-clock"></i>
+        <i aria-hidden="true">⏳</i>
       </div>
       <div class="stat-content">
         <span class="stat-number">{{ getEstimatedTimeText() }}</span>
@@ -107,10 +107,10 @@
 
     <div class="stat-card">
       <div class="stat-icon">
-        <i class="icon-activity"></i>
+        <i aria-hidden="true">⏱️</i>
       </div>
       <div class="stat-content">
-        <span class="stat-number">{{ queueStatus().averageWaitTime }}s</span>
+        <span class="stat-number">{{ formatDuration(queueStatus().averageWaitTime) }}</span>
         <span class="stat-label">Média de Espera</span>
       </div>
     </div>
@@ -183,11 +183,11 @@
 
       <div class="table-body">
         <div
-          *ngFor="let player of queueStatus().playersInQueueList; trackBy: trackByPlayerId"
+          *ngFor="let player of queueStatus().playersInQueueList; let i = index; trackBy: trackByPlayerId"
           class="table-row"
           [class.current-player]="isCurrentPlayer(player)"
         >
-          <div class="col-position">{{ player.queuePosition }}</div>
+          <div class="col-position">{{ i + 1 }}</div>
           <div class="col-player">
             <div class="player-info">
               <span class="player-name">{{ player.summonerName }}</span>
@@ -209,7 +209,7 @@
               </span>
             </div>
           </div>
-          <div class="col-mmr">{{ player.mmr }}</div>
+          <div class="col-mmr">{{ player.customMmr ?? player.mmr }}</div>
           <div class="col-time">{{ getTimeInQueue(player) }}</div>
           <div class="col-status">
             <span class="status-badge in-queue">Na Fila</span>
@@ -320,8 +320,10 @@
     <!-- Not in Queue State -->
     <div *ngIf="!isInQueue()" class="join-queue-section">
       <div class="queue-info">
-        <h3>Pronto para jogar?</h3>
-        <p>Entre na fila para encontrar uma partida ranqueada 5v5</p>
+        @if (!checkingQueue()) {
+          <h3>Pronto para jogar?</h3>
+          <p>Entre na fila para encontrar uma partida ranqueada 5v5</p>
+        }
 
         <div class="requirements" *ngIf="currentPlayer()">
           <div class="requirement-item">
@@ -342,11 +344,11 @@
       <div class="button-wrapper">
         <button
           class="queue-btn join-btn"
-          [disabled]="!canJoinDiscordQueue()"
+          [disabled]="checkingQueue() || !canJoinDiscordQueue()"
           (click)="onJoinDiscordQueue()"
         >
           <i class="fab fa-discord"></i>
-          <span>Entrar na Fila Discord</span>
+          <span>{{ checkingQueue() ? 'Verificando a fila...' : 'Entrar na Fila Discord' }}</span>
         </button>
       </div>
 
@@ -416,14 +418,14 @@
         <h3>Na Fila Discord</h3>
         <p>Aguardando outros jogadores...</p>
         <div class="queue-timer">
-          <i class="icon-clock"></i>
+          <i aria-hidden="true">⏳</i>
           <span>{{ getTimerDisplay() }}</span>
         </div>
       </div>
 
       <div class="button-wrapper">
         <button class="queue-btn leave-btn" (click)="onLeaveDiscordQueue()">
-          <i class="icon-exit"></i>
+          <i aria-hidden="true">🚪</i>
           <span>Sair da Fila</span>
         </button>
       </div>
@@ -435,6 +437,7 @@
     [isVisible]="showLaneSelector()"
     [currentPreferences]="queuePreferences()"
     [currentSummonerName]="currentPlayer()?.displayName || ''"
+    [discordConnected]="isDiscordConnected()"
     (close)="onCloseLaneSelector()"
     (confirm)="onConfirmDiscordQueue($event)"
   >

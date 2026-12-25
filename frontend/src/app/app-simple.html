@@ -68,7 +68,8 @@
     }<!-- Queue -->
     @case ('queue') {
     <div class="view-container">
-      <app-queue [isInQueue]="_isInQueueSignal()" [queueStatus]="queueStatus" [currentPlayer]="currentPlayer"
+      <app-queue [isInQueue]="_isInQueueSignal()" [checkingQueue]="!queueMembershipKnown() && !_isInQueueSignal()"
+        [queueStatus]="queueStatus" [currentPlayer]="currentPlayer"
         [inDraftPhase]="inDraftPhase" [inGamePhase]="inGamePhase" (joinQueue)="joinQueue($event)"
         (leaveQueue)="leaveQueue()" (joinDiscordQueueWithFullData)="joinDiscordQueueWithFullData($event)"
         (refreshData)="onRefreshData()" (autoRefreshToggle)="onAutoRefreshToggle($event)">

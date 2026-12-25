@@ -301,9 +301,10 @@ async function pickBackendUrl() {
   return HARDCODED_BACKEND_URL.replace(/\/+$/, "");
 }
 
+// a mesma regra do servidor: caixa e acento composto ou decomposto não mudam quem é (E143)
 function normalizeSummonerName(value) {
   if (!value) return null;
-  return String(value).toLowerCase().trim();
+  return String(value).normalize("NFC").toLowerCase().replaceAll("ς", "σ").trim();
 }
 
 // Cabeçalho HTTP e metadata gRPC só levam ASCII: letra de fora vira o seu código,
@@ -2242,8 +2243,8 @@ async function handleAcceptanceTimerEvent(json) {
     const backendTargetSummoner = json.targetSummoner || currentSummoner;
 
     // Normalizar para comparação
-    const normalizedBackend = backendTargetSummoner.toLowerCase().trim();
-    const normalizedCurrent = currentSummoner.toLowerCase().trim();
+    const normalizedBackend = normalizeSummonerName(backendTargetSummoner);
+    const normalizedCurrent = normalizeSummonerName(currentSummoner);
 
     if (normalizedBackend !== normalizedCurrent) {
       safeLog(
@@ -2307,8 +2308,8 @@ async function handleAcceptanceProgressEvent(json) {
 
     // ✅ NOVO: VALIDAR ownership via customSessionId
     const backendTargetSummoner = json.targetSummoner || currentSummoner;
-    const normalizedBackend = backendTargetSummoner.toLowerCase().trim();
-    const normalizedCurrent = currentSummoner.toLowerCase().trim();
+    const normalizedBackend = normalizeSummonerName(backendTargetSummoner);
+    const normalizedCurrent = normalizeSummonerName(currentSummoner);
 
     if (normalizedBackend !== normalizedCurrent) {
       safeLog(
@@ -2428,15 +2429,15 @@ async function handleDraftUpdateEvent(json) {
     ) {
       isForThisPlayer = draftData.allowedSummoners.some(
         (player) =>
-          player.toLowerCase().trim() === currentSummoner.toLowerCase().trim()
+          normalizeSummonerName(player) === normalizeSummonerName(currentSummoner)
       );
       safeLog(
         `🔄 [draft-update] Validação por allowedSummoners: ${isForThisPlayer}`
       );
     } else if (json.targetSummoner) {
       isForThisPlayer =
-        json.targetSummoner.toLowerCase().trim() ===
-        currentSummoner.toLowerCase().trim();
+        normalizeSummonerName(json.targetSummoner) ===
+        normalizeSummonerName(currentSummoner);
       safeLog(
         `🔄 [draft-update] Validação por targetSummoner: ${isForThisPlayer}`
       );
@@ -3098,8 +3099,8 @@ async function handleMatchCancelledEvent(json) {
 
     // ✅ CRÍTICO: VALIDAR via targetSummoner (não usar isMatchFoundForThisPlayer que requer teams)
     const backendTargetSummoner = json.targetSummoner || currentSummoner;
-    const normalizedBackend = backendTargetSummoner.toLowerCase().trim();
-    const normalizedCurrent = currentSummoner.toLowerCase().trim();
+    const normalizedBackend = normalizeSummonerName(backendTargetSummoner);
+    const normalizedCurrent = normalizeSummonerName(currentSummoner);
 
     if (normalizedBackend !== normalizedCurrent) {
       safeLog(

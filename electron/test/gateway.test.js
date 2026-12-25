@@ -469,3 +469,19 @@ test("E138/E147: LoL mudou para conta aberta em outro PC: a anterior sai do app 
   assert.strictEqual(app.contexto.contextoDaSessao().recusada, null);
   assert.strictEqual(app.contexto.contextoDaSessao().summonerName, "Antiga#BR1");
 });
+
+test("E143: nome com acento decomposto no LoL é o mesmo do servidor", async () => {
+  const lcu = () => Promise.resolve({ gameName: "Joa\u0303o", tagLine: "BR1" });
+  const app = carregar({ lcu, grpc: { streamState: null } });
+  const servidor = "Jo\u00e3o#BR1";
+  await app.contexto.handleAcceptanceProgressEvent({ matchId: 1, targetSummoner: servidor });
+  await app.contexto.handleAcceptanceTimerEvent({ matchId: 1, targetSummoner: servidor, secondsLeft: 9 });
+  await app.contexto.handleDraftUpdateEvent({ matchId: 1, data: { allowedSummoners: [servidor] }, allowedSummoners: [servidor] });
+  await app.contexto.handleMatchCancelledEvent({ matchId: 1, targetSummoner: servidor });
+
+  assert.deepStrictEqual(
+    app.tela.map((i) => i.canal),
+    ["acceptance-progress", "acceptance-timer", "draft-update", "match-cancelled"]
+  );
+  assert.ok(await app.contexto.isDraftForThisPlayer({ team1: [{ summonerName: servidor }] }, "Joa\u0303o#BR1"));
+});

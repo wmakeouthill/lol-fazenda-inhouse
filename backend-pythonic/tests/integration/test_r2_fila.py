@@ -160,3 +160,11 @@ async def test_e127_a_consulta_da_fila_diz_quando_cada_um_entrou(api: Api) -> No
 
     entrou = estado.json()["playersInQueueList"][0]["joinTime"]
     assert abs((datetime.now().astimezone() - datetime.fromisoformat(entrou)).total_seconds()) < 60
+
+
+async def test_e157_o_aviso_da_fila_leva_o_mmr_de_cada_um(api: Api) -> None:
+    await api.entrar("Mmr#BR1")
+
+    aviso = [d for e, d in api.eventos if e == "queue.queue_update"][-1]
+
+    assert aviso["data"][0]["customMmr"] > 0

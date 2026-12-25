@@ -95,6 +95,10 @@ export class App implements OnInit, OnDestroy {
   // ✅ MANTIDO: Estados das fases (interface)
   matchFoundData: MatchFoundData | null = null;
   private lolAccount: string | null = null;
+  /** Falso até o servidor dizer se este jogador está na fila. */
+  queueMembershipKnown = signal(false);
+  /** Resposta pedida antes de entrar ou sair da fila não vale mais. */
+  private queueRequest = 0;
   /** Resposta deste jogador ao aceite: um pedido por vez. */
   matchResponse: 'idle' | 'sending' | 'accepted' = 'idle';
   private pendingAcceptanceTimer: Record<string, unknown> | null = null;
@@ -2567,6 +2571,7 @@ export class App implements OnInit, OnDestroy {
       this.notifyElectronQueueEntry();
 
       // ✅ REFATORADO: Usar signal para mudança instantânea na UI
+      this.queueRequest++;
       this._isInQueueSignal.set(true);
       this.markBackendAction(); // Marcar que acabamos de fazer uma ação no backend
 
@@ -2606,6 +2611,7 @@ export class App implements OnInit, OnDestroy {
       console.log('✅ [App] Solicitação de entrada na fila enviada via novo sistema');
 
       // ✅ REFATORADO: Usar signal para mudança instantânea na UI
+      this.queueRequest++;
       this._isInQueueSignal.set(true);
       this.markBackendAction(); // Marcar que acabamos de fazer uma ação no backend
 
@@ -2626,6 +2632,8 @@ export class App implements OnInit, OnDestroy {
     }
   }
 
+  private leavingQueue = false;
+
   async leaveQueue(): Promise<void> {
     console.log('📞 [App] Solicitando saída da fila ao backend...');
     console.log('📞 [App] Dados do jogador atual:', {
@@ -2640,6 +2648,9 @@ export class App implements OnInit, OnDestroy {
       return;
     }
 
+    // clique duplo: um pedido e um aviso (E145)
+    if (this.leavingQueue) return;
+    this.leavingQueue = true;
     try {
       // ✅ USAR displayName como prioridade
       const playerIdentifier = this.currentPlayer.displayName || this.currentPlayer.summonerName;
@@ -2669,6 +2680,7 @@ export class App implements OnInit, OnDestroy {
       }
 
       // ✅ REFATORADO: Usar signal para mudança instantânea na UI
+      this.queueRequest++;
       this._isInQueueSignal.set(false);
       this.hasRecentBackendQueueStatus = true;
 
@@ -2694,6 +2706,8 @@ export class App implements OnInit, OnDestroy {
       }
 
       this.addNotification('error', 'Erro', errorMessage);
+    } finally {
+      this.leavingQueue = false;
     }
   }
 
@@ -3283,6 +3297,7 @@ export class App implements OnInit, OnDestroy {
 
     // Marcar como em progresso
     this.refreshInProgress = true;
+    const request = ++this.queueRequest;
 
     this.apiService.getQueueStatus(currentPlayerDisplayName).subscribe({
       next: (status) => {
@@ -3295,7 +3310,8 @@ export class App implements OnInit, OnDestroy {
         // ✅ NOVO: Verificar se o backend retornou informação específica sobre o jogador
         const statusWithPlayerInfo = status as any;
 
-        if (statusWithPlayerInfo.isCurrentPlayerInQueue !== undefined) {
+        if (request === this.queueRequest && statusWithPlayerInfo.isCurrentPlayerInQueue !== undefined) {
+          this.queueMembershipKnown.set(true);
           const previousState = this._isInQueueSignal();
           this._isInQueueSignal.set(statusWithPlayerInfo.isCurrentPlayerInQueue);
 

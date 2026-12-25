@@ -502,6 +502,7 @@ async def publish_queue_update(state: QueueStateResponse, recipients: list[str])
             "customSessionId": player.custom_session_id,
             "primaryLane": player.primary_lane.value,
             "secondaryLane": player.secondary_lane.value,
+            "customMmr": player.custom_mmr,
             "queuePosition": position,
             "joinTime": player.joined_at.isoformat() if player.joined_at else None,
             "waitTimeSeconds": player.wait_time_seconds,

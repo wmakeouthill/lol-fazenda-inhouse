@@ -11,6 +11,8 @@ interface QueueStatus {
   averageWaitTime: number;
   estimatedMatchTime: number;
   isActive: boolean;
+  /** Ausente quando o servidor não tinha como saber quem perguntou. */
+  isCurrentPlayerInQueue?: boolean;
   playersInQueueList?: QueuedPlayerInfo[];
   recentActivities?: QueueActivity[];
   activeMatches?: number; // Backwards compatibility
@@ -692,6 +694,9 @@ export class ApiService {
       url += `?${params.toString()}`;
     }
 
+    // sem sessão o servidor não sabe quem pergunta: a resposta "fora" não vale (E142)
+    const blind = this.isElectron() && !this.getCurrentCustomSessionId();
+
     return this.http.get<any>(url, {
       headers: this.getAuthenticatedHeaders()
     })
@@ -699,6 +704,7 @@ export class ApiService {
         map(response => {
           // Converter resposta do novo backend para formato esperado
           return {
+            isCurrentPlayerInQueue: blind ? undefined : response.isCurrentPlayerInQueue,
             playersInQueue: response.playersInQueue || 0,
             playersInQueueList: response.playersInQueueList || [],
             averageWaitTime: response.averageWaitTime || 0,

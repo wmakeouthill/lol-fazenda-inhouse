@@ -2,6 +2,7 @@ import { Component, Input, Output, EventEmitter, OnInit, OnChanges, SimpleChange
 import { ModalKeysDirective } from '../../utils/modal-keys';
 import { CommonModule } from '@angular/common';
 import { Lane, QueuePreferences } from '../../interfaces';
+import { sameName } from '../../utils/names';
 import { DiscordIntegrationService } from '../../services/discord-integration.service';
 import { CurrentSummonerService } from '../../services/current-summoner.service';
 
@@ -19,6 +20,7 @@ export class LaneSelectorComponent implements OnInit, OnChanges, OnDestroy {
     secondaryLane: ''
   };
   @Input() currentSummonerName = '';
+  @Input() discordConnected = false;
 
   @Output() close = new EventEmitter<void>();
   @Output() confirm = new EventEmitter<QueuePreferences>();
@@ -132,26 +134,14 @@ export class LaneSelectorComponent implements OnInit, OnChanges, OnDestroy {
       return;
     }
 
-    // Normalizar o nome atual (remover espaços e lowercase)
-    const normalizedCurrent = currentName.toLowerCase().trim();
-
-    this.isPlayerOnDiscord = discordUsers.some(user => {
-      // Verificar vários campos possíveis onde o summoner name pode estar
-      const linkedNickname = this.getLinkedNickname(user);
-      const summonerName = user.summonerName || '';
-      const linkedDisplayName = user.linkedDisplayName || '';
-
-      // Comparar com todos os campos possíveis
-      return (
-        linkedNickname?.toLowerCase().trim() === normalizedCurrent ||
-        summonerName?.toLowerCase().trim() === normalizedCurrent ||
-        linkedDisplayName?.toLowerCase().trim() === normalizedCurrent
-      );
-    });
+    this.isPlayerOnDiscord = discordUsers.some(user =>
+      // o nome pode vir em qualquer um destes campos
+      [this.getLinkedNickname(user), user.summonerName, user.linkedDisplayName]
+        .some(name => sameName(name, currentName))
+    );
 
     console.log('🎯 [LaneSelector] Verificação Discord:', {
       currentName,
-      normalizedCurrent,
       discordUsers: discordUsers.length,
       discordUsersSample: discordUsers.slice(0, 2).map(u => ({
         summonerName: u.summonerName,

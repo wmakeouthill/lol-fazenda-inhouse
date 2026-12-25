@@ -57,7 +57,9 @@
 
       <div class="warning-message" *ngIf="!isPlayerOnDiscord && selectedPrimary && selectedSecondary">
         <span class="warning-icon">⚠️</span>
-        <span class="warning-text">DISCORD OFFLINE - Conecte-se ao Discord monitorado para entrar na fila</span>
+        <span class="warning-text">{{ discordConnected
+          ? 'Sua conta não está no canal monitorado do Discord. Entre no canal para entrar na fila.'
+          : 'Discord desconectado. A fila abre quando a conexão voltar.' }}</span>
       </div>
     </div>
 

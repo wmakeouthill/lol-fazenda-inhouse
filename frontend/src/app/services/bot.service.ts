@@ -1,3 +1,4 @@
+import { fullName, sameName } from '../utils/names';
 import { Injectable } from '@angular/core';
 // import { any } from './champion.service'; // TODO: Implementar se necessário
 
@@ -69,35 +70,11 @@ export class BotService {
         if (!player1 || !player2) return false;
 
         const id1 = player1.id?.toString();
-        const name1 = player1.summonerName || player1.name || '';
-        const id2 = player2.id?.toString();
-        const name2 = player2.summonerName || player2.name || '';
-
-        if (id1 && id2 && id1 === id2) {
+        if (id1 && id1 === player2.id?.toString()) {
             return true;
         }
 
-        if (name1 && name2 && name1 === name2) {
-            return true;
-        }
-
-        if (name1 && name2 && name1.includes('#')) {
-            const gameName1 = name1.split('#')[0];
-            if (name2.includes('#')) {
-                const gameName2 = name2.split('#')[0];
-                if (gameName1 === gameName2) {
-                    return true;
-                }
-            } else if (gameName1 === name2) {
-                return true;
-            }
-        }
-
-        if (name1 && name2 && name1.startsWith(name2 + '#')) {
-            return true;
-        }
-
-        return false;
+        return sameName(fullName(player1), fullName(player2));
     }
 
     /**

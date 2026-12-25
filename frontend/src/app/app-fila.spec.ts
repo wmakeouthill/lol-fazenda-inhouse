@@ -7,7 +7,6 @@ import { QueueComponent } from './components/queue/queue';
 import { ApiService } from './services/api';
 import { ElectronEventsService } from './services/electron-events.service';
 import { ProfileIconService } from './services/profile-icon.service';
-import { QueueStateService } from './services/queue-state';
 import { nameHeaderInterceptor } from './utils/name-header.interceptor';
 import { headerName, sameName } from './utils/names';
 
@@ -40,12 +39,6 @@ describe('Jogador, nomes e fila', () => {
     expect(sameName('Ana', 'Ana#EUW')).toBeTrue();
     expect(sameName('Jo\u00e3o#BR1', 'Joa\u0303o#BR1')).toBeTrue();
     expect(sameName('', '')).toBeFalse();
-  });
-
-  it('E82: a fila e o aplicativo não confundem quem só muda a tag', () => {
-    const fila = TestBed.inject(QueueStateService) as any;
-    expect(fila.matchPlayerIdentifiers({ summonerName: 'Ana#EUW' }, ['Ana#BR1'])).toBeFalse();
-    expect(fila.matchPlayerIdentifiers({ summonerName: 'Ana#BR1' }, ['Ana#BR1'])).toBeTrue();
   });
 
   it('E123: nome que não cabe no cabeçalho vai codificado, em qualquer pedido', () => {
