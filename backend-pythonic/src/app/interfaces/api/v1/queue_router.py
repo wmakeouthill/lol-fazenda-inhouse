@@ -117,7 +117,7 @@ async def join_queue(
     request: JoinQueueRequest,
     response: Response,
     x_summoner_name: str = Header(..., alias="X-Summoner-Name"),
-    idempotency_key: str = Header(..., alias="Idempotency-Key"),
+    idempotency_key: str = Header(..., alias="Idempotency-Key", max_length=100),
     x_custom_session_id: Optional[str] = Header(None, alias="X-Custom-Session-Id"),
     require_discord: bool = Query(
         bool(settings.DISCORD_BOT_TOKEN or settings.DISCORD_GUILD_ID or settings.DISCORD_QUEUE_CHANNEL_ID),
@@ -229,7 +229,7 @@ async def join_queue(
 async def leave_queue(
     response: Response,
     x_summoner_name: str = Header(..., alias="X-Summoner-Name"),
-    idempotency_key: str = Header(..., alias="Idempotency-Key"),
+    idempotency_key: str = Header(..., alias="Idempotency-Key", max_length=100),
     x_custom_session_id: Optional[str] = Header(None, alias="X-Custom-Session-Id"),
     service: QueueService = Depends(get_queue_service),
     idempotency_service: IdempotencyService = Depends(get_idempotency_service),

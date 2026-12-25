@@ -67,6 +67,9 @@ class InMemoryIdempotencyRepo(IdempotencyRequestRepository):
     async def get_by_scope_key(self, scope: str, key: str):
         return self._store.get((scope, key))
 
+    async def commit(self) -> None:
+        return None
+
     async def count(self) -> int:
         return len(self._store)
 
@@ -105,7 +108,13 @@ class FakeQueueService:
 
 
 class FakeAcceptanceService:
-    async def accept(self, match_id: int, summoner_name: str):
+    def __init__(self) -> None:
+        self.sessoes: list[str | None] = []
+
+    async def accept(
+        self, match_id: int, summoner_name: str, custom_session_id: str | None = None
+    ):
+        self.sessoes.append(custom_session_id)
         await asyncio.sleep(0)
         return AcceptanceResult(
             success=True,
@@ -119,7 +128,9 @@ class FakeAcceptanceService:
             any_declined=False,
         )
 
-    async def decline(self, match_id: int, summoner_name: str):
+    async def decline(
+        self, match_id: int, summoner_name: str, custom_session_id: str | None = None
+    ):
         await asyncio.sleep(0)
         return AcceptanceResult(
             success=True,
@@ -135,6 +146,9 @@ class FakeAcceptanceService:
 
 
 class FakeDraftService:
+    def __init__(self) -> None:
+        self.sessoes: list[str | None] = []
+
     async def process_action(
         self,
         match_id: int,
@@ -143,7 +157,9 @@ class FakeDraftService:
         champion_id: int,
         champion_name: str | None = None,
         action_index: int | None = None,
+        custom_session_id: str | None = None,
     ) -> DraftActionResult:
+        self.sessoes.append(custom_session_id)
         await asyncio.sleep(0)
         effective_index = action_index or 0
         return DraftActionResult(
@@ -172,6 +188,7 @@ def build_test_app() -> FastAPI:
     app.dependency_overrides[deps.get_queue_service] = lambda: queue_service
     app.dependency_overrides[get_match_acceptance_service] = lambda: acceptance_service
     app.dependency_overrides[get_draft_service] = lambda: draft_service
+    app.state.aceite, app.state.draft = acceptance_service, draft_service
 
     return app
 
@@ -204,7 +221,7 @@ async def test_queue_join_idempotent_replay() -> None:
 async def test_match_accept_idempotent_replay() -> None:
     app = build_test_app()
     key = str(uuid.uuid4())
-    headers = {"Idempotency-Key": key}
+    headers = {"Idempotency-Key": key, "X-Custom-Session-Id": "sessao-1"}
     payload = {"matchId": 10, "summonerName": "Player#BR1"}
 
     async with AsyncClient(app=app, base_url="http://test") as client:
@@ -214,13 +231,14 @@ async def test_match_accept_idempotent_replay() -> None:
     assert first.status_code == 200
     assert second.status_code == 200
     assert first.json() == second.json()
+    assert app.state.aceite.sessoes == ["sessao-1"]  # a repetida nem chega ao serviço
 
 
 @pytest.mark.asyncio
 async def test_draft_action_idempotent_replay() -> None:
     app = build_test_app()
     key = str(uuid.uuid4())
-    headers = {"Idempotency-Key": key}
+    headers = {"Idempotency-Key": key, "X-Custom-Session-Id": "sessao-1"}
     payload = {
         "matchId": 10,
         "playerId": "Player#BR1",
@@ -236,6 +254,7 @@ async def test_draft_action_idempotent_replay() -> None:
     assert first.status_code == 200
     assert second.status_code == 200
     assert first.json() == second.json()
+    assert app.state.draft.sessoes == ["sessao-1"]
 
 
 @pytest.mark.asyncio

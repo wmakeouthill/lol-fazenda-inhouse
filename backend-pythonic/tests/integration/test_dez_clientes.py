@@ -47,7 +47,7 @@ from app.infrastructure.repositories.queue_player_repository_impl import (
 
 BACKEND = Path(__file__).resolve().parents[2]
 PG = {"host": "127.0.0.1", "port": 55439, "user": "postgres", "password": "teste",
-      "database": "lol_teste"}
+      "database": os.environ.get("PG_TEST_DATABASE", "lol_teste")}
 T_ACEITE = 30  # o mesmo de produção: com 10 s a máquina carregada vencia o aceite
 T_DRAFT = 8
 LIMITE_DE_SUBIDA = 120  # já levou 72 s para subir com a máquina carregada

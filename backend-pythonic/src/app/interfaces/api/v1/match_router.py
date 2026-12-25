@@ -382,7 +382,7 @@ async def remake_match(
 async def accept_match(
     payload: MatchAcceptanceRequest,
     response: Response,
-    idempotency_key: str = Header(..., alias="Idempotency-Key"),
+    idempotency_key: str = Header(..., alias="Idempotency-Key", max_length=100),
     x_custom_session_id: Optional[str] = Header(None, alias="X-Custom-Session-Id"),
     acceptance_service: MatchAcceptanceService = Depends(get_match_acceptance_service),
     idempotency_service: IdempotencyService = Depends(get_idempotency_service),
@@ -444,7 +444,7 @@ async def accept_match(
 async def decline_match(
     payload: MatchAcceptanceRequest,
     response: Response,
-    idempotency_key: str = Header(..., alias="Idempotency-Key"),
+    idempotency_key: str = Header(..., alias="Idempotency-Key", max_length=100),
     x_custom_session_id: Optional[str] = Header(None, alias="X-Custom-Session-Id"),
     acceptance_service: MatchAcceptanceService = Depends(get_match_acceptance_service),
     idempotency_service: IdempotencyService = Depends(get_idempotency_service),
@@ -518,7 +518,7 @@ class DraftActionRequest(BaseModel):
 async def process_draft_action(
     payload: DraftActionRequest,
     response: Response,
-    idempotency_key: str = Header(..., alias="Idempotency-Key"),
+    idempotency_key: str = Header(..., alias="Idempotency-Key", max_length=100),
     x_custom_session_id: Optional[str] = Header(None, alias="X-Custom-Session-Id"),
     draft_service_instance = Depends(get_draft_service),
     idempotency_service: IdempotencyService = Depends(get_idempotency_service),
@@ -642,6 +642,8 @@ async def process_draft_action(
             f"player={payload.playerId} error={exc}"
         )
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except HTTPException:
+        raise
     except Exception as exc:
         logger.error(
             f"[DraftAction] Erro ao processar ação de draft: match_id={payload.matchId} "
@@ -743,7 +745,7 @@ async def confirm_final_draft(
     match_id: int,
     payload: ConfirmFinalDraftRequest,
     response: Response,
-    idempotency_key: str | None = Header(None, alias="Idempotency-Key"),
+    idempotency_key: str | None = Header(None, alias="Idempotency-Key", max_length=100),
     x_custom_session_id: Optional[str] = Header(None, alias="X-Custom-Session-Id"),
     confirmation_service: DraftConfirmationService = Depends(get_draft_confirmation_service),
     idempotency_service: IdempotencyService = Depends(get_idempotency_service),

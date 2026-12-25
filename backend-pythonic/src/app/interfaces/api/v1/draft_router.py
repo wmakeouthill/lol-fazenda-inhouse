@@ -234,7 +234,7 @@ async def change_pick(
     match_id: int,
     payload: ChangePickRequest,
     response: Response,
-    idempotency_key: str = Header(..., alias="Idempotency-Key"),
+    idempotency_key: str = Header(..., alias="Idempotency-Key", max_length=100),
     x_custom_session_id: Optional[str] = Header(None, alias="X-Custom-Session-Id"),
     service: DraftService = Depends(get_draft_service),
     idempotency_service: IdempotencyService = Depends(get_idempotency_service),

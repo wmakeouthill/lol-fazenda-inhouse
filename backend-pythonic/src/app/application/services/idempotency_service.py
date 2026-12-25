@@ -46,6 +46,15 @@ class IdempotencyService:
         return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
 
     async def begin(self, scope: str, key: str, payload: dict[str, Any]) -> IdempotencyStartResult:
+        result = await self._register(scope, key, payload)
+        # a ação vem a seguir e espera a trava da partida ou da fila: quem espera segurando
+        # uma conexão esgota o pool, e quem tem a trava não consegue outra
+        await self._repo.commit()
+        return result
+
+    async def _register(
+        self, scope: str, key: str, payload: dict[str, Any]
+    ) -> IdempotencyStartResult:
         payload_hash = self._hash_payload(payload)
         new_request = IdempotencyRequest(
             scope=scope,

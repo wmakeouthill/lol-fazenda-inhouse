@@ -85,6 +85,10 @@ class QueueService:
             PlayerAlreadyInQueueError: Já está na fila
         """
         async with self._lock:
+            # antes de tocar na sessão do pedido: com as duas abertas, 15 entradas juntas
+            # esgotam o pool
+            current_match = await self._find_current_match(request.summoner_name)
+
             # Limpeza proativa: remove qualquer entrada inativa antes de validar
             queue_entry_inactive = await self._queue_repo.get_by_summoner_name(
                 request.summoner_name, 
@@ -94,7 +98,7 @@ class QueueService:
                 await self._queue_repo.delete(queue_entry_inactive.id)
             
             player = await self._get_or_create_player(request)
-            await self._ensure_player_available(player, request.summoner_name)
+            await self._ensure_player_available(player, request.summoner_name, current_match)
             
             # Validação final: verifica se está na fila (apenas ativos)
             await self._ensure_not_in_queue(request.summoner_name)
@@ -116,7 +120,10 @@ class QueueService:
             )
             
             # Salva na fila
-            saved = await self._queue_repo.add(queue_player)
+            try:
+                saved = await self._queue_repo.add(queue_player)
+            except IntegrityError as exc:  # outro pedido da mesma pessoa gravou primeiro
+                raise PlayerAlreadyInQueueError(request.summoner_name) from exc
             
             # Atualiza estado do jogador
             await self._player_repo.update_state(
@@ -154,7 +161,20 @@ class QueueService:
 
         return player
 
-    async def _ensure_player_available(self, player: Player, summoner_name: str) -> None:
+    async def _find_current_match(self, summoner_name: str):
+        from app.infrastructure.database.session import AsyncSessionLocal
+        from app.infrastructure.repositories.match_repository_impl import (
+            SQLAlchemyMatchRepository,
+        )
+
+        async with AsyncSessionLocal() as session:
+            return await SQLAlchemyMatchRepository(session).get_current_match_for_player(
+                summoner_name
+            )
+
+    async def _ensure_player_available(
+        self, player: Player, summoner_name: str, current_match
+    ) -> None:
         """
         Garante que o jogador está disponível para entrar na fila.
         
@@ -183,16 +203,6 @@ class QueueService:
                 await self._queue_repo.delete(queue_entry.id)
             await self._player_repo.update_state(summoner_name, PlayerState.IDLE)
             return
-
-        # Verifica se tem partida em andamento (fonte de verdade: banco)
-        from app.infrastructure.database.session import AsyncSessionLocal
-        from app.infrastructure.repositories.match_repository_impl import (
-            SQLAlchemyMatchRepository,
-        )
-
-        async with AsyncSessionLocal() as session:
-            match_repo = SQLAlchemyMatchRepository(session)
-            current_match = await match_repo.get_current_match_for_player(summoner_name)
 
         # Se não tem partida mas o estado diz que está ocupado, corrige
         if not current_match:

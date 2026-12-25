@@ -54,6 +54,12 @@ class InMemoryIdempotencyRepo(IdempotencyRequestRepository):
     async def get_by_scope_key(self, scope: str, key: str) -> IdempotencyRequest | None:
         return self._store.get((scope, key))
 
+    async def count(self) -> int:
+        return len(self._store)
+
+    async def commit(self) -> None:
+        return None
+
 
 @pytest.mark.asyncio
 async def test_idempotency_replay_returns_same_response() -> None:

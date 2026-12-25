@@ -38,10 +38,14 @@ class SQLAlchemyIdempotencyRequestRepository(IdempotencyRequestRepository):
         return result.scalars().all()
 
     async def add(self, entity: IdempotencyRequest) -> IdempotencyRequest:
-        self._session.add(entity)
-        await self._session.flush()
+        # savepoint: a chave repetida desfaz só este INSERT e a sessão segue utilizável
+        async with self._session.begin_nested():
+            self._session.add(entity)
         await self._session.refresh(entity)
         return entity
+
+    async def commit(self) -> None:
+        await self._session.commit()
 
     async def update(self, entity: IdempotencyRequest) -> IdempotencyRequest:
         await self._session.merge(entity)

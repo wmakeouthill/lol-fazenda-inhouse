@@ -46,8 +46,9 @@ class SQLAlchemyPlayerRepository(PlayerRepository):
     
     async def add(self, entity: Player) -> Player:
         """Adiciona novo jogador."""
-        self._session.add(entity)
-        await self._session.flush()
+        # savepoint: se outro pedido criou o jogador primeiro, a sessão segue utilizável
+        async with self._session.begin_nested():
+            self._session.add(entity)
         await self._session.refresh(entity)
         return entity
     

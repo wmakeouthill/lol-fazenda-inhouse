@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from unittest.mock import AsyncMock
+
 import pytest
 
 from app.application.services.queue_service import QueueService
@@ -71,6 +73,7 @@ async def test_join_queue_persists_player_custom_rating_snapshot() -> None:
     player_repo = FakePlayerRepository(player)
     queue_repo = FakeQueueRepository()
     service = QueueService(player_repo, queue_repo)
+    service._find_current_match = AsyncMock(return_value=None)  # sem banco aqui
 
     response = await service.join_queue(
         JoinQueueRequest(
