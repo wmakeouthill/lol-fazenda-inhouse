@@ -1,7 +1,7 @@
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
-import { of, throwError } from 'rxjs';
+import { of, Subject, throwError } from 'rxjs';
 import { App } from '../../app';
 import { ApiService } from '../../services/api';
 import { ChampionService } from '../../services/champion.service';
@@ -190,5 +190,109 @@ describe('Atividade Recente', () => {
     expect(tela.getTodayWins()).toBe(5);
     expect(tela.getCurrentStreak()).toBe(5);
     expect(tela.getStreakType()).toBe('vitórias seguidas');
+  });
+});
+
+// Ao abrir o app o mesmo jogador chega mais de uma vez, como objeto novo (E336)
+describe('Atividade Recente ao abrir o app', () => {
+  let pedidos: { nome: string; resposta: Subject<any> }[];
+
+  beforeEach(() => {
+    jasmine.clock().install();
+    jasmine.clock().mockDate(new Date(2026, 11, 25, 12, 0, 0));
+    TestBed.configureTestingModule({
+      providers: [provideHttpClient(), provideHttpClientTesting()],
+    });
+    const api = TestBed.inject(ApiService);
+    pedidos = [];
+    spyOn(api, 'getCustomMatches').and.callFake((nome: string) => {
+      const resposta = new Subject<any>();
+      pedidos.push({ nome, resposta });
+      return resposta;
+    });
+    spyOn(api, 'getLCUMatchHistoryAll').and.returnValue(throwError(() => new Error('LoL fechado')));
+    spyOn(api, 'getCustomMatchesCount').and.returnValue(of({ success: true, count: 1 }));
+    spyOn(api, 'getLeaderboard').and.returnValue(of({ success: true, data: [] }));
+    spyOn(TestBed.inject(ChampionService), 'isLoaded').and.returnValue(true);
+  });
+
+  afterEach(() => jasmine.clock().uninstall());
+
+  function abrir() {
+    const fixture = TestBed.createComponent(DashboardComponent);
+    const tela = fixture.componentInstance as any;
+    const chega = (player: any) => {
+      fixture.componentRef.setInput('player', player);
+      fixture.detectChanges();
+    };
+    const responde = (pedido: number) => {
+      pedidos[pedido].resposta.next({
+        success: true,
+        matches: [{ id: pedido + 1, winnerTeam: 'team1', team1_players: [pedidos[pedido].nome],
+          team2_players: [], created_at: new Date().toISOString() }],
+      });
+      fixture.detectChanges();
+    };
+    const lidas = () => tela.recentMatches.map((m: any) => m.id);
+    fixture.detectChanges(); // o app abre antes de saber quem é o jogador
+    return { tela, chega, responde, lidas };
+  }
+
+  it('o jogador chega duas vezes seguidas: uma busca, e a lista aparece', () => {
+    const { tela, chega, responde, lidas } = abrir();
+
+    chega({ ...eu });
+    chega({ ...eu, currentMMR: 1200 });
+    jasmine.clock().tick(100);
+
+    expect(pedidos.map((p) => p.nome)).toEqual(['Ana#BR1']);
+    responde(0);
+    expect(lidas()).toEqual([1]);
+    expect(tela.getTodayWins()).toBe(1);
+    expect(tela.getCurrentStreak()).toBe(1);
+  });
+
+  it('o primeiro objeto chega incompleto e o completo logo depois: vale o completo', () => {
+    const { chega, responde, lidas } = abrir();
+
+    chega({ id: 1 });
+    jasmine.clock().tick(100);
+    chega({ ...eu });
+    jasmine.clock().tick(100);
+
+    expect(pedidos.map((p) => p.nome)).toEqual(['1', 'Ana#BR1']);
+    responde(1);
+    responde(0); // a resposta do incompleto chega depois e não apaga
+    expect(lidas()).toEqual([2]);
+  });
+
+  it('a primeira busca falha e o jogador chega de novo: busca outra vez', () => {
+    const { tela, chega, responde, lidas } = abrir();
+    chega({ ...eu });
+    jasmine.clock().tick(100);
+    pedidos[0].resposta.error(new Error('sem rede'));
+    expect(tela.matchHistoryError).not.toBeNull();
+
+    chega({ ...eu });
+    jasmine.clock().tick(100);
+
+    expect(pedidos.length).toBe(2);
+    responde(1);
+    expect(lidas()).toEqual([2]);
+    expect(tela.matchHistoryError).toBeNull();
+  });
+
+  it('na troca de conta, a resposta atrasada da anterior não aparece na nova', () => {
+    const { chega, responde, lidas } = abrir();
+    chega({ ...eu });
+    jasmine.clock().tick(100);
+    chega({ id: 2, gameName: 'Bia', tagLine: 'BR1', summonerName: 'Bia#BR1' });
+    jasmine.clock().tick(100);
+
+    expect(pedidos.map((p) => p.nome)).toEqual(['Ana#BR1', 'Bia#BR1']);
+    responde(0);
+    expect(lidas()).toEqual([]);
+    responde(1);
+    expect(lidas()).toEqual([2]);
   });
 });

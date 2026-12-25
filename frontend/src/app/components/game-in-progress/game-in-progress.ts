@@ -226,7 +226,20 @@ export class GameInProgressComponent implements OnInit, OnDestroy, OnChanges {
 
       // ✅ NOVO: Inicializar status de votação
       this.resetAllVoteStatuses();
+    } else if (changes['gameData']?.currentValue) {
+      this.acertarRelogio(changes['gameData'].previousValue);
     }
+  }
+
+  /** Para a mesma partida vale o maior tempo que o servidor já contou: o aviso guardado é velho (E338). */
+  private acertarRelogio(anterior: any): void {
+    const partida: any = this.gameData();
+    const decorrido = partida.elapsedSeconds ?? partida.pickBanData?.elapsedSeconds ?? 0;
+    const inicio = new Date(Date.now() - decorrido * 1000);
+    const atual = this.gameStartTime();
+    if (atual && atual <= inicio && String(anterior?.matchId) === String(partida.matchId)) return;
+    this.gameStartTime.set(inicio);
+    this.gameDuration.set(decorrido);
   }
 
   /**

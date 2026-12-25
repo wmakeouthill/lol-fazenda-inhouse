@@ -73,4 +73,25 @@ describe('Partida em andamento', () => {
     expect(texto()).toMatch(/Duração: ?12:36/);
     fixture.destroy();
   });
+
+  // o app.js reenvia o "jogo começou" com o tempo de quando ele chegou (E338)
+  it('E338: para a mesma partida vale o maior tempo do servidor, em qualquer ordem', () => {
+    const times = { team1: [{ summonerName: 'Ana#BR1' }], team2: [{ summonerName: 'Bia#BR1' }] };
+    const { fixture, texto } = reaberta({ ...times, elapsedSeconds: 0 });
+    const chega = (matchId: number, elapsedSeconds: number) => {
+      fixture.componentRef.setInput('gameData', { matchId, ...times, elapsedSeconds });
+      fixture.detectChanges();
+    };
+
+    chega(7, 64);
+    expect(texto()).toMatch(/Duração: ?1:04/);
+    chega(7, 0);
+    jasmine.clock().tick(2000);
+    fixture.detectChanges();
+    expect(texto()).toMatch(/Duração: ?1:06/);
+
+    chega(8, 5); // outra partida não herda o relógio da anterior
+    expect(texto()).toMatch(/Duração: ?0:05/);
+    fixture.destroy();
+  });
 });

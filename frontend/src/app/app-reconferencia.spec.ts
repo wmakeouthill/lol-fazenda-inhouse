@@ -233,4 +233,16 @@ describe('Reconferência da fase 18 na tela', () => {
     expect(app._isInQueueSignal()).toBeTrue();
     expect(app.queueMembershipKnown()).toBeTrue();
   });
+
+  it('o tempo que o servidor conta chega à partida já aberta pelo aviso guardado (E338)', async () => {
+    const app = TestBed.createComponent(App).componentInstance as any;
+    app.currentPlayer = ana;
+    app.handleGameStarted({ matchId: 7, gameData: { matchId: 7, elapsedSeconds: 0 } });
+    spyOn(app.apiService, 'getMyActiveMatch')
+      .and.returnValue(of({ id: 7, matchId: 7, status: 'in_progress', elapsedSeconds: 64 }));
+
+    await app.checkAndRestoreActiveMatch();
+
+    expect(app.gameData.elapsedSeconds).toBe(64);
+  });
 });

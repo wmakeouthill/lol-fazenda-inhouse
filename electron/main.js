@@ -535,6 +535,18 @@ function sendCriticalEventToRenderer(channel, payload, logMessage) {
   return sendToRenderer(channel, payload, logMessage);
 }
 
+// O aviso guardado é a foto de quando chegou: o relógio vai com o que o servidor conta agora (E338).
+function comRelogioDeAgora(payload, ativa) {
+  const relogio = Object.fromEntries(
+    ["elapsedSeconds", "secondsRemaining", "timeRemaining"]
+      .filter((campo) => ativa[campo] !== undefined)
+      .map((campo) => [campo, ativa[campo]])
+  );
+  return payload.gameData
+    ? { ...payload, gameData: { ...payload.gameData, ...relogio } }
+    : { ...payload, ...relogio };
+}
+
 // Só volta à tela o aviso de uma partida que o servidor confirma ativa para a conta de agora (E301).
 async function replayPendingCriticalRendererEvents() {
   const conta = contaAceita();
@@ -585,7 +597,7 @@ async function replayPendingCriticalRendererEvents() {
     }
     if (matchId !== ativaId || !etapas[pendingEvent.channel].test(ativa.status)) {
       pendingCriticalRendererEvents.delete(matchId);
-    } else if (sendToRenderer(pendingEvent.channel, pendingEvent.payload, null)) {
+    } else if (sendToRenderer(pendingEvent.channel, comRelogioDeAgora(pendingEvent.payload, ativa), null)) {
       replayed += 1;
     }
   }

@@ -801,6 +801,21 @@ test("E301: outra partida, ou a mesma em outra etapa, não traz o aviso velho", 
   }
 });
 
+// o aviso guardado é a foto de quando chegou: o relógio reenviado é o que o servidor conta agora
+test("E338: o aviso reenviado leva o relógio de agora, no jogo e no aceite", async () => {
+  const jogo = comAviso([{ id: 9, status: "in_progress", elapsedSeconds: 64 }]);
+  jogo.contexto.rememberPendingCriticalRendererEvent("game-started", {
+    matchId: 9,
+    gameData: { matchId: 9, elapsedSeconds: 0 },
+  });
+  assert.strictEqual(await jogo.contexto.replayPendingCriticalRendererEvents(), 1);
+  assert.strictEqual(jogo.tela.at(-1).dados.gameData.elapsedSeconds, 64);
+
+  const aceite = comAviso([{ id: 9, status: "accepting", secondsRemaining: 12 }]);
+  assert.strictEqual(await aceite.contexto.replayPendingCriticalRendererEvents(), 1);
+  assert.strictEqual(aceite.tela.at(-1).dados.secondsRemaining, 12);
+});
+
 // a rede cai, a partida acaba sem o app saber, a rede volta: o servidor não tem mais partida ativa
 for (const caso of ["cancelada", "terminada com vencedor"]) {
   test(`E301: partida em andamento ${caso} sem rede não reaparece na volta, ao recarregar nem ao trocar de conta`, async () => {

@@ -1,5 +1,5 @@
 import { customMatchResult, writtenChampionName } from '../../utils/match-result';
-import { Component, Input, Output, EventEmitter, OnInit, OnDestroy, OnChanges, ChangeDetectorRef, ChangeDetectionStrategy } from '@angular/core';
+import { Component, Input, Output, EventEmitter, OnDestroy, OnChanges, ChangeDetectorRef, ChangeDetectionStrategy } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
 import { Player, QueueStatus, Match } from '../../interfaces';
@@ -16,7 +16,7 @@ import { Subscription } from 'rxjs';
   styleUrl: './dashboard.scss',
   changeDetection: ChangeDetectionStrategy.OnPush
 })
-export class DashboardComponent implements OnInit, OnDestroy, OnChanges {
+export class DashboardComponent implements OnDestroy, OnChanges {
   @Input() player: Player | null = null;
   @Input() identifying = false;
   @Input() queueStatus: QueueStatus = {
@@ -34,13 +34,10 @@ export class DashboardComponent implements OnInit, OnDestroy, OnChanges {
   private subscriptions: Subscription[] = [];
   private dataLoaded = false; // Flag para controlar se os dados já foram carregados
   private lastPlayerIdentifier = ''; // ✅ NOVO: Controlar última identificação do player
-  private lastPlayerObject: Player | null = null; // ✅ NOVO: Referência do último player processado
   private lcuFallbackAttempted = false; // ✅ NOVO: Controlar se já tentou LCU para evitar loop
-  private lastLoadTime = 0; // ✅ NOVO: Throttle para loadAllData
-  private loadThrottleMs = 5000; // ✅ CORREÇÃO: 5 segundos entre tentativas para evitar loops
   private customMatchesAttempted = false; // ✅ NOVO: Flag para custom matches
+  private customMatchesFailed = false;
   private fallbackCompleted = false; // ✅ NOVO: Flag para fallback completo
-  private processingPlayer = false; // ✅ NOVO: Flag para evitar processamento simultâneo
   // ❌ REMOVIDO: sessionStorage cache
   // Frontend NÃO deve cachear dados de partidas
   // Backend (Redis/MySQL) é a fonte ÚNICA da verdade
@@ -70,86 +67,31 @@ export class DashboardComponent implements OnInit, OnDestroy, OnChanges {
     }
     this.championService.preloadChampions().subscribe({ next: () => next(), error: () => next() });
   }
-  // Detectar mudanças no player - APENAS quando o player muda pela primeira vez
+  /**
+   * O mesmo jogador chega várias vezes como objeto novo (elo, cadastro): só busca de novo se é
+   * outra conta ou se a busca falhou. Sem trava de tempo: ela barrava a única busca (E336).
+   */
   ngOnChanges(): void {
-    // ✅ CORREÇÃO CRÍTICA: Evitar processamento se já está processando
-    if (this.processingPlayer) {
-      console.log('🔒 [DASHBOARD] Already processing player, blocking ngOnChanges');
-      return;
-    }
+    const identifier = this.player ? this.getPlayerIdentifier(this.player) : '';
+    if (identifier === this.lastPlayerIdentifier && !this.customMatchesFailed) return;
 
-    // ✅ CORREÇÃO: Se não há player, apenas reset se necessário
-    if (!this.player) {
-      if (this.lastPlayerObject) {
-        console.log('🚪 [DASHBOARD] Player removed, resetting state');
-        this.resetDashboardState();
-        this.lastPlayerObject = null;
-      }
-      return;
-    }
+    this.resetDashboardState();
+    this.lastPlayerIdentifier = identifier;
+    if (!this.player) return;
 
-    // ✅ CORREÇÃO: Verificar se é realmente o mesmo objeto player
-    if (this.player === this.lastPlayerObject) {
-      console.log('🔄 [DASHBOARD] Same player object reference, skipping...');
-      return;
-    }
-
-    const currentPlayerIdentifier = this.getPlayerIdentifier(this.player);
-    const now = Date.now();
-
-    // ✅ CORREÇÃO: Se é o mesmo player identifier E já carregamos dados, skip
-    if (this.lastPlayerIdentifier === currentPlayerIdentifier && this.dataLoaded && this.fallbackCompleted) {
-      console.log('✅ [DASHBOARD] Same player with completed data, skipping:', currentPlayerIdentifier);
-      this.lastPlayerObject = this.player; // Atualizar referência
-      return;
-    }
-
-    // ✅ THROTTLE: Evitar chamadas muito frequentes
-    if (this.lastLoadTime && (now - this.lastLoadTime) < this.loadThrottleMs) {
-      console.log('⏳ [DASHBOARD] Throttling: Too frequent attempts, skipping:', currentPlayerIdentifier);
-      return;
-    }
-
-    // ✅ NOVO PLAYER: Processar apenas se mudou ou ainda não carregou
-    console.log('🎮 [DASHBOARD] Processing player:', {
-      from: this.lastPlayerIdentifier || 'none',
-      to: currentPlayerIdentifier,
-      dataLoaded: this.dataLoaded,
-      fallbackCompleted: this.fallbackCompleted
+    // Garantir champions carregados antes da primeira renderização
+    this.ensureChampionsLoaded(() => {
+      setTimeout(() => {
+        this.loadAllData();
+        this.dataLoaded = true;
+      }, 100);
     });
-
-    // ✅ LOCK: Marcar como processando
-    this.processingPlayer = true;
-    this.lastLoadTime = now;
-
-    // Se é um player diferente, reset completo
-    if (currentPlayerIdentifier !== this.lastPlayerIdentifier) {
-      this.resetDashboardState();
-      this.lastPlayerIdentifier = currentPlayerIdentifier;
-    }
-
-    // Atualizar referência do objeto
-    this.lastPlayerObject = this.player;
-
-    // ✅ CARREGAMENTO: Apenas se ainda não carregamos dados
-    if (!this.dataLoaded || !this.fallbackCompleted) {
-      console.log('📊 [DASHBOARD] Loading data for player:', currentPlayerIdentifier);
-
-      // Garantir champions carregados antes da primeira renderização
-      this.ensureChampionsLoaded(() => {
-        setTimeout(() => {
-          this.loadAllData();
-          this.dataLoaded = true;
-          this.processingPlayer = false; // ✅ UNLOCK
-        }, 100);
-      });
-    } else {
-      this.processingPlayer = false; // ✅ UNLOCK
-    }
   }
 
-  // ✅ NOVO: Método para reset completo do estado
   private resetDashboardState(): void {
+    // a resposta atrasada da conta anterior não pode aparecer na nova
+    this.subscriptions.forEach(sub => sub.unsubscribe());
+    this.subscriptions = [];
     this.dataLoaded = false;
     this.isLoadingMatches = false;
     this.isLoadingCustomCount = false;
@@ -159,14 +101,8 @@ export class DashboardComponent implements OnInit, OnDestroy, OnChanges {
     this.matchHistoryError = null;
     this.lcuFallbackAttempted = false;
     this.customMatchesAttempted = false;
+    this.customMatchesFailed = false;
     this.fallbackCompleted = false;
-    this.processingPlayer = false; // ✅ NOVO: Reset lock
-    this.lastLoadTime = 0;
-
-    // ✅ NOVO: Limpar cache apenas quando player muda (não quando reseta estado)
-    // O cache será mantido para o mesmo player
-
-    console.log('🔄 [DASHBOARD] Dashboard state reset');
   }
 
   // ✅ NOVO: Método para criar identificador único do player
@@ -627,27 +563,11 @@ export class DashboardComponent implements OnInit, OnDestroy, OnChanges {
 
   // ========== FIM DOS MÉTODOS DE RANK MELHORADOS ==========
 
-  ngOnInit(): void {
-    console.log('⚠️ [DASHBOARD] ngOnInit called - Component being initialized!');
-    console.log('⚠️ [DASHBOARD] Player:', this.player?.displayName);
-    console.log('⚠️ [DASHBOARD] dataLoaded:', this.dataLoaded);
-
-    // Se já temos dados do player, carregar imediatamente após champions
-    if (this.player && !this.dataLoaded) {
-      console.log('⚠️ [DASHBOARD] Loading data...');
-      this.ensureChampionsLoaded(() => {
-        this.loadAllData();
-        this.dataLoaded = true;
-      });
-    }
-  }
-
   ngOnDestroy(): void {
     // Limpar todas as subscriptions
     this.subscriptions.forEach(sub => sub.unsubscribe());
 
     // ✅ CORREÇÃO: Reset completo no destroy
-    this.processingPlayer = false;
     this.isLoadingMatches = false;
     this.customMatchesAttempted = false;
     this.lcuFallbackAttempted = false;
@@ -813,19 +733,11 @@ export class DashboardComponent implements OnInit, OnDestroy, OnChanges {
       return;
     }
 
-    // ✅ VERIFICAÇÃO EXTRA: Throttle por player
-    const now = Date.now();
-    if (this.lastLoadTime && (now - this.lastLoadTime) < 3000) { // 3 segundos mínimo
-      console.log('⏱️ [DASHBOARD] Too soon since last attempt, BLOCKING...');
-      return;
-    }
-
     console.log('💾 [DASHBOARD] Attempting to load custom matches from database...');
 
     // ✅ MARCAR IMEDIATAMENTE para evitar chamadas simultâneas
     this.customMatchesAttempted = true;
     this.isLoadingMatches = true;
-    this.lastLoadTime = now;
 
     const playerIdentifier = this.getPlayerIdentifier(this.player);
     console.log('🎯 [DASHBOARD] Using player identifier for search:', playerIdentifier);
@@ -854,6 +766,7 @@ export class DashboardComponent implements OnInit, OnDestroy, OnChanges {
         },
         error: (error: any) => {
           console.warn('⚠️ [DASHBOARD] Error loading custom matches from database:', error);
+          this.customMatchesFailed = true; // o jogador chegando de novo, tenta outra vez
           this.handleNoCustomMatches();
         }
       });
