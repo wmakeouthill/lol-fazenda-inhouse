@@ -7,7 +7,6 @@ import { ApiService } from '../../services/api';
 import { ChampionService } from '../../services/champion.service';
 import { DataDragonService } from '../../services/data-dragon.service';
 import { ElectronEventsService } from '../../services/electron-events.service';
-import { ElectronGameActionsService } from '../../services/electron-game-actions.service';
 import { ConfirmService } from '../confirm-dialog/confirm-dialog';
 import { nameKey } from '../../utils/names';
 
@@ -95,8 +94,7 @@ export class WinnerConfirmationModalComponent implements OnInit, OnDestroy {
     private readonly http: HttpClient,
     private championService: ChampionService,
     private dataDragon: DataDragonService,
-    private readonly electronEvents: ElectronEventsService,
-    private readonly electronGameActions: ElectronGameActionsService
+    private readonly electronEvents: ElectronEventsService
   ) {
     this.baseUrl = this.apiService.getBaseUrl();
   }
@@ -588,55 +586,20 @@ export class WinnerConfirmationModalComponent implements OnInit, OnDestroy {
     console.log('🔍 [DEBUG 10/10] lcuGameId:', lcuGameId);
 
     try {
-      let voteResponse: any;
-      if (this.apiService.isElectron()) {
-        console.log('🗳️ [WinnerModal] >>> ENVIANDO VOTO VIA ELECTRON <<<');
-        voteResponse = await this.electronGameActions.voteGameId({
-          matchId: currentMatchId,
-          lcuGameId,
-          timestamp: Date.now()
-        });
-      } else {
-        console.log('🗳️ [WinnerModal] >>> ENVIANDO VOTO VIA HTTP POST DIRETO <<<');
-        console.log('🗳️ [WinnerModal] Parametros:', {
-          matchId: currentMatchId,
-          lcuGameId: lcuGameId,
-          currentPlayer: player
-        });
+      const summonerName = player?.gameName && player?.tagLine
+        ? `${player.gameName}#${player.tagLine}`
+        : player?.displayName || player?.summonerName || '';
 
-        let summonerName = '';
-
-        if (player?.gameName && player?.tagLine) {
-          summonerName = `${player.gameName}#${player.tagLine}`;
-          console.log('🎯 [WinnerModal] Usando gameName#tagLine:', summonerName);
-        } else if (player?.displayName) {
-          summonerName = player.displayName;
-          console.log('🎯 [WinnerModal] Usando displayName:', summonerName);
-        } else if (player?.summonerName) {
-          summonerName = player.summonerName;
-          console.log('🎯 [WinnerModal] Usando summonerName:', summonerName);
-        }
-
-        if (!summonerName) {
-          console.error('❌ [WinnerModal] Não foi possível identificar summonerName do currentPlayer');
-          void this.confirmation.tell('Erro: Não foi possível identificar o jogador. Tente novamente.', this.matchId());
-          return;
-        }
-
-        const url = `${this.baseUrl}/match/${currentMatchId}/vote`;
-        const body = {
-          summonerName,
-          lcuGameId
-        };
-
-        console.log('📡 [WinnerModal] ENVIANDO HTTP POST:', { url, body });
-
-        voteResponse = await firstValueFrom(
-          this.http.post(url, body, {
-            headers: this.apiService.getAuthenticatedHeaders()
-          })
-        );
+      if (!summonerName) {
+        console.error('❌ [WinnerModal] Não foi possível identificar summonerName do currentPlayer');
+        void this.confirmation.tell('Erro: Não foi possível identificar o jogador. Tente novamente.', this.matchId());
+        return;
       }
+
+      // dentro e fora do app o voto vai por HTTP, com o jogo que este PC leu do LoL
+      const voteResponse: any = await firstValueFrom(
+        this.apiService.reportGame(currentMatchId, summonerName, selectedOption.match, false)
+      );
 
       if (voteResponse?.success === false) {
         throw new Error(voteResponse.error || 'Erro ao registrar voto');
@@ -680,7 +643,10 @@ export class WinnerConfirmationModalComponent implements OnInit, OnDestroy {
         const currentVotes = Number(voteResponse?.voteCount || 1);
         const remainingVotes = Math.max(0, requiredVotes - currentVotes);
 
-        if (voteResponse?.specialUserVote === true) {
+        if (voteResponse?.linkReason) {
+          // há votos de sobra, mas os relatos do jogo ainda não bastam
+          void this.confirmation.tell(`✅ Seu voto foi registrado!\n${voteResponse.linkReason}.`, this.matchId());
+        } else if (voteResponse?.specialUserVote === true) {
           console.log('⏳ [WinnerModal] Special user votou, mas peso insuficiente. Aguardando mais votos...');
           void this.confirmation.tell(`🌟 ${voteResponse.voterName || 'Você'} é um SPECIAL USER!\nSeu voto valeu ${voteResponse.voteWeight || 1} voto(s).\nAguardando mais ${remainingVotes} votos para finalizar automaticamente.`, this.matchId());
         } else {
@@ -699,7 +665,7 @@ export class WinnerConfirmationModalComponent implements OnInit, OnDestroy {
         error: error?.error,
         stack: error?.stack
       });
-      void this.confirmation.tell('Erro ao registrar voto: ' + (error?.message || error?.statusText || 'Erro desconhecido'), this.matchId());
+      void this.confirmation.tell('Erro ao registrar voto: ' + (error?.error?.detail || error?.message || 'Erro desconhecido'), this.matchId());
     }
   }
 

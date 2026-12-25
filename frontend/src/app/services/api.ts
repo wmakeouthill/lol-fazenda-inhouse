@@ -48,6 +48,13 @@ interface LCUStatus {
   lobby?: any;
 }
 
+/** A lista de jogos, venha como o LoL a devolver. */
+function historyGames(resp: any): any[] {
+  if (Array.isArray(resp?.games?.games)) return resp.games.games;
+  if (Array.isArray(resp?.games)) return resp.games;
+  return Array.isArray(resp) ? resp : [];
+}
+
 @Injectable({
   providedIn: 'root'
 })
@@ -846,21 +853,7 @@ export class ApiService {
 
         // If using Electron gateway, resp is direct LCU data
         if (this.isElectron() && (globalThis.window as any).electronAPI?.lcu?.getMatchHistory) {
-          // Electron returns LCU data directly - extract games array from the correct structure
-          console.log('🔍 [API] Processing LCU response structure:', resp);
-          let games = [];
-
-          if (resp.games && resp.games.games && Array.isArray(resp.games.games)) {
-            // Structure: { games: { games: [...] } }
-            games = resp.games.games;
-          } else if (resp.games && Array.isArray(resp.games)) {
-            // Structure: { games: [...] }
-            games = resp.games;
-          } else if (Array.isArray(resp)) {
-            // Structure: [...]
-            games = resp;
-          }
-
+          const games = historyGames(resp);
           console.log('🔍 [API] Extracted games array:', games.length, 'matches');
           return { success: true, matches: games };
         }
@@ -868,94 +861,28 @@ export class ApiService {
         // Backend returns an object with matchHistory key; normalize to { success, matches }
         const matches = resp.matchHistory || resp.matchHistory?.matchHistory || resp.matches || resp.matchIds || resp.data?.matchHistory || resp.matchHistory?.matches || resp.matchHistory;
         return { success: true, matches: matches || [] };
-      }),
-      catchError(this.handleError)
+      })
+      // o erro do LoL sobe como veio: quem mostra o texto precisa saber se ele está fechado (E415)
     );
   }
 
   /**
-   * Get games from LCU with FULL match details (all 10 players)
-   * 1. Fetches match history summary
-   * 2. OPTIONALLY filters for queueId === 0 (Custom Games) if customOnly=true
-   * 3. For each game, fetches full details via /lol-match-history/v1/games/{gameId}
-   * 4. Returns array of complete match objects with all participants
-   * @param offset - Offset inicial (padrão 0)
-   * @param limit - Limite de partidas (padrão 50)
-   * @param customOnly - Se true, filtra apenas custom games (padrão false = todas as partidas)
+   * Os `newest` jogos personalizados mais recentes, com o detalhe (10 jogadores) de cada um.
+   * Detalhe que falha vem `null` no lugar; o erro do histórico sobe como o LoL devolveu (E415).
    */
-  getLCUCustomGamesWithDetails(offset: number = 0, limit: number = 50, customOnly: boolean = false): Observable<any> {
-    console.log(`🎮 [API] getLCUCustomGamesWithDetails: Fetching ${customOnly ? 'custom' : 'all'} games with full details`);
-
-    return this.getLCUMatchHistoryAll(offset, limit, false).pipe(
+  getLCUCustomGamesWithDetails(limit: number = 20, newest: number = 3): Observable<{ total: number; matches: any[] }> {
+    return this.getLCUMatchHistory(0, limit).pipe(
       switchMap((resp: any) => {
-        if (!resp.success || !resp.matches || resp.matches.length === 0) {
-          console.warn('⚠️ [API] No matches found in history');
-          return of({ success: true, matches: [] });
-        }
+        const games = historyGames(resp);
+        const custom = games
+          .filter(game => game.queueId === 0 || String(game.gameType ?? '').toUpperCase().includes('CUSTOM'))
+          .sort((a, b) => b.gameCreation - a.gameCreation)
+          .slice(0, newest);
+        if (!custom.length) return of({ total: games.length, matches: [] });
 
-        console.log(`🔍 [API] Found ${resp.matches.length} matches in history${customOnly ? ', filtering for custom games...' : ''}`);
-
-        // Filter for custom games if requested
-        let gamesToFetch = resp.matches;
-        if (customOnly) {
-          // Debug: Log queueIds of all matches
-          console.log('🔍 [API] QueueIds in matches:', resp.matches.map((m: any) => ({ gameId: m.gameId, queueId: m.queueId, gameType: m.gameType, gameMode: m.gameMode })));
-
-          gamesToFetch = resp.matches.filter((match: any) => {
-            // Custom games have queueId=0 OR gameType contains "CUSTOM"
-            const isCustomByQueue = match.queueId === 0;
-            const isCustomByType = match.gameType && (
-              match.gameType.toUpperCase().includes('CUSTOM') ||
-              match.gameType === 'CUSTOM_GAME'
-            );
-
-            return isCustomByQueue || isCustomByType;
-          });
-
-          console.log(`✅ [API] Found ${gamesToFetch.length} custom games out of ${resp.matches.length} total matches`);
-        }
-
-        if (gamesToFetch.length === 0) {
-          return of({ success: true, matches: [] });
-        }
-
-        // For each game, fetch full details with all 10 players
-        const detailRequests = gamesToFetch.map((game: any) => {
-          const gameId = game.gameId;
-          console.log(`📥 [API] Fetching full details for game ${gameId}...`);
-
-          return this.getLCUGameDetails(gameId).pipe(
-            map((fullMatch: any) => {
-              console.log(`✅ [API] Got full details for game ${gameId}:`, {
-                participants: fullMatch?.participants?.length || 0,
-                teams: fullMatch?.teams?.length || 0
-              });
-              return fullMatch;
-            }),
-            catchError((error) => {
-              console.error(`❌ [API] Error fetching details for game ${gameId}:`, error);
-              return of(null); // Return null for failed requests
-            })
-          );
-        });
-
-        // Wait for all detail requests to complete
-        if (detailRequests.length === 0) {
-          return of({ success: true, matches: [] });
-        }
-
-        return forkJoin(detailRequests).pipe(
-          map((fullMatches) => {
-            // Filter out null results (failed requests)
-            const validMatches = (fullMatches as any[]).filter(m => m !== null);
-            console.log(`✅ [API] Successfully fetched ${validMatches.length}/${gamesToFetch.length} games with full details`);
-            return { success: true, matches: validMatches };
-          })
+        return forkJoin(custom.map(game => this.getLCUGameDetails(game.gameId).pipe(catchError(() => of(null))))).pipe(
+          map(matches => ({ total: games.length, matches }))
         );
-      }),
-      catchError((error) => {
-        console.error('❌ [API] Error in getLCUCustomGamesWithDetails:', error);
-        return of({ success: false, matches: [], error: error.message });
       })
     );
   }
@@ -994,21 +921,6 @@ export class ApiService {
     }).pipe(catchError(this.handleError));
   }
 
-  // Get current game data via LCU
-  getCurrentGame(): Observable<any> {
-    return this.http.get(`${this.baseUrl}/lcu/game-data`, {
-      headers: this.getAuthenticatedHeaders()
-    }).pipe(
-      map((resp: any) => {
-        if (!resp) return { success: false };
-        // Normalize shapes
-        if (resp.gameData) return { success: true, ...resp.gameData };
-        if (resp.data?.gameData) return { success: true, ...resp.data.gameData };
-        return resp;
-      }),
-      catchError(this.handleError)
-    );
-  }
 
   // Custom matches listing (used in dashboard/match-history)
   getCustomMatches(identifier: string, offset: number = 0, limit: number = 20): Observable<any> {
@@ -1633,63 +1545,12 @@ export class ApiService {
 
   // =================== MATCH VOTING API ===================
 
-  /**
-   * Votar em uma partida LCU para vincular à partida customizada
-   */
-  voteForMatch(matchId: number, lcuGameId: number): Observable<any> {
-    // Se estiver no Electron, buscar summoner direto do LCU primeiro
-    if (this.isElectron() && (globalThis.window as any).electronAPI?.lcu?.getCurrentSummoner) {
-      console.log('🔄 [API] Buscando summoner atual do LCU via Electron gateway...');
-
-      return from((globalThis.window as any).electronAPI.lcu.getCurrentSummoner()).pipe(
-        switchMap((lcuData: any) => {
-          const summonerName = fullName(lcuData);
-
-          console.log(`🗳️ [API] Summoner obtido do LCU: ${summonerName}`);
-          console.log(`🗳️ [API] Preparando voto - Match: ${matchId}, LCU Game: ${lcuGameId}`);
-
-          return this.http.post(`${this.baseUrl}/match/${matchId}/vote`, {
-            summonerName: summonerName,
-            lcuGameId: lcuGameId
-          }, {
-            headers: this.getAuthenticatedHeaders()
-          });
-        }),
-        tap(() => console.log(`✅ [API] Voto registrado: Match ${matchId}, LCU Game ${lcuGameId}`)),
-        catchError(error => {
-          console.error(`❌ [API] Erro ao votar:`, error);
-          console.error(`❌ [API] Detalhes do erro:`, {
-            status: error?.status,
-            statusText: error?.statusText,
-            message: error?.message,
-            error: error?.error
-          });
-          return throwError(() => error);
-        })
-      );
-    }
-
-    // Fallback: modo web ou sem Electron - usar storage
-    const summonerName = this.getCurrentSummonerName();
-    console.log(`🗳️ [API] Preparando voto - Summoner: ${summonerName}, Match: ${matchId}, LCU Game: ${lcuGameId}`);
-
-    return this.http.post(`${this.baseUrl}/match/${matchId}/vote`, {
-      summonerName: summonerName,
-      lcuGameId: lcuGameId
-    }, {
-      headers: this.getAuthenticatedHeaders()
-    }).pipe(
-      tap(() => console.log(`✅ [API] Voto registrado: Match ${matchId}, LCU Game ${lcuGameId}`)),
-      catchError(error => {
-        console.error(`❌ [API] Erro ao votar:`, error);
-        console.error(`❌ [API] Detalhes do erro:`, {
-          status: error?.status,
-          statusText: error?.statusText,
-          message: error?.message,
-          error: error?.error
-        });
-        return throwError(() => error);
-      })
+  /** Voto com o jogo lido do LoL; `automatic` = mandado sem ninguém clicar. */
+  reportGame(matchId: number, summonerName: string, game: any, automatic: boolean): Observable<any> {
+    return this.http.post(
+      `${this.baseUrl}/match/${matchId}/vote`,
+      { summonerName, lcuGameId: game.gameId, result: game, automatic },
+      { headers: this.getAuthenticatedHeaders() },
     );
   }
 

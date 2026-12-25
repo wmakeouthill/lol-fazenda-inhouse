@@ -1,4 +1,5 @@
 import { fullName, nameKey, sameName } from '../../utils/names';
+import { historyProblem, recentGames } from '../../services/lol-history';
 import { customMatchResult, winnerTeamNumber, writtenChampionName } from '../../utils/match-result';
 import { Component, Input, OnInit, OnDestroy, ChangeDetectorRef, Inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
@@ -53,7 +54,8 @@ export class MatchHistoryComponent implements OnInit, OnDestroy {
       getMostPlayedChampion: () => this.getMostPlayedChampion(),
       getAverageKDA: () => this.getAverageKDA(),
       emptyMessage: 'Nenhuma partida ranqueada encontrada',
-      emptyDescription: 'Você ainda não jogou nenhuma partida ranqueada.'
+      // E415: o LoL pode só não ter carregado ainda; não se afirma que a pessoa nunca jogou
+      emptyDescription: 'O LoL não trouxe partidas no histórico. Se ele acabou de abrir, tente de novo em instantes.'
     },
     custom: {
       loadMethod: () => this.loadCustomMatches(),
@@ -123,25 +125,16 @@ export class MatchHistoryComponent implements OnInit, OnDestroy {
     console.log('🔍 [MATCH-HISTORY] Player available:', this.player.summonerName);
     this.loading = true;
     this.error = null;
-    console.log('🔍 [MATCH-HISTORY] Calling getLCUMatchHistoryAll');
-    this.apiService.getLCUMatchHistoryAll(0, 20, false).subscribe({
-      next: (lcuResponse: any) => {
-        if (lcuResponse && lcuResponse.success && lcuResponse.matches && lcuResponse.matches.length > 0) {
-          this.processLCUMatches(lcuResponse);
-        } else {
-          this.riotMatches = [];
-        }
+    // E415: recusado ou vazio é "ainda não": nunca "você nunca jogou"
+    this.riotSearch?.unsubscribe();
+    this.riotSearch = recentGames(this.apiService).pipe(takeUntil(this.destroy$)).subscribe({
+      next: games => {
+        this.processLCUMatches(games);
         this.loading = false;
-      }, error: (error: any) => {
+      },
+      error: error => {
         this.riotMatches = [];
-
-        // Mensagem mais específica baseada no tipo de erro
-        if (error.status === 404) {
-          this.error = 'League of Legends não está aberto ou não há partidas ativas. Abra o cliente do LoL para ver o histórico.';
-        } else {
-          this.error = 'Não foi possível conectar ao League of Legends. Verifique se o cliente está aberto e funcionando.';
-        }
-
+        this.error = historyProblem(error);
         this.loading = false;
       }
     });
@@ -259,6 +252,8 @@ export class MatchHistoryComponent implements OnInit, OnDestroy {
 
     this.startCurrentGameMonitoring();
   }
+
+  private riotSearch?: Subscription;
 
   ngOnDestroy(): void {
     this.destroy$.next();
@@ -1788,7 +1783,8 @@ export class MatchHistoryComponent implements OnInit, OnDestroy {
       // Try to find player data
       let playerData = null;
       const currentPlayerPuuid = this.player?.puuid;
-      const currentPlayerName = nameKey(this.player?.summonerName);
+      // o LoL real devolve summonerName vazio: quem é quem sai do nome#tag (E415)
+      const currentPlayerName = fullName(this.player);
 
       console.log('🔍 [mapLCUMatchToModel] Current player info:', {
         puuid: currentPlayerPuuid,
@@ -1819,11 +1815,7 @@ export class MatchHistoryComponent implements OnInit, OnDestroy {
         }
 
         if (!playerData && currentPlayerName) {
-          const identity = lcuMatch.participantIdentities.find((id: any) => {
-            const playerSummonerName = nameKey(id.player?.summonerName);
-            const playerGameName = nameKey(id.player?.gameName);
-            return playerSummonerName === currentPlayerName || playerGameName === currentPlayerName;
-          });
+          const identity = lcuMatch.participantIdentities.find((id: any) => sameName(fullName(id.player), currentPlayerName));
           if (identity) {
             playerData = lcuMatch.participants?.find((p: any) =>
               p.participantId === identity.participantId
@@ -1840,10 +1832,8 @@ export class MatchHistoryComponent implements OnInit, OnDestroy {
           id.participantId === p.participantId
         );
 
-        const isCurrentPlayerByPuuid = identity?.player?.puuid === currentPlayerPuuid;
-        const isCurrentPlayerByName = currentPlayerName &&
-          (nameKey(identity?.player?.summonerName) === currentPlayerName ||
-            nameKey(identity?.player?.gameName) === currentPlayerName);
+        const isCurrentPlayerByPuuid = !!currentPlayerPuuid && identity?.player?.puuid === currentPlayerPuuid;
+        const isCurrentPlayerByName = sameName(fullName(identity?.player), currentPlayerName);
         const isCurrentPlayer = isCurrentPlayerByPuuid || isCurrentPlayerByName;
 
         // Create a proper display name combining gameName and tagLine

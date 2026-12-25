@@ -1,4 +1,5 @@
 import { fullName, sameName } from './utils/names';
+import { historyProblem, NO_CUSTOM_GAME, recentCustomGames } from './services/lol-history';
 import { Component, OnInit, OnDestroy, ChangeDetectorRef, ViewChild, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
@@ -456,7 +457,7 @@ export class App implements OnInit, OnDestroy {
     });
 
     this.electronEvents.gameEnded$.subscribe(gameEndedData => {
-      if (gameEndedData) {
+      if (gameEndedData && !this.isAboutAnotherMatch(gameEndedData)) {
         console.log('🎯 [App] game-ended recebido do Electron:', gameEndedData);
         this.gameResult = { ...gameEndedData };
         this.clearActiveStates();
@@ -762,11 +763,21 @@ export class App implements OnInit, OnDestroy {
     this.addNotification('warning', 'Conta em uso', 'Esta conta já está aberta em outro computador.');
   }
 
-  private handleCancelled(cancelData: any): void {
-    const data = cancelData.data || cancelData;
+  /** O aviso é de outra partida que não a da tela: não fecha nada dela (E363). */
+  private isAboutAnotherMatch(data: any): boolean {
     const matchId = data.matchId ?? data.match_id;
     const current = this.currentMatchId;
-    if (matchId && current && Number(matchId) !== Number(current)) return;
+    return !!(matchId && current && Number(matchId) !== Number(current));
+  }
+
+  /** Partidas que o servidor já cancelou: o aviso de aceite delas, atrasado, não abre contagem (E397). */
+  private readonly cancelledMatches = new Set<string>();
+
+  private handleCancelled(cancelData: any): void {
+    const data = cancelData.data || cancelData;
+    const cancelled = data.matchId ?? data.match_id;
+    if (cancelled) this.cancelledMatches.add(String(cancelled));
+    if (this.isAboutAnotherMatch(data)) return;
 
     const shown = this._showMatchFoundSignal() || this.inDraftPhase || this.inGamePhase;
     this.leaveMatch();
@@ -1267,6 +1278,10 @@ export class App implements OnInit, OnDestroy {
         console.warn('⚠️ [App] Erro ao receber evento LCU:', error);
       }
     });
+
+    // no navegador não há canal em tempo real no servidor (Fase 7): esperar por ele parava a
+    // inicialização e a consulta, que é quem avisa a saída da fila, nunca começava (E361)
+    if (!this.isElectron) return;
 
     // ✅ NOVO: Aguardar explicitamente que WebSocket esteja pronto
     await new Promise<void>((resolve, reject) => {
@@ -2180,7 +2195,7 @@ export class App implements OnInit, OnDestroy {
         // Atualizar timer do MatchFoundComponent
         if (this._showMatchFoundSignal() && this.matchFoundData) {
           const timerData = message.data || message;
-          const newTimer = timerData.secondsRemaining || timerData.timeLeft || timerData.secondsLeft || 30;
+          const newTimer = timerData.secondsRemaining ?? timerData.timeLeft ?? timerData.secondsLeft ?? 30;
 
           // ✅ CRÍTICO: Criar NOVA referência ao invés de mutar diretamente
           this.matchFoundData = {
@@ -2247,7 +2262,7 @@ export class App implements OnInit, OnDestroy {
     console.log('🎯 [App] Processando match found IMEDIATAMENTE:', message);
 
     const data = message.data || message;
-
+    if (this.cancelledMatches.has(String(data.matchId))) return;
 
     // ✅ CRÍTICO: Não duplicar modal se já estiver sendo exibido para o MESMO matchId
     if (this._showMatchFoundSignal() && this.matchFoundData?.matchId === data.matchId) {
@@ -3493,61 +3508,27 @@ export class App implements OnInit, OnDestroy {
         return;
       }
 
-      // 1. Buscar histórico completo do LCU (limite maior para encontrar personalizadas)
-      const response: any = await firstValueFrom(this.apiService.getLCUMatchHistoryAll(0, 50, false));
-
-      if (!response?.success || !response?.matches || response.matches.length === 0) {
-        this.addNotification('error', 'Sem Partidas', 'Nenhuma partida encontrada no histórico do LoL. Certifique-se de que o League of Legends está aberto.');
-        console.error('❌ [App] Nenhuma partida encontrada:', response);
+      // E415: recusado ou vazio é "ainda não"; quem insiste é o recentCustomGames
+      let matches: any[];
+      try {
+        matches = await firstValueFrom(recentCustomGames(this.apiService, 10));
+      } catch (error) {
+        this.addNotification('error', 'Histórico do LoL', historyProblem(error));
+        return;
+      }
+      if (!matches.length) {
+        this.addNotification('error', 'Sem Partidas Personalizadas', NO_CUSTOM_GAME);
         return;
       }
 
-      // 2. Filtrar apenas partidas PERSONALIZADAS (CUSTOM_GAME)
-      const customMatches = response.matches.filter((m: any) => m.gameType === 'CUSTOM_GAME');
-      console.log(`🔍 [App] Encontradas ${customMatches.length} partidas personalizadas de ${response.matches.length} totais`);
-
-      if (customMatches.length === 0) {
-        this.addNotification('error', 'Sem Partidas Personalizadas', 'Nenhuma partida personalizada encontrada no histórico. Jogue uma partida personalizada primeiro!');
-        console.error('❌ [App] Nenhuma partida personalizada encontrada');
-        return;
-      }
-
-      // 3. Buscar a primeira partida personalizada com EXATAMENTE 10 players
-      let validMatchSummary = null;
-      let lastMatch = null;
-
-      console.log('🔍 [App] Procurando partida personalizada com 10 players...');
-
-      for (let i = 0; i < customMatches.length; i++) {
-        const matchSummary = customMatches[i];
-        console.log(`🔍 [App] Verificando partida ${i + 1}/${customMatches.length} - GameId: ${matchSummary.gameId}`);
-
-        // Buscar detalhes da partida
-        try {
-          const matchDetails: any = await firstValueFrom(this.apiService.getLCUGameDetails(matchSummary.gameId));
-
-          if (matchDetails && matchDetails.participants && matchDetails.participants.length === 10) {
-            console.log(`✅ [App] Partida com 10 players encontrada! GameId: ${matchSummary.gameId}`);
-            validMatchSummary = matchSummary;
-            lastMatch = matchDetails;
-            break;
-          } else {
-            console.log(`⚠️ [App] Partida ${matchSummary.gameId} tem ${matchDetails?.participants?.length || 0} players - pulando...`);
-          }
-        } catch (error) {
-          console.warn(`⚠️ [App] Erro ao buscar detalhes da partida ${matchSummary.gameId}:`, error);
-          continue;
-        }
-      }
-
-      if (!validMatchSummary || !lastMatch) {
-        console.error('❌ [App] Nenhuma partida personalizada com 10 players encontrada');
+      const lastMatch = matches.find((m: any) => m.participants?.length === 10);
+      if (!lastMatch) {
         this.addNotification('error', 'Sem Partidas Válidas', 'Nenhuma partida personalizada com exatamente 10 players encontrada. Jogue uma partida personalizada com 10 players primeiro!');
         return;
       }
 
       console.log('✅ [App] Partida personalizada com 10 players encontrada:', {
-        gameId: validMatchSummary.gameId,
+        gameId: lastMatch.gameId,
         participantsCount: lastMatch.participants?.length
       });
 

@@ -2,9 +2,11 @@ import { fullName, sameName, nameKey } from '../../utils/names';
 import { Component, inject, input, output, OnInit, OnDestroy, OnChanges, SimpleChanges, ChangeDetectionStrategy, ChangeDetectorRef, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { ApiService } from '../../services/api';
-import { ChampionService } from '../../services/champion.service';
-import { interval, Subscription, Observable, of, firstValueFrom } from 'rxjs';
-import { shareReplay } from 'rxjs/operators';
+import { championFromActions, ChampionService } from '../../services/champion.service';
+import { interval, timer, from, Subscription, Observable, of, firstValueFrom, EMPTY, Subject } from 'rxjs';
+import { shareReplay, exhaustMap, catchError, takeUntil } from 'rxjs/operators';
+import { reportFinishedGame } from '../../services/game-report';
+import { historyProblem, NO_CUSTOM_GAME, recentCustomGames } from '../../services/lol-history';
 import { ProfileIconService } from '../../services/profile-icon.service';
 import { BotService } from '../../services/bot.service';
 import { LcuMatchConfirmationModalComponent } from '../lcu-match-confirmation-modal/lcu-match-confirmation-modal';
@@ -87,12 +89,7 @@ export class GameInProgressComponent implements OnInit, OnDestroy, OnChanges {
   /** Os nomes dos campeões ainda não chegaram: a tela diz que está carregando (E324). */
   championsPending = signal(false);
 
-  // LCU detection - DISABLED (detecção automática removida)
-  lcuGameDetected = signal<boolean>(false);
-  lcuDetectionEnabled = signal<boolean>(false); // ✅ DESABILITADO
 
-  // Manual result declaration
-  selectedWinner = signal<TeamColor | null>(null);
 
   // ✅ SIGNALS: Modal de confirmação de vencedor manual
   showWinnerConfirmationModal = signal<boolean>(false);
@@ -154,10 +151,13 @@ export class GameInProgressComponent implements OnInit, OnDestroy, OnChanges {
 
   // Timers
   private gameTimer: Subscription | null = null;
-  private lcuDetectionTimer: Subscription | null = null;
+  private reportTimer: Subscription | null = null;
 
   // Game tracking
   private currentGameSession: any = null;
+  private readonly stopHistorySearch = new Subject<void>();
+  /** Jogos do histórico já mandados ao servidor nesta partida. */
+  private readonly reportedGames = new Set<number>();
 
   // ✅ CACHE: Para evitar recalcular a cada ciclo de detecção de mudanças
   private cachedTeamPlayers: Map<TeamColor, any[]> = new Map();
@@ -276,6 +276,7 @@ export class GameInProgressComponent implements OnInit, OnDestroy, OnChanges {
   }
 
   ngOnDestroy() {
+    this.stopHistorySearch.next();
     this.stopTimers();
     this.cleanupVoteWebSocketListeners(); // ✅ NOVO: Limpar listeners WebSocket
 
@@ -299,6 +300,32 @@ export class GameInProgressComponent implements OnInit, OnDestroy, OnChanges {
 
     // Start game timer only
     this.startGameTimer();
+    this.startResultReport();
+  }
+
+  /** Cada app lê o fim do jogo no próprio LoL e manda o relato, sem ninguém clicar (E353). */
+  private startResultReport(): void {
+    if (!this.apiService.isElectron()) return;
+
+    this.reportTimer?.unsubscribe();
+    this.reportTimer = timer(0, 30_000).pipe(
+      exhaustMap(() => {
+        const player = this.currentPlayer();
+        const name = player?.gameName && player?.tagLine
+          ? `${player.gameName}#${player.tagLine}`
+          : this.summonerName;
+        const matchId = this.matchId;
+        if (!matchId || !name) return EMPTY;
+        // LoL fechado ou servidor fora: tenta de novo na próxima volta
+        return from(reportFinishedGame(this.apiService, matchId, name, this.reportedGames))
+          .pipe(catchError(() => EMPTY));
+      })
+    ).subscribe(answer => {
+      // votos de sobra e a partida segue aberta: quem jogou precisa saber por quê
+      if (answer?.hasConsensus && !answer.linked && answer.linkReason) {
+        void this.confirmation.tell(answer.linkReason, this.matchId);
+      }
+    });
   }
 
   /**
@@ -623,194 +650,8 @@ export class GameInProgressComponent implements OnInit, OnDestroy, OnChanges {
 
   // ❌ REMOVIDO: Sistema de detecção automática durante o jogo
   // TODO sistema de "live match linking" foi removido - agora usa apenas votação manual
-  /*
-  private startLiveMatchLinking() {
-    if (!this.matchLinkingEnabled) return;
 
-    // ✅ CORREÇÃO: Não iniciar detecção automática para jogos customizados/simulados
-    if (this.gameData?.isCustomGame) {
-      logGameInProgress('🎭 [GameInProgress] Jogo customizado/simulado detectado - desabilitando detecção automática LCU');
-      return;
-    }
-
-    // Try to link immediately
-    this.tryLinkToLiveMatch();
-
-    // Then try every 2 minutes
-    this.lcuDetectionTimer = interval(120000).subscribe(() => { // 2 minutes
-      this.tryLinkToLiveMatch();
-    });
-  }
-
-  private async tryLinkToLiveMatch(): Promise<void> {
-    if (this.shouldStopLinking()) {
-      return;
-    }
-
-    this.lastLinkingAttempt = Date.now();
-    this.linkingAttempts++;
-
-    try {
-      const gameState = await firstValueFrom(this.apiService.getCurrentGame());
-
-      if (!gameState?.success || !gameState.data) {
-        return;
-      }
-
-      const currentGame = gameState.data;
-      await this.processLiveGameCandidate(currentGame);
-
-    } catch (error) {
-      logGameInProgress('❌ Erro ao tentar vincular partida ao vivo:', error);
-    }
-  }
-
-  private shouldStopLinking(): boolean {
-    const now = Date.now();
-
-    // Check if we've exceeded the maximum number of attempts
-    if (this.linkingAttempts >= this.maxLinkingAttempts) {
-      this.stopLcuDetectionTimer();
-      return true;
-    }
-
-    // Check if we've exceeded the time limit (10 minutes)
-    const timeLimitMs = 10 * 60 * 1000;
-    if (now - this.linkingStartTime > timeLimitMs) {
-      this.stopLcuDetectionTimer();
-      return true;
-    }
-
-    // Avoid too frequent attempts
-    return (now - this.lastLinkingAttempt < 30000);
-  }
-
-  private stopLcuDetectionTimer(): void {
-    if (this.lcuDetectionTimer) {
-      this.lcuDetectionTimer.unsubscribe();
-      this.lcuDetectionTimer = null;
-    }
-  }
-
-  private async processLiveGameCandidate(currentGame: any): Promise<void> {
-    // Check if this is a valid game to link
-    if (currentGame.gameMode && currentGame.gameId) {
-      // Check if we're already linked to this match
-      if (this.currentLiveMatchId === parseInt(currentGame.gameId)) {
-        return;
-      }
-
-      // Check if this match seems to correspond to our draft
-      const linkingScore = this.calculateLiveLinkingScore(currentGame);
-
-      if (linkingScore.shouldLink) {
-        // NEW: Instead of auto-linking, show confirmation modal
-        this.showLcuMatchConfirmationModal(currentGame, linkingScore);
-      }
-    }
-  }
-
-  // Calculate if current live match should be linked to our draft
-  private calculateLiveLinkingScore(liveGame: any): { shouldLink: boolean, score: number, reason: string } {
-    if (!this.gameData?.pickBanData) {
-      return { shouldLink: false, score: 0, reason: 'Dados de draft não disponíveis' };
-    }
-
-    let score = 0;
-    const reasons: string[] = [];
-
-    // Check game timing (should be recent)
-    if (liveGame.gameCreation) {
-      const gameTime = new Date(liveGame.gameCreation);
-      const draftTime = this.gameData.startTime ? new Date(this.gameData.startTime) : new Date();
-      const timeDiff = Math.abs(gameTime.getTime() - draftTime.getTime()) / (1000 * 60); // minutes
-
-      if (timeDiff <= 15) { // Within 15 minutes of draft
-        score += 30;
-        reasons.push(`Horário compatível (${Math.round(timeDiff)} min)`);
-      } else {
-        return { shouldLink: false, score: 0, reason: `Muito tempo entre draft e partida (${Math.round(timeDiff)} min)` };
-      }
-    }
-
-    // Check if it's a custom game (preferred for our use case)
-    if (liveGame.gameMode === 'CLASSIC' && liveGame.gameType === 'CUSTOM_GAME') {
-      score += 40;
-      reasons.push('Partida customizada');
-    } else if (liveGame.gameMode === 'CLASSIC') {
-      score += 20;
-      reasons.push('Partida clássica');
-    }
-
-    // Check player participation (if current player is in the game)
-    if (this.currentPlayer && liveGame.participants) {
-      const currentPlayerInGame = liveGame.participants.some((p: any) =>
-        sameName(fullName(p), fullName(this.currentPlayer))
-      );
-
-      if (currentPlayerInGame) {
-        score += 30;
-        reasons.push('Jogador atual está na partida');
-      } else {
-        // Not necessarily a deal-breaker, but reduces confidence
-        score -= 10;
-        reasons.push('Jogador atual não encontrado na partida');
-      }
-    }
-
-    const shouldLink = score >= 60; // Need at least 60% confidence
-    const reason = reasons.join(', ');
-
-    return { shouldLink, score, reason };
-  }
-  */
-
-  // ❌ REMOVIDO: Detecção automática de fim de jogo via LCU
-  // Causava finalização automática sem confirmação do usuário
-  /*
-  private startLCUDetection() {
-    if (!this.lcuDetectionEnabled()) return;  // ✅ CORRIGIDO: Adicionar ()
-    this.lcuDetectionTimer = interval(5000).subscribe(() => {
-      this.checkLCUStatus();
-    });
-  }
-
-  private async checkLCUStatus() {
-    // ... código de detecção automática removido
-  }
-
-  private onLCUGameDetected(gameData: any) {
-    // ... código removido
-  }
-
-  private onLCUGameEnded(endGameData: any) {
-    // ... código removido
-  }
-  */
-
-  private autoCompleteGame(winner: TeamColor, detectedByLCU: boolean) {
-    const data = this.gameData();
-    if (!data) return;
-
-    const result: GameResult = {
-      sessionId: data.sessionId,
-      gameId: this.generateGameId(),
-      winner: winner,
-      duration: this.gameDuration(),
-      endTime: new Date(),
-      team1: data.team1,
-      team2: data.team2,
-      pickBanData: data.pickBanData,
-      detectedByLCU: detectedByLCU,
-      isCustomGame: true,
-      originalMatchId: data.originalMatchId,
-      originalMatchData: data.originalMatchData,
-      riotId: data.riotId
-    };
-
-    this.onGameComplete.emit(result);
-  }
-  // Novo método para completar jogo com dados reais do LCU
+   // Novo método para completar jogo com dados reais do LCU
   private autoCompleteGameWithRealData(winner: TeamColor | null, detectedByLCU: boolean, lcuMatchData: any) {
     const data = this.gameData();
     if (!data) return;
@@ -835,36 +676,7 @@ export class GameInProgressComponent implements OnInit, OnDestroy, OnChanges {
     this.onGameComplete.emit(result);
   }
 
-  // Manual winner declaration
-  declareWinner(winner: TeamColor) {
-    this.selectedWinner.set(winner);
-  }
-  confirmWinner() {
-    const winner = this.selectedWinner();
-    const data = this.gameData();
-    if (!winner || !data) return;
-
-    // ❌ REMOVIDO: detecção automática via LCU
-    // Agora sempre usa conclusão manual
-    logGameInProgress('✅ Confirmando vencedor (manual)');
-    const result: GameResult = {
-      sessionId: data.sessionId,
-      gameId: this.generateGameId(),
-      winner: winner,
-      duration: this.gameDuration(),
-      endTime: new Date(),
-      team1: data.team1,
-      team2: data.team2,
-      pickBanData: data.pickBanData,
-      detectedByLCU: false,
-      isCustomGame: true,
-      originalMatchId: data.originalMatchId,
-      originalMatchData: data.originalMatchData,
-      riotId: data.riotId
-    };
-
-    this.onGameComplete.emit(result);
-  }  // Cancel game
+  // Cancel game
   async cancelGame() {
     const data = this.gameData();
     logGameInProgress('❌ [GameInProgress] Cancelando partida...');
@@ -954,118 +766,42 @@ export class GameInProgressComponent implements OnInit, OnDestroy, OnChanges {
   }
 
   // ❌ REMOVIDO: Detecção automática de vencedor desabilitada
-  /*
-  private async tryAutoResolveWinner() {
-    // Este método não é mais usado - foi substituído pelo sistema manual de votação
-    const lcuWinner = await this.tryGetWinnerFromLCU();
-    if (lcuWinner) {
-      this.autoCompleteGame(lcuWinner, true);
-      return;
-    }
-    const historyWinner = await this.tryGetWinnerFromHistory();
-    if (historyWinner) {
-      this.autoCompleteGame(historyWinner, false);
-    }
-  }
-  */
 
   // ✅ NOVO: Método para identificar vencedor manualmente via modal
   async retryAutoDetection() {
-    logGameInProgress('🔍️ Abrindo modal de confirmação de vencedor manual...');
-
-    // Set loading state
+    const matchId = this.matchId;
+    const stillHere = () => this.matchId === matchId;
     this.isAutoDetecting.set(true);
     this.cdr.markForCheck();
 
     try {
-      // ✅ Buscar últimas partidas PERSONALIZADAS COM DETALHES COMPLETOS (todos os 10 jogadores)
-      // IMPORTANTE: customOnly=true filtra apenas custom games (queueId=0 ou gameType=CUSTOM_GAME)
-      // Isso garante que apenas partidas personalizadas apareçam no modal de seleção
-      logGameInProgress('📥 Buscando histórico de partidas PERSONALIZADAS do LCU com detalhes completos...');
-      logGameInProgress('📥 Parâmetros da busca: offset=0, limit=20, customOnly=true');
-
-      const historyResponse = await firstValueFrom(
-        this.apiService.getLCUCustomGamesWithDetails(0, 20, true)
+      // E415: "ainda não" é tratado lá; fechar a tela ou trocar de partida encerra
+      const matches = await firstValueFrom(
+        recentCustomGames(this.apiService, 3, stillHere).pipe(takeUntil(this.stopHistorySearch)),
+        { defaultValue: null }
       );
+      if (!matches || !stillHere()) return;
 
-      logGameInProgress('📥 Resposta da API recebida:', historyResponse);
-
-      if (!historyResponse?.success || !historyResponse?.matches?.length) {
-        logGameInProgress('⚠️ Nenhuma partida encontrada no histórico do LCU');
-        void this.confirmation.tell('Nenhuma partida encontrada no histórico do LCU. Certifique-se de que o League of Legends está aberto e que você jogou partidas recentemente.', this.matchId);
-        this.isAutoDetecting.set(false);
-        this.cdr.markForCheck();
+      if (!matches.length) {
+        void this.confirmation.tell(NO_CUSTOM_GAME, matchId);
+        return;
+      }
+      // aceitar 8, 9 ou 10 jogadores
+      const valid = matches.filter((m: any) => m.participants?.length >= 8);
+      if (!valid.length) {
+        void this.confirmation.tell('As partidas encontradas não possuem dados completos. Tente novamente em alguns segundos.', matchId);
         return;
       }
 
-      // ✅ Pegar apenas as últimas 3 partidas (já vem com detalhes completos)
-      const last3Matches = historyResponse.matches.slice(0, 3);
-
-      logGameInProgress('🔍 Últimas 3 partidas encontradas:', last3Matches.length);
-      logGameInProgress('🔍 Detalhes das partidas:', last3Matches.map((m: any) => ({
-        gameId: m.gameId,
-        gameCreation: m.gameCreation,
-        queueId: m.queueId,
-        gameType: m.gameType,
-        participants: m.participants?.length || 0,
-        teams: m.teams?.length || 0
-      })));
-
-      // 🐛 DEBUG: Ver estrutura completa da primeira partida
-      if (last3Matches.length > 0) {
-        logGameInProgress('🔍 ESTRUTURA COMPLETA DA PRIMEIRA PARTIDA:');
-        logGameInProgress('  - gameId:', last3Matches[0].gameId);
-        logGameInProgress('  - participants:', last3Matches[0].participants?.length || 0);
-        logGameInProgress('  - teams:', last3Matches[0].teams?.length || 0);
-        logGameInProgress('  - participantIdentities:', last3Matches[0].participantIdentities?.length || 0);
-
-        // Ver as chaves disponíveis
-        logGameInProgress('  - Chaves do objeto:', Object.keys(last3Matches[0]));
-
-        // Ver se tem participants
-        if (last3Matches[0].participants && last3Matches[0].participants.length > 0) {
-          logGameInProgress('  - Primeiro participant:', JSON.stringify(last3Matches[0].participants[0], null, 2));
-        }
-      }
-
-      // ✅ Validar que as partidas têm dados completos (relaxar validação - aceitar 8-10 jogadores)
-      const validMatches = last3Matches.filter((m: any) => {
-        const hasParticipants = m.participants && Array.isArray(m.participants);
-        const participantsCount = hasParticipants ? m.participants.length : 0;
-        const hasEnoughPlayers = participantsCount >= 8; // Aceitar 8, 9 ou 10 jogadores
-
-        logGameInProgress(`🔍 Validando partida ${m.gameId}:`, {
-          hasParticipants,
-          participantsCount,
-          hasEnoughPlayers
-        });
-
-        return hasEnoughPlayers;
-      });
-
-      if (validMatches.length === 0) {
-        logGameInProgress('⚠️ Partidas encontradas não possuem dados completos');
-        logGameInProgress('⚠️ Total de partidas recebidas:', last3Matches.length);
-        logGameInProgress('⚠️ Partidas válidas após filtro:', validMatches.length);
-        void this.confirmation.tell('As partidas encontradas não possuem dados completos. Tente novamente em alguns segundos.', this.matchId);
-        this.isAutoDetecting.set(false);
-        this.cdr.markForCheck();
-        return;
-      }
-
-      logGameInProgress(`✅ ${validMatches.length} partidas válidas com todos os 10 jogadores`);
-
-      // ✅ Abrir modal de confirmação
-      this.customMatchesForConfirmation.set(validMatches);
+      this.customMatchesForConfirmation.set(valid);
       this.showSpectatorsModal.set(false); // a escolha do vencedor vem para a frente (E317)
       this.confirmation.dismissAll();
       this.showWinnerConfirmationModal.set(true);
-      this.isAutoDetecting.set(false);
-      this.cdr.markForCheck();
-
-    } catch (error) {
+    } catch (error: any) {
       logGameInProgress('❌ Erro ao buscar histórico do LCU:', error);
-      void this.confirmation.tell('Erro ao acessar o histórico do LCU. Certifique-se de que o League of Legends está aberto.', this.matchId);
+      if (!stillHere()) return;
+      void this.confirmation.tell(historyProblem(error), matchId);
+    } finally {
       this.isAutoDetecting.set(false);
       this.cdr.markForCheck();
     }
@@ -1073,341 +809,14 @@ export class GameInProgressComponent implements OnInit, OnDestroy, OnChanges {
 
   // ❌ REMOVIDO: Sistema de busca e comparação de partidas LCU
   // Agora usa apenas seleção manual das últimas 3 custom matches
-  /*
-  private findMatchingLCUGame(lcuMatches: any[]): { match: any, confidence: number, reason: string } {
-    if (!this.gameData) {
-      return { match: null, confidence: 0, reason: 'Nenhum dado de jogo disponível' };
-    }
-
-    logGameInProgress('[DEBUG-SIMULATE] 🔍 Procurando partida correspondente entre', lcuMatches.length, 'partidas do LCU');
-    logGameInProgress('[DEBUG-SIMULATE] 🔍 GameData atual:', {
-      sessionId: this.gameData.sessionId,
-      gameId: this.gameData.gameId,
-      originalMatchId: this.gameData.originalMatchId,
-      team1Count: this.gameData.team1?.length,
-      team2Count: this.gameData.team2?.length
-    });
-
-    // HIGHEST PRIORITY: Check if we have a live-linked match
-    if (this.currentLiveMatchId) {
-      const linkedMatch = lcuMatches.find((match: any) => match.gameId.toString() === this.currentLiveMatchId);
-      if (linkedMatch) {
-        logGameInProgress('🎯 Partida encontrada por vinculação automática:', linkedMatch.gameId);
-        return {
-          match: linkedMatch,
-          confidence: 100,
-          reason: `Partida vinculada automaticamente durante o jogo (ID: ${linkedMatch.gameId})`
-        };
-      }
-    }
-
-    // SECOND PRIORITY: Try to match by original match ID if this is a simulation
-    if (this.gameData.originalMatchId) {
-      const exactMatch = lcuMatches.find((match: any) => match.gameId === this.gameData?.originalMatchId);
-      if (exactMatch) {
-        logGameInProgress('✅ Partida encontrada por ID exato:', exactMatch.gameId);
-        return {
-          match: exactMatch,
-          confidence: 100,
-          reason: `Partida encontrada por ID exato (${exactMatch.gameId})`
-        };
-      }
-    }
-
-    // THIRD PRIORITY: Compare by similarity (champions, timing, etc.)
-    let bestMatch: any = null;
-    let bestScore = 0;
-    let bestReason = '';
-
-    // ✅ NOVO: Log das primeiras partidas para debug
-    logGameInProgress('[DEBUG-SIMULATE] 🔍 Primeiras 3 partidas do LCU para debug:');
-    lcuMatches.slice(0, 3).forEach((match, index) => {
-      logGameInProgress(`[DEBUG-SIMULATE] 🔍 LCU Match ${index + 1}:`, {
-        gameId: match.gameId,
-        queueId: match.queueId,
-        gameCreation: match.gameCreation,
-        participantsCount: match.participants?.length || 0,
-        hasTeams: !!match.teams,
-        teams: match.teams?.map((t: any) => ({ teamId: t.teamId, win: t.win }))
-      });
-    });
-
-    for (const lcuMatch of lcuMatches) {
-      const similarity = this.calculateMatchSimilarity(lcuMatch);
-
-      // ✅ NOVO: Log do score de cada partida
-      if (similarity.confidence > 20) { // Só logar partidas com score > 20
-        logGameInProgress(`[DEBUG-SIMULATE] 🔍 LCU Match ${lcuMatch.gameId}: score=${similarity.confidence}, reason="${similarity.reason}"`);
-      }
-
-      if (similarity.confidence > bestScore) {
-        bestMatch = lcuMatch;
-        bestScore = similarity.confidence;
-        bestReason = similarity.reason;
-      }
-    }
-
-    // Only accept matches with reasonable confidence
-    if (bestScore >= 70) {
-      logGameInProgress('[DEBUG-SIMULATE] ✅ Partida correspondente encontrada por similaridade:', { match: bestMatch.gameId, score: bestScore });
-      return {
-        match: bestMatch,
-        confidence: bestScore,
-        reason: bestReason
-      };
-    }
-
-    // No good match found
-    logGameInProgress('[DEBUG-SIMULATE] ⚠️ Nenhuma partida correspondente encontrada');
-    return {
-      match: null,
-      confidence: 0,
-      reason: 'Nenhuma partida correspondente encontrada no histórico'
-    };
-  }
-
-  // Calculate similarity between current game and LCU match
-  private calculateMatchSimilarity(lcuMatch: any): { confidence: number, reason: string } {
-    if (!this.gameData?.pickBanData) {
-      return { confidence: 0, reason: 'Dados de pick/ban não disponíveis' };
-    }
-
-    let totalScore = 0;
-    let maxScore = 0;
-    const reasons: string[] = [];
-
-    // Team composition comparison
-    const compositionResult = this.compareTeamCompositions(lcuMatch);
-    totalScore += compositionResult.score;
-    maxScore += compositionResult.maxScore;
-    if (compositionResult.reason) reasons.push(compositionResult.reason);
-
-    // Timing comparison
-    const timingResult = this.compareGameTiming(lcuMatch);
-    totalScore += timingResult.score;
-    maxScore += timingResult.maxScore;
-    if (timingResult.reason) reasons.push(timingResult.reason);
-
-    // Match completion check
-    const completionResult = this.checkMatchCompletion(lcuMatch);
-    totalScore += completionResult.score;
-    maxScore += completionResult.maxScore;
-    if (completionResult.reason) reasons.push(completionResult.reason);
-
-    const confidence = maxScore > 0 ? Math.round((totalScore / maxScore) * 100) : 0;
-    const reason = reasons.length > 0 ? reasons.join(', ') : 'Pouca similaridade encontrada';
-
-    return { confidence, reason };
-  }
-
-  private compareTeamCompositions(lcuMatch: any): { score: number, maxScore: number, reason: string | null } {
-    if (!this.gameData) return { score: 0, maxScore: 50, reason: null };
-
-    const currentTeam1Champions = this.extractChampionsFromTeam(this.gameData.team1);
-    const currentTeam2Champions = this.extractChampionsFromTeam(this.gameData.team2);
-    const lcuChampions = this.extractChampionsFromLCUMatch(lcuMatch);
-
-    if (currentTeam1Champions.length === 0 || currentTeam2Champions.length === 0) {
-      return { score: 0, maxScore: 50, reason: null };
-    }
-
-    const team1MatchScore = this.compareChampionLists(currentTeam1Champions, lcuChampions.team1) +
-      this.compareChampionLists(currentTeam2Champions, lcuChampions.team2);
-
-    const team2MatchScore = this.compareChampionLists(currentTeam1Champions, lcuChampions.team2) +
-      this.compareChampionLists(currentTeam2Champions, lcuChampions.team1);
-
-    const bestScore = Math.max(team1MatchScore, team2MatchScore);
-    const reason = bestScore > 30 ? `Composição de times similar (${Math.round(bestScore)}%)` : null;
-
-    return { score: bestScore, maxScore: 50, reason };
-  }
-
-  private compareGameTiming(lcuMatch: any): { score: number, maxScore: number, reason: string | null } {
-    if (!lcuMatch.gameCreation) {
-      return { score: 0, maxScore: 20, reason: null };
-    }
-
-    const matchTime = new Date(lcuMatch.gameCreation);
-    const gameStartTime = this.gameData?.startTime ? new Date(this.gameData.startTime) : new Date();
-    const timeDifference = Math.abs(matchTime.getTime() - gameStartTime.getTime()) / (1000 * 60); // minutes
-
-    if (timeDifference > 30) {
-      return { score: 0, maxScore: 20, reason: null };
-    }
-
-    const timeScore = Math.max(0, 20 - (timeDifference / 30) * 20);
-    const reason = timeScore > 10 ? `Horário compatível (${Math.round(timeDifference)} min de diferença)` : null;
-
-    return { score: timeScore, maxScore: 20, reason };
-  }
-
-  private checkMatchCompletion(lcuMatch: any): { score: number, maxScore: number, reason: string | null } {
-    if (!lcuMatch.teams || lcuMatch.teams.length !== 2) {
-      return { score: 0, maxScore: 30, reason: null };
-    }
-
-    const hasWinner = lcuMatch.teams.some((team: any) => team.win === "Win" || team.win === true);
-    const score = hasWinner ? 30 : 0;
-    const reason = hasWinner ? 'Partida finalizada com vencedor definido' : null;
-
-    return { score, maxScore: 30, reason };
-  }
-
-  // Extract champion names from team
-  private extractChampionsFromTeam(team: any[]): string[] {
-    return team.map(player => {
-      // ✅ CORREÇÃO: Suportar diferentes formatos de dados de campeão
-      let championName = null;
-
-      if (player.champion) {
-        if (typeof player.champion === 'string') {
-          // Formato: player.champion = "Trundle"
-          championName = player.champion;
-        } else if (player.champion.name) {
-          // Formato: player.champion = { name: "Trundle" }
-          championName = player.champion.name;
-        }
-      }
-
-      return championName ? championName.toLowerCase() : null;
-    }).filter(name => name !== null);
-  }
-
-  // Extract champions from LCU match
-  private extractChampionsFromLCUMatch(lcuMatch: any): { team1: string[], team2: string[] } {
-    const team1: string[] = [];
-    const team2: string[] = [];
-
-    logGameInProgress('[DEBUG-SIMULATE] 🔍 Extraindo campeões do LCU Match:', lcuMatch.gameId);
-    logGameInProgress('[DEBUG-SIMULATE] 🔍 Participants:', lcuMatch.participants?.length || 0);
-    logGameInProgress('[DEBUG-SIMULATE] 🔍 ParticipantIdentities:', lcuMatch.participantIdentities?.length || 0);
-
-    if (lcuMatch.participants && lcuMatch.participantIdentities) {
-      lcuMatch.participants.forEach((participant: any, index: number) => {
-        const championName = this.getChampionNameById(participant.championId);
-        logGameInProgress(`[DEBUG-SIMULATE] 🔍 Participant ${index}: championId=${participant.championId}, championName="${championName}", teamId=${participant.teamId}`);
-
-        if (championName) {
-          if (participant.teamId === 100) {
-            team1.push(championName.toLowerCase());
-          } else if (participant.teamId === 200) {
-            team2.push(championName.toLowerCase());
-          }
-        }
-      });
-    }
-
-    logGameInProgress('[DEBUG-SIMULATE] 🔍 Resultado final:');
-    logGameInProgress('[DEBUG-SIMULATE] 🔍 Team1 champions:', team1);
-    logGameInProgress('[DEBUG-SIMULATE] 🔍 Team2 champions:', team2);
-
-    return { team1, team2 };
-  }
-
-  // Compare two champion lists and return similarity percentage
-  private compareChampionLists(list1: string[], list2: string[]): number {
-    if (list1.length === 0 || list2.length === 0) return 0;
-
-    let matches = 0;
-    for (const champion of list1) {
-      // ✅ NOVO: Comparação mais flexível
-      const found = list2.find(c => {
-        // Comparação exata
-        if (c === champion) return true;
-        // Comparação ignorando espaços e caracteres especiais
-        const normalized1 = champion.replace(/[^a-zA-Z]/g, '').toLowerCase();
-        const normalized2 = c.replace(/[^a-zA-Z]/g, '').toLowerCase();
-        if (normalized1 === normalized2) return true;
-        // Comparação parcial (um contém o outro)
-        if (normalized1.includes(normalized2) || normalized2.includes(normalized1)) return true;
-        return false;
-      });
-
-      if (found) {
-        matches++;
-        logGameInProgress(`[DEBUG-SIMULATE] ✅ Match encontrado: "${champion}" = "${found}"`);
-      } else {
-        logGameInProgress(`[DEBUG-SIMULATE] ❌ No match: "${champion}" não encontrado em [${list2.join(', ')}]`);
-      }
-    }
-
-    const similarity = (matches / Math.max(list1.length, list2.length)) * 50; // Max 50 points per team
-    logGameInProgress(`[DEBUG-SIMULATE] 📊 Similaridade: ${matches}/${Math.max(list1.length, list2.length)} = ${similarity} pontos`);
-
-    return similarity;
-  }
-  */
 
   // ❌ REMOVIDO: Modals de confirmação de partida detectada automaticamente
-  /*
-  confirmDetectedMatch(): void {
-    if (!this.detectedLCUMatch || !this.matchComparisonResult) return;
-
-    const lcuMatch = this.detectedLCUMatch;    // Extract winner from LCU match
-    let winner: TeamColor | null = null;
-    if (lcuMatch.teams && lcuMatch.teams.length === 2) {
-      // LCU teams use string values: "Win" or "Fail"
-      const winningTeam = lcuMatch.teams.find((team: any) => team.win === "Win" || team.win === true);
-      if (winningTeam) {
-        winner = winningTeam.teamId === 100 ? 'blue' : 'red';
-      }
-    }
-
-    logGameInProgress('🔍 Detecção de vencedor:', {
-      teams: lcuMatch.teams?.map((t: any) => ({ teamId: t.teamId, win: t.win })),
-      detectedWinner: winner
-    });
-
-    logGameInProgress('✅ Partida confirmada automaticamente');
-    logGameInProgress('🎮 Dados da partida LCU:', lcuMatch.gameId);
-
-    // Fechar modal imediatamente
-    this.showMatchConfirmation = false;
-
-    // Atualizar gameData com informações da partida real
-    if (this.gameData) {
-      this.gameData.originalMatchId = lcuMatch.gameId;
-      this.gameData.riotId = lcuMatch.platformId ? `${lcuMatch.platformId}_${lcuMatch.gameId}` : `BR1_${lcuMatch.gameId}`;
-      this.gameData.originalMatchData = lcuMatch;
-    }
-
-    if (winner) {
-      logGameInProgress('🏆 Vencedor detectado automaticamente via LCU:', winner);
-      this.selectedWinner.set(winner);  // ✅ CORRIGIDO: Usar .set()
-
-      // Completar jogo automaticamente com dados reais - APENAS uma vez via evento onGameComplete
-      this.autoCompleteGameWithRealData(winner, true, lcuMatch);
-    } else {
-      logGameInProgress('⚠️ Partida confirmada mas sem vencedor detectado - completando partida como inconclusiva');
-
-      // Mesmo sem vencedor detectado, completar a partida automaticamente
-      // Marca como null (inconclusivo) mas salva no histórico
-      this.autoCompleteGameWithRealData(null, true, lcuMatch);
-
-      // Mostrar notificação de que a partida foi salva mas sem vencedor definido
-      this.showSuccessNotification(
-        'Partida salva!',
-        'A partida foi detectada e salva no histórico, mas o vencedor não pôde ser determinado automaticamente.'
-      );
-    }
-  }
-
-  rejectDetectedMatch(): void {
-    logGameInProgress('❌ Partida detectada rejeitada pelo usuário');
-    this.closeMatchConfirmation();
-  }
-
-  closeMatchConfirmation(): void {
-    this.showMatchConfirmation = false;
-    this.detectedLCUMatch = null;
-    this.matchComparisonResult = null;
-  }
-  */
 
   // Get champion name by ID (helper method)
   getChampionNameById(championId: number): string | null {
     if (!championId) return null;
+    // sem a lista da Riot, vale o nome que o servidor mandou na ação do draft (E425)
+    const doServidor = () => championFromActions(this.gameData()?.pickBanData, championId)?.name ?? null;
 
     try {
       // ✅ CORREÇÃO: Usar o ChampionService que tem cache de todos os campeões
@@ -1420,18 +829,13 @@ export class GameInProgressComponent implements OnInit, OnDestroy, OnChanges {
 
       // Se retornou no formato "Champion X", retornar null para indicar que não encontrou
       logGameInProgress(`⚠️ Campeão ${championId} não encontrado no cache do ChampionService`);
-      return null;
+      return doServidor();
     } catch (error) {
       logGameInProgress('⚠️ [GameInProgress] Erro ao usar ChampionService:', error);
-      return null;
+      return doServidor();
     }
   }
 
-  // Helper methods for modal template
-  formatLCUMatchDate(gameCreation: number): string {
-    if (!gameCreation) return 'Data não disponível';
-    return new Date(gameCreation).toLocaleString('pt-BR');
-  }
 
   formatGameDuration(gameDuration: number): string {
     if (!gameDuration) return 'Duração não disponível';
@@ -1439,30 +843,16 @@ export class GameInProgressComponent implements OnInit, OnDestroy, OnChanges {
     const seconds = gameDuration % 60;
     return `${minutes}:${seconds.toString().padStart(2, '0')}`;
   }
-  getLCUMatchWinner(lcuMatch: any): TeamColor | null {
-    if (!lcuMatch?.teams || lcuMatch.teams.length !== 2) return null;
 
-    // LCU teams use string values: "Win" or "Fail"
-    const winningTeam = lcuMatch.teams.find((team: any) => team.win === "Win" || team.win === true);
-    if (!winningTeam) return null;
-
-    return winningTeam.teamId === 100 ? 'blue' : 'red';
-  }
-
-  getLCUTeamParticipants(lcuMatch: any, teamId: number): any[] {
-    if (!lcuMatch?.participants) return [];
-
-    return lcuMatch.participants.filter((participant: any) => participant.teamId === teamId);
-  }
   // Missing utility methods
   private stopTimers(): void {
     if (this.gameTimer) {
       this.gameTimer.unsubscribe();
       this.gameTimer = null;
     }
-    if (this.lcuDetectionTimer) {
-      this.lcuDetectionTimer.unsubscribe();
-      this.lcuDetectionTimer = null;
+    if (this.reportTimer) {
+      this.reportTimer.unsubscribe();
+      this.reportTimer = null;
     }
 
     // ❌ REMOVIDO: linking state
@@ -1473,117 +863,10 @@ export class GameInProgressComponent implements OnInit, OnDestroy, OnChanges {
   }
 
   // ❌ REMOVIDO: Métodos de detecção automática não são mais usados
-  /*
-  private async tryGetWinnerFromLCU(): Promise<TeamColor | null> {
-    try {
-      const gameState = await firstValueFrom(this.apiService.getCurrentGame());
-      if (!gameState?.success || !gameState.data) return null;
-      const currentGame = gameState.data;
-      if (currentGame.gamePhase === 'EndOfGame' || currentGame.gamePhase === 'PostGame') {
-        if (currentGame.teams) {
-          const winningTeam = currentGame.teams.find((team: any) => team.win === "Win" || team.win === true);
-          if (winningTeam) return winningTeam.teamId === 100 ? 'blue' : 'red';
-        }
-      }
-      return null;
-    } catch (error) {
-      return null;
-    }
-  }
-  */
 
   // ❌ REMOVIDO: Método de comparação com histórico não é mais usado
-  /*
-  private async tryGetWinnerFromHistory(): Promise<TeamColor | null> {
-    try {
-      if (!this.currentPlayer?.id) {
-        logGameInProgress('❌ ID do jogador atual não encontrado');
-        return null;
-      }
 
-      logGameInProgress('🔍 Buscando histórico para player ID:', this.currentPlayer.id);
-
-      // Para o sistema buscar corretamente, vamos usar múltiplos identificadores
-      let playerIdentifiers = [this.currentPlayer.id.toString()];
-
-      if (this.currentPlayer?.summonerName) {
-        playerIdentifiers.push(this.currentPlayer.summonerName);
-      }
-
-      // Para usuário especial, adicionar IDs conhecidos
-      if (this.currentPlayer?.summonerName === 'popcorn seller' && this.currentPlayer?.tagLine === 'coup') {
-        playerIdentifiers.push('1'); // ID numérico
-        playerIdentifiers.push('popcorn seller'); // Nome do summoner
-        logGameInProgress('🎯 Usando múltiplos identificadores para busca:', playerIdentifiers);
-      }
-
-      // Tentar buscar com cada identificador até encontrar partidas
-      let history: any = null;
-      for (const identifier of playerIdentifiers) {
-        logGameInProgress(`🔍 Tentando buscar com identificador: ${identifier}`);
-        history = await firstValueFrom(this.apiService.getCustomMatches(identifier, 0, 30));
-
-        if (history?.success && history.matches?.length > 0) {
-          logGameInProgress(`✅ Encontrado histórico com identificador: ${identifier}`);
-          break;
-        }
-      }
-
-      logGameInProgress('📋 Resposta do histórico de partidas:', history);
-
-      if (!history?.success || !history?.matches?.length) {
-        logGameInProgress('📝 Nenhum histórico de partidas customizadas encontrado');
-        return null;
-      }
-
-      // Compare with the last custom match to find potential winner
-      const lastMatch = history.matches[0];
-      logGameInProgress('🔍 Última partida customizada:', lastMatch);
-
-      // This is a simplified comparison - you might want to enhance this
-      if (this.compareGameWithMatch(lastMatch)) {
-        // Try to extract winner from match data
-        const winner = this.extractWinnerFromMatch(lastMatch);
-        if (winner) {
-          logGameInProgress('🏆 Vencedor encontrado via histórico:', winner);
-          return winner;
-        }
-      }
-
-      return null;
-    } catch (error) {
-      logGameInProgress('❌ Erro ao buscar histórico:', error);
-      return null;
-    }
-  }
-  */
-
-  // ❌ REMOVIDO: Métodos auxiliares de comparação não são mais usados
-  /*
-  private compareGameWithMatch(match: any): boolean {
-    return true;
-  }
-
-  private extractWinnerFromMatch(match: any): TeamColor | null {
-    if (!match.winner_team) return null;
-    return match.winner_team === 1 ? 'blue' : 'red';
-  }
-  */
-
-  // ❌ REMOVIDO: Toggle LCU detection
-  // Detecção automática foi desabilitada
-  toggleLCUDetection(): void {
-    logGameInProgress('⚠️ LCU Detection automática foi desabilitada. Use votação manual.');
-  }
-
-  private stopLCUDetection(): void {
-    if (this.lcuDetectionTimer) {
-      this.lcuDetectionTimer.unsubscribe();
-      this.lcuDetectionTimer = null;
-    }
-    this.lcuGameDetected.set(false);
-  }
-
+  
   // Template helper methods
   getGameStatusIcon(): string {
     const status = this.gameStatus();
@@ -1660,11 +943,6 @@ export class GameInProgressComponent implements OnInit, OnDestroy, OnChanges {
     if (isInTeam2) return 'red';
 
     return null;
-  }
-  isMyTeamWinner(): boolean {
-    const myTeam = this.getMyTeam();
-    const winner = this.selectedWinner();
-    return myTeam === winner;
   }
 
   /**
