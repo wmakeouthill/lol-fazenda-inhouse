@@ -1,102 +1,36 @@
 """
-Match Vote Service
+Regras da votação do fim de jogo.
 
-Serviço de votação para vincular partidas do sistema com jogos do LCU.
+Os votos moram em `match_votes`; aqui só se decide quem conta e quanto falta.
 """
 
-import asyncio
+from __future__ import annotations
+
+import json
 import math
-from dataclasses import dataclass, field
-from datetime import datetime, timezone
-from typing import Optional
+from collections import Counter
+from collections.abc import Sequence
+from dataclasses import dataclass
+from typing import Any, Optional
 
+from app.application.services.session_ownership_service import find_player_custom_session_id
+from app.domain.entities.match import Match
+from app.domain.entities.match_vote import MatchVote
+from app.domain.exceptions import ValidationError
 from app.domain.names import normalize_identity
-from app.domain.enums.team_side import TeamSide
-from app.domain.exceptions import (
-    MatchNotFoundError,
-    PlayerNotInMatchError,
-    ValidationError,
-)
-from app.infrastructure.cache.concurrency import event_bus
+
+# E351/E391: 6 de 10; com menos pessoas de verdade, todas elas
+VOTES_TO_CLOSE = 6
+# E389: menos que isso é jogo refeito
+REMAKE_SECONDS = 300
+# um jogo do histórico tem dezenas de KB
+MAX_GAME_BYTES = 200_000
 
 
-def _utcnow() -> datetime:
-    return datetime.now(timezone.utc)
-
-
-@dataclass
-class Vote:
-    """Um voto individual."""
-    
-    summoner_name: str
-    lcu_game_id: int
-    weight: float = 1.0
-    timestamp: datetime = field(default_factory=_utcnow)
-
-
-@dataclass
-class VoteSession:
-    """Sessão de votação para uma partida."""
-    
-    match_id: int
-    players: set[str]
-    votes: dict[str, Vote] = field(default_factory=dict)  # summoner -> vote
-    started_at: datetime = field(default_factory=_utcnow)
-    timeout_seconds: int = 120
-    threshold_percentage: float = 0.6  # 60% dos votos concordam
-    
-    @property
-    def is_expired(self) -> bool:
-        elapsed = (_utcnow() - self.started_at).total_seconds()
-        return elapsed > self.timeout_seconds
-    
-    @property
-    def vote_count(self) -> int:
-        return len(self.votes)
-    
-    @property
-    def total_voters(self) -> int:
-        return len(self.players)
-
-    @property
-    def required_votes(self) -> int:
-        return max(1, math.ceil(self.total_voters * self.threshold_percentage))
-    
-    def get_vote_distribution(self) -> dict[int, float]:
-        """Retorna distribuição de votos por game_id (soma de pesos)."""
-        distribution: dict[int, float] = {}
-        for vote in self.votes.values():
-            game_id = vote.lcu_game_id
-            distribution[game_id] = distribution.get(game_id, 0) + vote.weight
-        return distribution
-    
-    def get_winning_game_id(self) -> Optional[int]:
-        """
-        Retorna game_id vencedor se atingiu threshold.
-        
-        Returns:
-            game_id vencedor ou None se não atingiu threshold
-        """
-        if not self.votes:
-            return None
-        
-        distribution = self.get_vote_distribution()
-        required_votes = self.required_votes
-        eligible = [
-            game_id
-            for game_id, weight in distribution.items()
-            if weight >= required_votes
-        ]
-        if eligible:
-            return max(eligible, key=lambda game_id: distribution[game_id])
-
-        return None
-
-
-@dataclass
+@dataclass(frozen=True)
 class VoteResult:
     """Resultado de um voto."""
-    
+
     success: bool
     match_id: int
     summoner_name: str
@@ -104,366 +38,235 @@ class VoteResult:
     current_votes: int
     total_players: int
     has_consensus: bool
-    vote_weight: float = 1.0
-    current_weighted_votes: float = 0.0
-    required_votes: int = 0
-    winning_game_id: Optional[int] = None
-    vote_distribution: dict[int, float] = field(default_factory=dict)
-    voted_players: list[str] = field(default_factory=list)
-    error: Optional[str] = None
+    vote_weight: float
+    current_weighted_votes: float
+    required_votes: int
+    winning_game_id: Optional[int]
+    vote_distribution: dict[int, float]
+    voted_players: list[str]
 
 
-class MatchVoteService:
+def house_humans(match: Match) -> list[str]:
+    """Quem tem sessão na partida. Bot não tem."""
+    return [name for name in match.all_players if find_player_custom_session_id(match, name)]
+
+
+def required_votes(match: Match) -> int:
+    return max(1, min(VOTES_TO_CLOSE, len(house_humans(match))))
+
+
+def player_key(match: Match, name: str) -> int:
+    """`player_id` do voto. Sem cadastro, o lugar na partida (negativo, não colide com id)."""
+    target = normalize_identity(name)
+    for entry in match.participants_data or []:
+        if normalize_identity(str(entry.get("summonerName"))) == target and entry.get("playerId"):
+            return int(entry["playerId"])
+    return -1 - [normalize_identity(player) for player in match.all_players].index(target)
+
+
+def distribution(votes: Sequence[MatchVote]) -> dict[int, float]:
+    """Soma dos pesos por jogo."""
+    totals: dict[int, float] = {}
+    for vote in votes:
+        totals[vote.lcu_game_id] = totals.get(vote.lcu_game_id, 0) + (vote.weight or 1)
+    return totals
+
+
+def tally(
+    match: Match,
+    votes: Sequence[MatchVote],
+    summoner_name: str,
+    lcu_game_id: int,
+    weight: float,
+) -> VoteResult:
+    totals = distribution(votes)
+    needed = required_votes(match)
+    ahead = max(totals, key=totals.__getitem__, default=None)
+    winning = ahead if ahead is not None and totals[ahead] >= needed else None
+    names = {player_key(match, name): name for name in match.all_players}
+    return VoteResult(
+        success=True,
+        match_id=match.id or 0,
+        summoner_name=summoner_name,
+        lcu_game_id=lcu_game_id,
+        current_votes=sum(1 for vote in votes if vote.lcu_game_id == lcu_game_id),
+        total_players=len(match.all_players),
+        has_consensus=winning is not None,
+        vote_weight=weight,
+        current_weighted_votes=totals.get(lcu_game_id, 0),
+        required_votes=needed,
+        winning_game_id=winning,
+        vote_distribution=totals,
+        voted_players=[names[vote.player_id] for vote in votes if vote.player_id in names],
+    )
+
+
+@dataclass(frozen=True)
+class GameReport:
+    """O jogo que um app leu no próprio LoL, visto do lado da casa."""
+
+    game: dict[str, Any]  # teamId 100 = time 1 da casa
+    winner_team: Optional[int]  # None: os times da casa se misturaram
+    complete: bool  # toda pessoa da casa está no jogo
+    remake: bool
+
+
+def read_game(match: Match, lcu_game_id: int, game: dict[str, Any]) -> GameReport:
     """
-    Serviço de votação para vinculação de partidas.
-    
-    Responsabilidades:
-    - Criar sessão de votação
-    - Processar votos com peso
-    - Detectar consenso
-    - Vincular partida ao game_id vencedor
+    Confere o relato e o vira para o lado da casa (E387).
+
+    Vem de fora: o que não der para ler ou não for desta partida é recusado.
     """
-    
-    DEFAULT_TIMEOUT_SECONDS = 120
-    DEFAULT_THRESHOLD = 0.6
-    
-    # Pesos de voto
-    NORMAL_VOTE_WEIGHT = 1.0
-    SPECIAL_USER_WEIGHT = 6.0
-    SPECIAL_USER_AUTO_LINK_THRESHOLD = 6.0
-    
-    def __init__(
-        self,
-        timeout_seconds: int = DEFAULT_TIMEOUT_SECONDS,
-        threshold: float = DEFAULT_THRESHOLD,
-    ):
-        self._timeout_seconds = timeout_seconds
-        self._threshold = threshold
-        self._sessions: dict[int, VoteSession] = {}
-        self._special_users: set[str] = set()
-        self._lock = asyncio.Lock()
-        self._timeout_tasks: dict[int, asyncio.Task] = {}
-    
-    def add_special_user(self, summoner_name: str) -> None:
-        """Adiciona usuário especial (voto com peso maior)."""
-        self._special_users.add(summoner_name)
-    
-    def remove_special_user(self, summoner_name: str) -> None:
-        """Remove usuário especial."""
-        self._special_users.discard(summoner_name)
-    
-    def set_special_users(self, summoner_names: list[str]) -> None:
-        """Define lista de usuários especiais."""
-        self._special_users = set(summoner_names)
-    
-    async def create_session(
-        self,
-        match_id: int,
-        players: list[str],
-        timeout_seconds: Optional[int] = None,
-        threshold: Optional[float] = None,
-    ) -> VoteSession:
-        """
-        Cria sessão de votação para uma partida.
-        
-        Args:
-            match_id: ID da partida
-            players: Lista de jogadores que podem votar
-            timeout_seconds: Timeout customizado
-            threshold: Threshold customizado para consenso
-        
-        Returns:
-            Sessão de votação criada
-        """
-        async with self._lock:
-            existing = self._sessions.get(match_id)
-            if existing:
-                return existing
+    if len(json.dumps(game)) > MAX_GAME_BYTES:
+        raise ValidationError("Relato do jogo grande demais")
+    try:
+        if int(game["gameId"]) != lcu_game_id:
+            raise ValidationError("O relato é de outro jogo")
+        created_ms = int(game["gameCreation"])
+        duration = int(game["gameDuration"])
+        participants = [
+            {
+                **entry,
+                "teamId": int(entry["teamId"]),
+                "championId": int(entry["championId"]),
+                "stats": {
+                    key: value
+                    for key, value in dict(entry.get("stats") or {}).items()
+                    if isinstance(value, int) or (isinstance(value, float) and math.isfinite(value))
+                },
+            }
+            for entry in game["participants"]
+        ]
+        teams = [{**team, "teamId": int(team["teamId"])} for team in game["teams"]]
+        names = _names(game)
+        winning_side = next(
+            (team["teamId"] for team in teams if team.get("win") in ("Win", True)), None
+        )
+        early = any(
+            entry["stats"].get("gameEndedInEarlySurrender")
+            or entry.get("gameEndedInEarlySurrender")
+            for entry in participants
+        ) or bool(game.get("gameEndedInEarlySurrender"))
+        # em que lado do LoL caiu cada time da casa
+        first, second = (
+            {
+                entry["teamId"]
+                for entry in participants
+                if names.get(entry.get("participantId")) in {normalize_identity(p) for p in team}
+            }
+            for team in (match.team1_players, match.team2_players)
+        )
+    except (KeyError, TypeError, ValueError, AttributeError, OverflowError) as exc:
+        raise ValidationError("Relato do jogo ilegível") from exc
 
-            session = VoteSession(
-                match_id=match_id,
-                players=set(players),
-                timeout_seconds=timeout_seconds or self._timeout_seconds,
-                threshold_percentage=threshold or self._threshold,
-            )
-            
-            self._sessions[match_id] = session
-            
-            # Inicia timeout task
-            task = asyncio.create_task(self._timeout_task(match_id))
-            self._timeout_tasks[match_id] = task
-            
-            await event_bus.publish("vote.session_created", {
-                "match_id": match_id,
-                "players": list(players),
-                "timeout_seconds": session.timeout_seconds,
-            })
-            
-            return session
-    
-    async def vote(
-        self,
-        match_id: int,
-        summoner_name: str,
-        lcu_game_id: int,
-        vote_weight: Optional[float] = None,
-    ) -> VoteResult:
-        """
-        Registra um voto.
-        
-        Args:
-            match_id: ID da partida
-            summoner_name: Nome do votante
-            lcu_game_id: ID do jogo no LCU
-        
-        Returns:
-            Resultado do voto
-        """
-        async with self._lock:
-            session = self._sessions.get(match_id)
-            
-            # Validações
-            if not session:
-                raise MatchNotFoundError(match_id)
+    if match.created_at and created_ms < match.created_at.timestamp() * 1000:
+        raise ValidationError("Esse jogo é de antes desta partida")
 
-            player_name = self._resolve_player_name(session, summoner_name)
-            if player_name is None:
-                raise PlayerNotInMatchError(summoner_name, match_id)
-            
-            if session.is_expired:
-                raise ValidationError(f"Sessão de votação expirada para partida {match_id}")
-            
-            # Determina peso do voto
-            weight = (
-                float(vote_weight)
-                if vote_weight is not None
-                else (
-                    self.SPECIAL_USER_WEIGHT
-                    if player_name in self._special_users
-                    else self.NORMAL_VOTE_WEIGHT
-                )
-            )
-            
-            # Registra voto (sobrescreve se já votou)
-            session.votes[player_name] = Vote(
-                summoner_name=player_name,
-                lcu_game_id=lcu_game_id,
-                weight=weight,
-            )
+    present = set(names.values())
+    humans = {normalize_identity(name) for name in house_humans(match)}
+    if len(humans & present) * 2 <= len(humans):
+        raise ValidationError("Os jogadores desse jogo não são os desta partida")
 
-            distribution = session.get_vote_distribution()
-            current_weighted_votes = distribution.get(lcu_game_id, 0.0)
-            required_votes = session.required_votes
-            winning_game_id = session.get_winning_game_id()
-            has_consensus = winning_game_id is not None
+    side_of_first: Optional[int] = None
+    if len(first) <= 1 and len(second) <= 1 and first != second:
+        side_of_first = next(iter(first)) if first else 300 - next(iter(second))
 
-            if (
-                not has_consensus
-                and self._should_auto_link_special_vote(weight)
-            ):
-                # Paridade com o fluxo legado: voto especial suficientemente
-                # forte encerra a votação imediatamente para viabilizar
-                # testes/admin sem depender de mais jogadores.
-                winning_game_id = lcu_game_id
-                has_consensus = True
-                required_votes = int(self.SPECIAL_USER_AUTO_LINK_THRESHOLD)
-            
-            result = VoteResult(
-                success=True,
-                match_id=match_id,
-                summoner_name=player_name,
-                lcu_game_id=lcu_game_id,
-                current_votes=session.vote_count,
-                total_players=session.total_voters,
-                has_consensus=has_consensus,
-                vote_weight=weight,
-                current_weighted_votes=current_weighted_votes,
-                required_votes=required_votes,
-                winning_game_id=winning_game_id,
-                vote_distribution=distribution,
-                voted_players=list(session.votes.keys()),
-            )
-            
-            # Notifica
-            await event_bus.publish("vote.received", {
-                "match_id": match_id,
-                "summoner_name": player_name,
-                "lcu_game_id": lcu_game_id,
-                "weight": weight,
-                "current_votes": session.vote_count,
-                "current_weighted_votes": current_weighted_votes,
-                "required_votes": required_votes,
-                "vote_distribution": distribution,
-                "has_consensus": has_consensus,
-            })
-            
-            # Se tem consenso, finaliza sessão
-            if has_consensus:
-                await self._finalize_session(match_id, winning_game_id)
-            
-            return result
-    
-    async def get_session(self, match_id: int) -> Optional[VoteSession]:
-        """Retorna sessão de votação."""
-        async with self._lock:
-            return self._sessions.get(match_id)
-    
-    async def get_vote_status(self, match_id: int) -> Optional[dict]:
-        """Retorna status atual da votação."""
-        async with self._lock:
-            session = self._sessions.get(match_id)
-        if not session:
-            return None
-        
-        distribution = session.get_vote_distribution()
-        winning = session.get_winning_game_id()
-        
-        # Calcula tempo restante
-        elapsed = (_utcnow() - session.started_at).total_seconds()
-        remaining = max(0, int(session.timeout_seconds - elapsed))
-        
-        return {
-            "match_id": match_id,
-            "votes_count": session.vote_count,
-            "total_players": session.total_voters,
-            "required_votes": session.required_votes,
-            "distribution": distribution,
-            "winning_game_id": winning,
-            "has_consensus": winning is not None,
-            "seconds_remaining": remaining,
-            "is_expired": session.is_expired,
-            "voted_players": list(session.votes.keys()),
-            "pending_players": [
-                p for p in session.players if p not in session.votes
-            ],
-        }
-    
-    async def cancel_session(self, match_id: int, reason: str = "cancelled") -> bool:
-        """Cancela sessão de votação."""
-        async with self._lock:
-            if match_id not in self._sessions:
-                return False
-            
-            # Cancela timeout task
-            if match_id in self._timeout_tasks:
-                self._timeout_tasks[match_id].cancel()
-                del self._timeout_tasks[match_id]
-            
-            del self._sessions[match_id]
-            
-            await event_bus.publish("vote.session_cancelled", {
-                "match_id": match_id,
-                "reason": reason,
-            })
-            
-            return True
-    
-    async def force_link(
-        self,
-        match_id: int,
-        lcu_game_id: int,
-        by_admin: str,
-    ) -> bool:
-        """
-        Força vinculação sem votação (admin only).
-        
-        Args:
-            match_id: ID da partida
-            lcu_game_id: ID do jogo no LCU
-            by_admin: Nome do admin
-        
-        Returns:
-            True se vinculou com sucesso
-        """
-        await event_bus.publish("vote.force_link", {
-            "match_id": match_id,
-            "lcu_game_id": lcu_game_id,
-            "by_admin": by_admin,
-        })
-        
-        # Finaliza sessão se existir
-        if match_id in self._sessions:
-            await self._finalize_session(match_id, lcu_game_id, forced=True)
-        
-        return True
-    
-    # === Private Methods ===
-    
-    async def _timeout_task(self, match_id: int) -> None:
-        """Task que gerencia timeout da votação."""
-        session = self._sessions.get(match_id)
-        if not session:
-            return
-        
-        await asyncio.sleep(session.timeout_seconds)
-        
-        # Verifica se ainda existe
-        session = self._sessions.get(match_id)
-        if not session:
-            return
-        
-        # Timeout - tenta usar voto majoritário
-        winning = session.get_winning_game_id()
-        
-        if winning:
-            await self._finalize_session(match_id, winning, timed_out=True)
-        else:
-            # Sem consenso - notifica e mantém sessão aberta para link manual
-            await event_bus.publish("vote.timeout_no_consensus", {
-                "match_id": match_id,
-                "distribution": session.get_vote_distribution(),
-            })
-    
-    async def _finalize_session(
-        self,
-        match_id: int,
-        winning_game_id: int,
-        timed_out: bool = False,
-        forced: bool = False,
-    ) -> None:
-        """Finaliza sessão de votação."""
-        # Cancela timeout se existir
-        if match_id in self._timeout_tasks:
-            self._timeout_tasks[match_id].cancel()
-            del self._timeout_tasks[match_id]
-        
-        # Remove sessão
-        session = self._sessions.pop(match_id, None)
-        
-        await event_bus.publish("vote.session_completed", {
-            "match_id": match_id,
-            "winning_game_id": winning_game_id,
-            "timeout": timed_out,
-            "forced": forced,
-            "final_votes": session.vote_count if session else 0,
-        })
+    winner = None
+    if side_of_first is not None and winning_side is not None:
+        winner = 1 if winning_side == side_of_first else 2
+    if side_of_first == 200:
+        for entry in [*participants, *teams]:
+            entry["teamId"] = 300 - entry["teamId"]
 
-    def _resolve_player_name(
-        self,
-        session: VoteSession,
-        summoner_name: str,
-    ) -> Optional[str]:
-        if summoner_name in session.players:
-            return summoner_name
-
-        normalized = normalize_identity(summoner_name)
-        for player_name in session.players:
-            if normalize_identity(player_name) == normalized:
-                return player_name
-        return None
-
-    def _should_auto_link_special_vote(self, weight: float) -> bool:
-        """Replica o bypass de fechamento usado para special user no legado."""
-        return float(weight) >= self.SPECIAL_USER_AUTO_LINK_THRESHOLD
+    return GameReport(
+        game={**game, "gameDuration": duration, "participants": participants, "teams": teams},
+        winner_team=winner,
+        complete=humans <= present,
+        remake=early or duration < REMAKE_SECONDS,
+    )
 
 
-# Factory function para dependency injection
-_vote_service: Optional[MatchVoteService] = None
+def _names(game: dict[str, Any]) -> dict[Any, str]:
+    """participantId -> nome normalizado `nome#tag`."""
+    names: dict[Any, str] = {}
+    for identity in game.get("participantIdentities") or []:
+        player = identity.get("player") or {}
+        game_name, tag = player.get("gameName"), player.get("tagLine")
+        name = f"{game_name}#{tag}" if game_name and tag else player.get("summonerName")
+        if name:
+            names[identity.get("participantId")] = normalize_identity(name)
+    return names
 
 
-def get_match_vote_service() -> MatchVoteService:
-    """Retorna instância singleton do MatchVoteService."""
-    global _vote_service
-    if _vote_service is None:
-        _vote_service = MatchVoteService()
-    return _vote_service
+def decide(match: Match, votes: Sequence[MatchVote]) -> Optional[tuple[int, int, dict[str, Any]]]:
+    """
+    (jogo, time vencedor, dados do jogo) quando os relatos bastam para encerrar.
+
+    Precisam ser iguais o número do jogo, o vencedor, a duração e nome, time e campeão de cada
+    um. Voto só com o número conta o jogo, mas não diz quem venceu; o do administrador apoia o
+    relato mais comum.
+    """
+    needed = required_votes(match)
+    totals = distribution(votes)
+    for game_id in sorted(totals, key=totals.__getitem__, reverse=True):
+        if totals[game_id] < needed:
+            break
+        groups: dict[str, list[MatchVote]] = {}
+        backing = 0
+        for vote in votes:
+            if vote.lcu_game_id != game_id:
+                continue
+            report = vote.result or {}
+            if report.get("closes"):
+                key = _fingerprint(vote.winner_team, report["game"])
+                groups.setdefault(key, []).append(vote)
+            elif not report.get("game") and (vote.weight or 1) > 1:
+                backing += vote.weight
+        if not groups:
+            continue
+        best = max(groups.values(), key=_weight)
+        if _weight(best) + backing < needed:
+            continue
+        common = Counter(_stats(vote.result["game"]) for vote in best).most_common(1)[0][0]
+        chosen = next(vote for vote in best if _stats(vote.result["game"]) == common)
+        return game_id, chosen.winner_team, chosen.result["game"]
+    return None
+
+
+def _weight(votes: Sequence[MatchVote]) -> int:
+    return sum(vote.weight or 1 for vote in votes)
+
+
+def _fingerprint(winner_team: Optional[int], game: dict[str, Any]) -> str:
+    names = _names(game)
+    lineup = sorted(
+        (names.get(entry.get("participantId"), ""), entry["teamId"], entry["championId"])
+        for entry in game["participants"]
+    )
+    return json.dumps([winner_team, game["gameDuration"], lineup])
+
+
+def _stats(game: dict[str, Any]) -> str:
+    return json.dumps(
+        sorted(
+            (entry["teamId"], entry["championId"], json.dumps(entry["stats"], sort_keys=True))
+            for entry in game["participants"]
+        )
+    )
+
+
+def waiting_reason(match: Match, votes: Sequence[MatchVote], game_id: int) -> str:
+    """Por que um jogo com votos de sobra ainda não encerra a partida."""
+    of_game = [vote for vote in votes if vote.lcu_game_id == game_id]
+    reports = [vote for vote in of_game if (vote.result or {}).get("game")]
+    closing = [vote for vote in reports if vote.result.get("closes")]
+    if not reports:
+        return "Falta o relato do jogo: nenhum app leu o resultado ainda"
+    if not closing:
+        return (
+            "Este jogo não encerra sozinho (refeito, alguém de fora ou times misturados): "
+            "vote pelo histórico"
+        )
+    if len({_fingerprint(v.winner_team, v.result["game"]) for v in closing}) > 1:
+        return "Os relatos do jogo não batem entre si: a partida não encerra sozinha"
+    return f"Aguardando relatos iguais do resultado ({len(closing)} de {required_votes(match)})"

@@ -19,6 +19,12 @@ class FakeMatchRepository:
     async def get_by_id(self, id: int) -> Match | None:
         return self.match if self.match.id == id else None
 
+    async def get_by_id_for_update(self, match_id: int) -> Match | None:
+        return await self.get_by_id(match_id)
+
+    async def commit(self) -> None:
+        pass
+
     async def update(self, entity: Match) -> Match:
         self.updated = True
         self.match = entity

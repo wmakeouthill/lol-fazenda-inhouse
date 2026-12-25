@@ -14,9 +14,9 @@ from app.application.services.match_acceptance_service import get_match_acceptan
 from app.application.services.match_completion_service import MatchCompletionService
 from app.application.services.match_service import MatchService
 from app.application.services.match_vote_flow_service import MatchVoteFlowService
-from app.application.services.match_vote_service import get_match_vote_service
 from app.application.services.special_user_service import get_special_user_service
 from app.infrastructure.database.session import AsyncSessionLocal
+from app.infrastructure.repositories.match_vote_repository_impl import SQLAlchemyMatchVoteRepository
 from app.infrastructure.repositories.match_repository_impl import SQLAlchemyMatchRepository
 from app.infrastructure.repositories.player_repository_impl import SQLAlchemyPlayerRepository
 
@@ -47,11 +47,9 @@ class MatchHandler(BaseHandler):
         self,
         connection_manager: ConnectionManager,
         acceptance_service: Any = None,  # MatchAcceptanceService
-        vote_service: Any = None,  # MatchVoteService
     ):
         super().__init__(connection_manager)
         self._acceptance_service = acceptance_service
-        self._vote_service = vote_service
 
     async def _run_with_match_service(
         self,
@@ -73,9 +71,6 @@ class MatchHandler(BaseHandler):
     def _get_acceptance_service(self):
         return self._acceptance_service or get_match_acceptance_service()
 
-    def _get_vote_service(self):
-        return self._vote_service or get_match_vote_service()
-
     async def _run_with_vote_flow_service(
         self,
         action: Callable[[MatchVoteFlowService], Awaitable[T]],
@@ -86,7 +81,7 @@ class MatchHandler(BaseHandler):
             monitoring_service = get_game_monitoring_service()
             service = MatchVoteFlowService(
                 match_repository=match_repo,
-                vote_service=self._get_vote_service(),
+                vote_repository=SQLAlchemyMatchVoteRepository(session),
                 special_user_service=get_special_user_service(session),
                 monitoring_service=monitoring_service,
                 completion_service=MatchCompletionService(

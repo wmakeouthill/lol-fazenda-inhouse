@@ -1,40 +1,44 @@
-import pytest
+"""Soma dos pesos contra os votos necessários (os votos moram em `match_votes`)."""
 
-from app.application.services.match_vote_service import MatchVoteService
+from app.application.services.match_vote_service import tally
+from app.domain.entities.match import Match
+from app.domain.entities.match_vote import MatchVote
+
+PLAYERS = [f"Player{i}#BR1" for i in range(1, 11)]
 
 
-@pytest.mark.asyncio
-async def test_special_vote_does_not_auto_consensus_before_required_votes() -> None:
-    service = MatchVoteService()
-    players = [f"Player{i}#BR1" for i in range(1, 11)]
-
-    await service.create_session(match_id=1, players=players)
-
-    result = await service.vote(
-        match_id=1,
-        summoner_name=players[0],
-        lcu_game_id=999,
-        vote_weight=2,
+def _match(match_id: int) -> Match:
+    match = Match(
+        status="in_progress",
+        team1_players_json=PLAYERS[:5],
+        team2_players_json=PLAYERS[5:],
+        participants_data=[
+            {"summonerName": name, "playerId": i, "customSessionId": f"s{i}"}
+            for i, name in enumerate(PLAYERS, 1)
+        ],
     )
+    match.id = match_id
+    return match
+
+
+def _vote(player_id: int, game_id: int, weight: int) -> MatchVote:
+    return MatchVote(match_id=1, player_id=player_id, lcu_game_id=game_id, weight=weight)
+
+
+def test_special_vote_does_not_auto_consensus_before_required_votes() -> None:
+    result = tally(_match(1), [_vote(1, 999, 2)], PLAYERS[0], 999, 2)
 
     assert result.current_votes == 1
     assert result.current_weighted_votes == 2
     assert result.required_votes == 6
     assert result.has_consensus is False
+    assert result.voted_players == [PLAYERS[0]]
 
-    await service.cancel_session(1, reason="test_cleanup")
 
+def test_consensus_uses_weighted_votes_against_required_votes() -> None:
+    votes = [_vote(1, 111, 2), _vote(2, 111, 2), _vote(3, 111, 2)]
 
-@pytest.mark.asyncio
-async def test_consensus_uses_weighted_votes_against_required_votes() -> None:
-    service = MatchVoteService()
-    players = [f"Player{i}#BR1" for i in range(1, 11)]
-
-    await service.create_session(match_id=2, players=players)
-
-    await service.vote(match_id=2, summoner_name=players[0], lcu_game_id=111, vote_weight=2)
-    await service.vote(match_id=2, summoner_name=players[1], lcu_game_id=111, vote_weight=2)
-    result = await service.vote(match_id=2, summoner_name=players[2], lcu_game_id=111, vote_weight=2)
+    result = tally(_match(2), votes, PLAYERS[2], 111, 2)
 
     assert result.current_votes == 3
     assert result.current_weighted_votes == 6
@@ -42,22 +46,9 @@ async def test_consensus_uses_weighted_votes_against_required_votes() -> None:
     assert result.has_consensus is True
     assert result.winning_game_id == 111
 
-    await service.cancel_session(2, reason="test_cleanup")
 
-
-@pytest.mark.asyncio
-async def test_special_vote_with_weight_six_wins_consensus() -> None:
-    service = MatchVoteService()
-    players = [f"Player{i}#BR1" for i in range(1, 11)]
-
-    await service.create_session(match_id=3, players=players)
-
-    result = await service.vote(
-        match_id=3,
-        summoner_name=players[0],
-        lcu_game_id=333,
-        vote_weight=6,
-    )
+def test_special_vote_with_weight_six_wins_consensus() -> None:
+    result = tally(_match(3), [_vote(1, 333, 6)], PLAYERS[0], 333, 6)
 
     assert result.current_votes == 1
     assert result.current_weighted_votes == 6

@@ -86,7 +86,8 @@ class MatchCompletionService:
         lcu_match_data: Optional[dict[str, Any]] = None,
         lcu_game_id: Optional[int] = None,
     ) -> MatchCompletionResult:
-        match = await self._match_repository.get_by_id(match_id)
+        # linha travada: outra conclusão ou um cancelamento espera e lê o que ficou gravado
+        match = await self._match_repository.get_by_id_for_update(match_id)
         if not match:
             raise MatchNotFoundError(match_id)
 
@@ -140,6 +141,7 @@ class MatchCompletionService:
 
         await self._match_repository.update(match)
         await self._player_repository.bulk_update_state(match.all_players, PlayerState.IDLE)
+        await self._match_repository.commit()  # aviso só sai do que já está gravado
 
         await self._publish_game_events(match, winner_side, lp_updates)
 

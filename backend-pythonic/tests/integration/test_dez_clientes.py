@@ -8,11 +8,15 @@ Rodar: pytest tests/integration/test_dez_clientes.py --no-cov
 from __future__ import annotations
 
 import asyncio
+import ctypes
 import importlib
 import json
 import os
 import pkgutil
+import re
+import signal
 import socket
+import shutil
 import subprocess
 import sys
 import time
@@ -399,6 +403,71 @@ async def test_ca3_segundo_processo_se_recusa_a_subir(servidor: Servidor, novos)
     clientes = await novos(*_nomes())
     await entrar_na_fila(clientes)
     await partida_encontrada(clientes)
+
+
+TRAVA = (
+    "select pid from pg_locks where locktype = 'advisory' and objid = 7710001 and granted "
+    "and database = (select oid from pg_database where datname = current_database())"
+)
+
+
+async def derrubar_a_trava() -> int:
+    """Só a conexão que segura a trava, só no banco deste teste."""
+    (linha,) = await consultar(TRAVA)
+    await consultar("select pg_terminate_backend($1, 5000)", linha["pid"])
+    return linha["pid"]
+
+
+def congelar(servidor: Servidor, parado: bool) -> None:
+    """Para ou solta o processo do servidor (o `Popen` é só o lançador do venv)."""
+    registro = servidor.log.read_text("utf-8", "replace")
+    pid = int(re.search(r"Started server process \[(\d+)\]", registro).group(1))
+    if os.name != "nt":
+        os.kill(pid, signal.SIGSTOP if parado else signal.SIGCONT)
+        return
+    nucleo, ntdll = ctypes.WinDLL("kernel32"), ctypes.WinDLL("ntdll")
+    nucleo.OpenProcess.restype = ctypes.c_void_p
+    processo = ctypes.c_void_p(nucleo.OpenProcess(0x0800, False, pid))  # SUSPEND_RESUME
+    assert processo.value, f"não abriu o processo {pid}"
+    (ntdll.NtSuspendProcess if parado else ntdll.NtResumeProcess)(processo)
+    nucleo.CloseHandle(processo)
+
+
+async def test_e369_o_banco_derruba_a_trava_e_o_servidor_a_retoma(novos) -> None:
+    clientes = await novos(*_nomes())
+    antiga = await derrubar_a_trava()
+
+    await entrar_na_fila(clientes)
+    await partida_encontrada(clientes)
+
+    donos = [linha["pid"] for linha in await consultar(TRAVA)]
+    assert len(donos) == 1 and donos != [antiga], f"serviu sem a trava: {donos}"
+
+
+async def test_e369_outro_processo_assume_e_o_primeiro_encerra(servidor: Servidor, novos) -> None:
+    (cliente,) = await novos(*_nomes(1))
+    segundo = Servidor(servidor.pasta, "segundo")
+    congelar(servidor, True)  # o primeiro não vê a trava cair antes de o segundo subir
+    try:
+        await derrubar_a_trava()
+        await segundo.iniciar()
+        (dono,) = await consultar(TRAVA)
+        pedido = asyncio.create_task(cliente.entrar_na_fila())  # espera no primeiro, parado
+        congelar(servidor, False)
+        await asyncio.gather(pedido, return_exceptions=True)
+
+        assert await esperar(lambda: servidor.processo.poll() is not None, 30), (
+            "o primeiro continuou no ar sem a trava"
+        )
+        assert servidor.processo.poll() != 0
+        assert "outro processo" in servidor.log.read_text("utf-8", "replace")
+        assert await fila_no_banco() == set(), "o primeiro mexeu na fila sem a trava"
+        assert segundo.processo.poll() is None
+        assert [linha["pid"] for linha in await consultar(TRAVA)] == [dono["pid"]]
+    finally:
+        if servidor.processo.poll() is None:
+            congelar(servidor, False)
+        segundo.parar()
 
 
 async def test_ca9_clique_junto_com_o_tempo_grava_uma_so(novos) -> None:
@@ -838,21 +907,21 @@ async def test_editar_o_pick_nao_apaga_confirmacao(servico, monkeypatch) -> None
 
     async def gravar_devagar(self, partida, novo):
         if "confirmations" not in novo and any(
-            a.get("championName") == "Novo" for a in novo["actions"]
+            a.get("championId") == 99 for a in novo["actions"]
         ):
             await asyncio.sleep(0.5)  # a confirmação chega no meio da edição
         await gravar(self, partida, novo)
 
     monkeypatch.setattr(DraftPersistenceService, "_update_pick_ban_data", gravar_devagar)
     quem_escolheu = next(a["byPlayer"] for a in dados["actions"] if a["type"] == "pick")
-    edicao = asyncio.create_task(draft.change_pick(match_id, quem_escolheu, 99, "Novo"))
+    edicao = asyncio.create_task(draft.change_pick(match_id, quem_escolheu, 99))
     await asyncio.sleep(0.2)
     await confirmacao.confirm(match_id, "Ver1#BR1")
     await edicao
 
     _, depois = await partida_no_banco(match_id)
     assert depois["confirmations"] == ["Ver1#BR1"]
-    assert any(a["championName"] == "Novo" for a in depois["actions"])
+    assert any(a["championId"] == 99 for a in depois["actions"])
 
 
 # --- reconexão e identidade -------------------------------------------------------
@@ -1160,6 +1229,39 @@ async def test_e293_a_marca_nao_toma_a_vaga_de_quem_esta_em_partida(
         await pc2.fechar()
 
 
+async def confirmar_depois_do_reinicio(cliente: Cliente, **como: bool) -> Any:
+    fim = time.monotonic() + 15
+    while (r := await cliente.confirmar_identidade(**como)) == grpc.StatusCode.UNAVAILABLE:
+        assert time.monotonic() < fim, "o canal não voltou"
+        await asyncio.sleep(0.2)
+    return r
+
+
+async def test_e357_o_pc_abandonado_nao_retoma_depois_de_o_servidor_reiniciar(
+    novos, servidor: Servidor
+) -> None:
+    nome = _nomes(1)[0]
+    (pc1,) = await novos(nome)
+    assert await pc1.confirmar_identidade(entrou_no_lol=True) is True
+    pc2 = Cliente(nome, servidor.porta, servidor.porta_grpc, "install_outro_pc")
+    try:
+        await pc2.conectar()
+        assert await pc2.confirmar_identidade(entrou_no_lol=True) is True
+        await pc2.fechar()
+
+        await servidor.reiniciar()
+
+        # o dono ainda não voltou a conectar quando o PC abandonado pede
+        assert await confirmar_depois_do_reinicio(pc1) == grpc.StatusCode.PERMISSION_DENIED
+        await pc2.conectar()
+        assert await pc2.confirmar_identidade() is True
+        await pc2.fechar()
+        # o LoL acabou de entrar na conta no primeiro: aí a conta é dele
+        assert await pc1.confirmar_identidade(entrou_no_lol=True) is True
+    finally:
+        await pc2.fechar()
+
+
 async def test_e284_quem_perde_a_conta_para_outro_pc_fica_sabendo(novos, servidor: Servidor) -> None:
     nome = _nomes(1)[0]
     (pc1,) = await novos(nome)
@@ -1187,3 +1289,164 @@ async def test_e284_quem_perde_a_conta_para_outro_pc_fica_sabendo(novos, servido
         assert asyncio.get_running_loop().time() < fim, "a conta não voltou"
         await asyncio.sleep(0.1)
     await pc1.conectar()
+
+
+# --- E401: PC suspenso ----------------------------------------------------------------
+# para o servidor, o PC que dorme some do canal; ao acordar o app é o mesmo (mesma sessão)
+
+
+async def acordar(cliente: Cliente) -> Any:
+    await cliente.conectar()
+    assert await cliente.confirmar_identidade() is True, cliente.nome
+    return await cliente.partida_ativa()
+
+
+async def test_e401_pc_que_dorme_na_fila_acorda_no_aceite_e_entra_no_draft(novos) -> None:
+    clientes = await novos(*_nomes())
+    dormiu = clientes[0]
+    await dormiu.entrar_na_fila()
+    await dormiu.fechar()
+    await entrar_na_fila(clientes[1:])
+    match_id = await partida_encontrada(clientes[1:])
+    await aceitar_todos(clientes[1:], match_id)
+
+    retrato = await acordar(dormiu)
+
+    assert (retrato["matchId"], retrato["status"]) == (match_id, "accepting"), retrato
+    assert 0 < retrato["secondsRemaining"] < T_ACEITE
+    assert (await dormiu.aceitar(match_id)).status_code == 200
+    assert await esperar(
+        lambda: all(c.recebidos("draft_draft_started", match_id) for c in clientes[1:]), 15
+    )
+
+
+async def test_e401_pc_que_dorme_o_aceite_inteiro_sai_e_os_nove_voltam_a_fila(novos) -> None:
+    clientes = await novos(*_nomes())
+    await entrar_na_fila(clientes)
+    match_id = await partida_encontrada(clientes)
+    dormiu = clientes[0]
+    await dormiu.fechar()
+    await aceitar_todos(clientes[1:], match_id)
+    assert await esperar(
+        lambda: all(c.recebidos("match_cancelled", match_id) for c in clientes[1:]), T_ACEITE + 8
+    )
+
+    assert not await acordar(dormiu)
+
+    assert {nome for nome, *_ in await fila_no_banco()} == {c.nome for c in clientes[1:]}
+    assert (await dormiu.aceitar(match_id)).status_code != 200
+
+
+async def test_e401_pc_que_dorme_no_draft_acorda_na_acao_em_que_o_draft_esta(novos) -> None:
+    clientes = await novos(*_nomes())
+    match_id = await ate_o_draft(clientes)
+    primeiro = (await no_indice(match_id, 0))["currentPlayer"]
+    dormiu = next(c for c in clientes if c.nome == primeiro)
+    await dormiu.fechar()
+    await no_indice(match_id, 1)  # o tempo escolheu por ele e o draft seguiu
+
+    retrato = await acordar(dormiu)
+
+    assert (retrato["matchId"], retrato["status"]) == (match_id, "draft"), retrato
+    _, dados = await partida_no_banco(match_id)
+    assert retrato["currentIndex"] >= 1 and retrato["actions"][0]["championId"]
+    assert retrato["actions"][0]["championId"] == dados["actions"][0]["championId"]
+    # volta a jogar: as ações seguintes, inclusive as dele, são aceitas
+    await jogar(clientes, match_id, inicio=dados["currentIndex"])
+
+
+# --- E367: o app de d4603a0 com o servidor novo ---------------------------------------
+
+APP_ANTIGO = Path(__file__).resolve().parents[3] / "electron" / "test" / "app_antigo.js"
+# o que a tela precisa ouvir do começo ao fim: evento do servidor -> canal do app antigo
+CAMINHO_DO_JOGO = {
+    "match.found": "match-found",
+    "match.acceptance_progress": "acceptance-progress",
+    "draft.draft_started": "draft-started",
+    "draft.draft_action": "draft-updated",
+    "draft.timer": "draft-timer",
+    "draft.confirmation_update": "draft-confirmation-update",
+    "draft.confirmed": "draft-confirmed",
+    "game.started": "game-started",
+    "match.cancelled": "match-cancelled",
+}
+
+
+def app_antigo(modo: str, entrada: Any, pasta: Path) -> Any:
+    arquivo = pasta / f"{modo}.json"
+    arquivo.write_text(json.dumps(entrada), "utf-8")
+    rodada = subprocess.run(
+        ["node", str(APP_ANTIGO), modo, str(arquivo)],
+        capture_output=True, text=True, encoding="utf-8", timeout=60,
+    )
+    assert rodada.returncode == 0, rodada.stderr[-2000:]
+    return json.loads(rodada.stdout)
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="sem node nesta máquina")
+async def test_e367_o_app_antigo_faz_o_jogo_inteiro_com_o_servidor_novo(
+    novos, tmp_path: Path
+) -> None:
+    clientes = await novos(*_nomes())
+    jogador = clientes[0]
+    match_id = await ate_o_draft(clientes)
+    assert await esperar(lambda: bool(jogador.recebidos("draft_timer", match_id)), 5)
+    await jogar(clientes, match_id)
+    respostas = await asyncio.gather(*[c.confirmar(match_id) for c in clientes])
+    assert [r.status_code for r in respostas] == [200] * 10
+
+    # fim do jogo: a tela nova lê o histórico pelo preload antigo e relata por HTTP
+    linha = (await consultar(
+        "select team1_players_json, team2_players_json from custom_matches where id = $1", match_id
+    ))[0]
+    times = [json.loads(linha["team1_players_json"]), json.loads(linha["team2_players_json"])]
+    todos = [(nome, lado) for lado, time_ in zip((100, 200), times, strict=True) for nome in time_]
+    jogo = {
+        "gameId": 2583404284, "gameCreation": int(time.time() * 1000) + 60_000,
+        "gameDuration": 1800, "gameType": "CUSTOM_GAME",
+        "teams": [{"teamId": 100, "win": "Win"}, {"teamId": 200, "win": "Fail"}],
+        "participants": [
+            {"participantId": i, "teamId": lado, "championId": i,
+             "stats": {"kills": 3, "deaths": 1, "assists": 2}}
+            for i, (_, lado) in enumerate(todos, 1)
+        ],
+        "participantIdentities": [
+            {"participantId": i,
+             "player": {"gameName": nome.split("#")[0], "tagLine": nome.split("#")[1]}}
+            for i, (nome, _) in enumerate(todos, 1)
+        ],
+    }
+    lido = app_antigo("historico", {"jogo": jogo["gameId"], "lol": {
+        "/lol-summoner/v1/current-summoner": {"summonerId": 1},
+        "/lol-match-history/v1/products/lol/current-summoner/matches": {"games": {"games": [jogo]}},
+        f"/lol-match-history/v1/games/{jogo['gameId']}": jogo,
+    }}, tmp_path)
+    assert lido["jogo"] == jogo and lido["historico"]["games"]["games"] == [jogo]
+
+    for c in clientes[:6]:
+        resposta = await c.post(f"match/{match_id}/vote", {
+            "summonerName": c.nome, "lcuGameId": jogo["gameId"],
+            "result": lido["jogo"], "automatic": True,
+        })
+        assert resposta.status_code == 200, f"{c.nome}: {resposta.text[:200]}"
+    assert (await partida_no_banco(match_id))[0] == "completed"
+
+    # e uma partida cancelada: alguém recusa a seguinte
+    await asyncio.sleep(1)
+    await entrar_na_fila(clientes)
+    outra = await partida_encontrada(clientes, anterior=match_id)
+    assert (await jogador.recusar(outra)).status_code == 200
+    assert await esperar(lambda: bool(jogador.recebidos("match_cancelled", outra)), 8)
+
+    saida = app_antigo("eventos", {"nome": jogador.nome, "eventos": jogador.crus}, tmp_path)
+
+    assert not saida["falhas"], saida["falhas"][:5]
+    canais: dict[str, set[str]] = {}
+    for entregue in saida["entregues"]:
+        canais.setdefault(entregue["tipo"], set()).update(entregue["canais"])
+    for evento, canal in CAMINHO_DO_JOGO.items():
+        assert canal in canais.get(evento, set()), (evento, canais.get(evento), sorted(canais))
+    ouvidos = set(saida["ouvidos"].values())
+    assert set(CAMINHO_DO_JOGO.values()) <= ouvidos, set(CAMINHO_DO_JOGO.values()) - ouvidos
+    fora = {tipo: c for tipo, c in canais.items() if not c - {"gateway:event"}}
+    print("eventos que o app antigo não leva à tela:", sorted(fora))

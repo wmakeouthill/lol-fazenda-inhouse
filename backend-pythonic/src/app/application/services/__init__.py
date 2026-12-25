@@ -54,12 +54,7 @@ from app.application.services.match_vote_flow_service import (
     MatchVoteFlowResult,
     MatchVoteFlowService,
 )
-from app.application.services.match_vote_service import (
-    MatchVoteService,
-    VoteResult,
-    VoteSession,
-    get_match_vote_service,
-)
+from app.application.services.match_vote_service import VoteResult
 from app.application.services.matchmaking_service import (
     MatchmakingResult,
     MatchmakingService,
@@ -129,10 +124,7 @@ __all__ = [
     "MatchVoteFlowResult",
     "MatchVoteFlowService",
     # Match Vote
-    "MatchVoteService",
     "VoteResult",
-    "VoteSession",
-    "get_match_vote_service",
     # Matchmaking
     "MatchmakingResult",
     "MatchmakingService",

@@ -19,7 +19,6 @@ from app.application.services.match_completion_service import MatchCompletionSer
 from app.application.services.match_simulation_service import MatchSimulationService
 from app.application.services.match_service import MatchService
 from app.application.services.match_vote_flow_service import MatchVoteFlowService
-from app.application.services.match_vote_service import get_match_vote_service
 from app.application.services.player_service import PlayerService
 from app.application.services.queue_service import QueueService
 from app.application.services.special_user_service import (
@@ -34,9 +33,9 @@ from app.application.services.unified_log_service import (
     get_unified_log_service,
 )
 from app.infrastructure.database.session import get_session
+from app.infrastructure.repositories.match_vote_repository_impl import SQLAlchemyMatchVoteRepository
 from app.infrastructure.external.champion_service import get_champion_service
 from app.infrastructure.external.discord_setup import discord_is_configured
-from app.infrastructure.external.lcu_service import get_lcu_service
 from app.interfaces.discord import runtime
 from app.infrastructure.repositories import (
     SQLAlchemyDiscordConfigRepository,
@@ -168,9 +167,11 @@ def get_match_simulation_service(
     )
 
 
-def get_vote_service():
-    """Retorna MatchVoteService singleton."""
-    return get_match_vote_service()
+def get_match_vote_repository(
+    session: AsyncSession = Depends(get_session),
+) -> SQLAlchemyMatchVoteRepository:
+    """Retorna o repositório de votos."""
+    return SQLAlchemyMatchVoteRepository(session)
 
 
 def get_special_user_service(
@@ -182,16 +183,15 @@ def get_special_user_service(
 
 def get_match_vote_flow_service(
     match_repo: SQLAlchemyMatchRepository = Depends(get_match_repository),
-    vote_service=Depends(get_vote_service),
+    vote_repo: SQLAlchemyMatchVoteRepository = Depends(get_match_vote_repository),
     special_user_service: SpecialUserService = Depends(get_special_user_service),
     match_completion_service: MatchCompletionService = Depends(get_match_completion_service),
 ) -> MatchVoteFlowService:
     """Retorna MatchVoteFlowService."""
     return MatchVoteFlowService(
         match_repository=match_repo,
-        vote_service=vote_service,
+        vote_repository=vote_repo,
         special_user_service=special_user_service,
-        lcu_service=get_lcu_service(),
         monitoring_service=get_game_monitoring_service(),
         completion_service=match_completion_service,
     )

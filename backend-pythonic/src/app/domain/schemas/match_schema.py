@@ -191,5 +191,7 @@ class MatchVoteCreate(BaseModel):
     lcu_game_id: int = Field(..., alias="lcuGameId", description="ID do jogo no LCU para votar")
     summoner_name: str = Field(..., alias="summonerName", description="Nome do votante")
     vote_weight: Optional[int] = Field(None, alias="voteWeight", description="Peso informado pelo cliente")
+    result: Optional[dict[str, Any]] = Field(None, description="Jogo lido do histórico do LoL")
+    automatic: bool = Field(False, description="Mandado pelo app sem ninguém clicar")
 
     model_config = {"populate_by_name": True}

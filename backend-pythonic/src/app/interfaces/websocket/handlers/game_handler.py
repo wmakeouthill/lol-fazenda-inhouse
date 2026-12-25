@@ -11,7 +11,6 @@ from datetime import datetime
 from typing import Any, TYPE_CHECKING, Callable, Awaitable, TypeVar
 
 from app.application.services.game_monitoring_service import get_game_monitoring_service
-from app.application.services.match_completion_service import MatchCompletionService
 from app.application.services.match_service import MatchService
 from app.infrastructure.database.session import AsyncSessionLocal
 from app.infrastructure.repositories.match_repository_impl import SQLAlchemyMatchRepository
@@ -75,24 +74,6 @@ class GameHandler(BaseHandler):
                 await session.rollback()
                 raise
 
-    async def _run_with_match_completion_service(
-        self,
-        action: Callable[[MatchCompletionService], Awaitable[T]],
-    ) -> T:
-        async with AsyncSessionLocal() as session:
-            service = MatchCompletionService(
-                match_repository=SQLAlchemyMatchRepository(session),
-                player_repository=SQLAlchemyPlayerRepository(session),
-                monitoring_service=self._get_monitoring_service(),
-            )
-            try:
-                result = await action(service)
-                await session.commit()
-                return result
-            except Exception:
-                await session.rollback()
-                raise
-    
     @property
     def domain(self) -> str:
         return "game"
@@ -189,46 +170,12 @@ class GameHandler(BaseHandler):
         await self._manager.leave_match(message.connection_id, match_id)
     
     async def _handle_report(self, message: IncomingMessage) -> None:
-        """Processa reporte manual de resultado."""
-        from app.interfaces.websocket.connection_manager import WebSocketMessageType
-        summoner_name = message.summoner_name
-        match_id = message.data.get("matchId")
-        winner = message.data.get("winner")  # "blue" ou "red"
-        
-        if not summoner_name:
-            await self.send_error(message.connection_id, "Nome de invocador não informado")
-            return
-        
-        if not match_id:
-            await self.send_error(message.connection_id, MATCH_ID_REQUIRED_MESSAGE)
-            return
-        
-        if winner not in ("blue", "red"):
-            await self.send_error(message.connection_id, "Vencedor inválido (use 'blue' ou 'red')")
-            return
-        
-        match = await self._run_with_match_completion_service(
-            lambda service: service.complete_match(
-                int(match_id),
-                winner,
-                reported_by=summoner_name,
-                source="websocket.game_report",
-            )
-        )
-
-        logger.info(f"[WS] {summoner_name} reportou vencedor '{winner}' para match {match_id}")
-
-        await self.send_to_connection(
+        """Recusado: encerrava a partida com um jogador só (E351)."""
+        await self.send_error(
             message.connection_id,
-            WebSocketMessageType.MATCH_UPDATED,
-            {
-                "matchId": match_id,
-                "reportedBy": summoner_name,
-                "reportedWinner": winner,
-                "status": match.match.status,
-            },
+            "A partida encerra pelo resultado lido no LoL ou pela votação no histórico.",
         )
-    
+
     # === Métodos públicos para outros serviços ===
     
     async def notify_game_loading(

@@ -9,6 +9,8 @@ from datetime import datetime, timezone
 import logging
 from typing import Any, Optional
 
+from app.application.services.game_monitoring_service import get_game_monitoring_service
+from app.application.services.match_completion_service import MatchCompletionService
 from app.domain.entities.match import Match
 from app.domain.enums.match_status import MatchStatus
 from app.domain.enums.player_state import PlayerState
@@ -150,39 +152,14 @@ class MatchService:
             MatchNotFoundError: Partida não encontrada
             InvalidMatchStatusError: Status não permite transição
         """
-        match = await self._match_repo.get_by_id(match_id)
-        
-        if not match:
-            raise MatchNotFoundError(match_id)
-        
-        if match.match_status != MatchStatus.IN_PROGRESS:
-            raise InvalidMatchStatusError(
-                match_id,
-                str(match.status),
-                MatchStatus.IN_PROGRESS.value,
-            )
-        
-        # Define vencedor
-        match.winner_team = winner_team
-        match.match_status = MatchStatus.COMPLETED
-        match.completed_at = datetime.now(timezone.utc)
-
-        updated = await self._match_repo.update(match)
-
-        # Atualiza estatísticas dos jogadores
-        await self._update_player_stats(match, winner_team)
-
-        # Libera jogadores
-        await self._update_players_state(match, PlayerState.IDLE)
-
-        # Publica evento para que o Discord bridge limpe os canais temporários
-        await event_bus.publish("game.ended", {
-            "match_id": match_id,
-            "matchId": match_id,
-            "winner": winner_team,
-        })
-
-        return self._to_response(updated)
+        # a mesma conclusão de sempre: trava, LP, MMR e aviso depois de gravar (E395)
+        completion = MatchCompletionService(
+            self._match_repo,
+            self._player_repo,
+            monitoring_service=get_game_monitoring_service(),
+        )
+        result = await completion.complete_match(match_id, winner_team, source="admin.force_end")
+        return self._to_response(result.match)
     
     async def cancel(
         self,
@@ -365,37 +342,6 @@ class MatchService:
         all_players = match.all_players
         await self._player_repo.bulk_update_state(all_players, new_state)
     
-    async def _update_player_stats(
-        self,
-        match: Match,
-        winner_team: int,
-    ) -> None:
-        """Atualiza estatísticas dos jogadores após partida."""
-        team1_players = match.team1_players
-        team2_players = match.team2_players
-
-        # Define vencedores e perdedores
-        if winner_team == 1:
-            winners = team1_players
-            losers = team2_players
-        else:
-            winners = team2_players
-            losers = team1_players
-        
-        # Adiciona vitórias
-        for name in winners:
-            player = await self._player_repo.get_by_summoner_name(name)
-            if player:
-                player.add_win()
-                await self._player_repo.update(player)
-        
-        # Adiciona derrotas
-        for name in losers:
-            player = await self._player_repo.get_by_summoner_name(name)
-            if player:
-                player.add_loss()
-                await self._player_repo.update(player)
-
     async def _cleanup_runtime_state(
         self,
         match_id: int,

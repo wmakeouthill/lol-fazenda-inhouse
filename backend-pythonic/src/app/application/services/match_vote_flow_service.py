@@ -12,21 +12,31 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from collections.abc import Sequence
 from typing import Any, Optional
 import logging
 
 from app.domain.names import normalize_identity
 from app.application.services.game_monitoring_service import GameMonitoringService
 from app.application.services.match_completion_service import MatchCompletionService
-from app.application.services.match_vote_service import MatchVoteService, VoteResult
+from app.application.services.match_vote_service import (
+    GameReport,
+    VoteResult,
+    decide,
+    player_key,
+    read_game,
+    tally,
+    waiting_reason,
+)
 from app.application.services.session_ownership_service import is_custom_session_owner
 from app.application.services.special_user_service import SpecialUserService
 from app.domain.entities.match import Match
-from app.domain.exceptions import LcuConnectionError, MatchNotFoundError, PlayerNotInMatchError, ValidationError
+from app.domain.entities.match_vote import MatchVote
+from app.domain.enums import MatchStatus
+from app.domain.exceptions import MatchNotFoundError, PlayerNotInMatchError, ValidationError
 from app.domain.repositories.match_repository import MatchRepository
-from app.domain.schemas.unified_match_data_mapper import UnifiedMatchDataMapper
+from app.domain.repositories.match_vote_repository import MatchVoteRepository
 from app.infrastructure.cache.concurrency import event_bus
-from app.infrastructure.external.lcu_service import LcuService, get_lcu_service
 
 logger = logging.getLogger(__name__)
 
@@ -63,17 +73,15 @@ class MatchVoteFlowService:
     def __init__(
         self,
         match_repository: MatchRepository,
-        vote_service: MatchVoteService,
+        vote_repository: MatchVoteRepository,
         special_user_service: SpecialUserService,
         *,
-        lcu_service: Optional[LcuService] = None,
+        completion_service: MatchCompletionService,
         monitoring_service: Optional[GameMonitoringService] = None,
-        completion_service: Optional[MatchCompletionService] = None,
     ) -> None:
         self._match_repository = match_repository
-        self._vote_service = vote_service
+        self._vote_repository = vote_repository
         self._special_user_service = special_user_service
-        self._lcu_service = lcu_service or get_lcu_service()
         self._monitoring_service = monitoring_service
         self._completion_service = completion_service
 
@@ -83,9 +91,13 @@ class MatchVoteFlowService:
         summoner_name: str,
         lcu_game_id: int,
         custom_session_id: Optional[str] = None,
+        *,
+        game: Optional[dict[str, Any]] = None,
+        automatic: bool = False,
     ) -> MatchVoteFlowResult:
-        """Processa voto e tenta vincular automaticamente quando houver consenso."""
-        match = await self._match_repository.get_by_id(match_id)
+        """Grava o voto e conclui a partida quando houver consenso."""
+        # linha travada: voto, conclusão e cancelamento entram um de cada vez
+        match = await self._match_repository.get_by_id_for_update(match_id)
         if not match:
             raise MatchNotFoundError(match_id)
 
@@ -108,37 +120,37 @@ class MatchVoteFlowService:
             )
             raise PlayerNotInMatchError(summoner_name, match_id)
 
-        if await self._vote_service.get_session(match_id) is None:
-            await self._vote_service.create_session(match_id, match.all_players)
+        finished = match.match_status == MatchStatus.COMPLETED
+        if finished and match.riot_game_id != str(lcu_game_id):
+            raise ValidationError(f"Partida {match_id} já foi encerrada")
+        if not finished and match.match_status != MatchStatus.IN_PROGRESS:
+            raise ValidationError(f"Partida {match_id} não está em andamento")
 
-        vote_weight = await self._special_user_service.get_vote_weight(voter_name)
-        vote_result = await self._vote_service.vote(
-            match_id,
-            voter_name,
-            lcu_game_id,
-            vote_weight=vote_weight,
+        # partida simulada ou monitorada: o servidor já tem o jogo, que pode ser anterior a ela
+        server_data = bool(match.lcu_match_data) and not finished
+        report = None
+        if game is not None and not finished:
+            if not (server_data and match.riot_game_id == str(lcu_game_id)):
+                report = read_game(match, lcu_game_id, game)
+        # relato automático vale sempre 1, também para administrador
+        vote_weight = (
+            1 if automatic else await self._special_user_service.get_vote_weight(voter_name)
         )
+        # com o jogo já no servidor, nada de encerrar sem alguém escolher
+        if not finished and not (server_data and automatic):
+            await self._store_vote(match, voter_name, lcu_game_id, vote_weight, report, automatic)
+        votes = await self._vote_repository.get_by_match_id(match_id)
+        vote_result = tally(match, votes, voter_name, lcu_game_id, vote_weight)
 
-        link_result = MatchLinkResult(linked=False, lcu_game_id=lcu_game_id)
-        should_link = False
-        if vote_result.has_consensus and vote_result.winning_game_id is not None:
-            link_result = await self._link_match(
-                match,
-                vote_result.winning_game_id,
-                linked_by=voter_name,
-            )
+        link_result = MatchLinkResult(linked=finished, lcu_game_id=lcu_game_id)
+        should_link = finished
+        if not finished:
+            link_result = self._link_match(match, votes, vote_result)
             should_link = link_result.linked and link_result.actual_winner is not None
+            if should_link:
+                should_link = await self._complete(match, link_result, linked_by=voter_name)
 
-            if should_link and self._completion_service is not None:
-                completion_result = await self._completion_service.complete_match(
-                    match_id=match.id or match_id,
-                    winner=link_result.actual_winner,
-                    reported_by=voter_name,
-                    source="match_vote_consensus",
-                    lcu_match_data=link_result.lcu_match_data,
-                    lcu_game_id=link_result.lcu_game_id,
-                )
-                should_link = completion_result.completed
+        await self._match_repository.commit()  # aviso só sai do que já está gravado
 
         event_payload = self._build_vote_event_payload(
             match=match,
@@ -173,222 +185,121 @@ class MatchVoteFlowService:
             link_reason=link_result.reason,
         )
 
-    async def _link_match(
+    async def _store_vote(
         self,
         match: Match,
+        voter_name: str,
         lcu_game_id: int,
-        *,
-        linked_by: str,
-    ) -> MatchLinkResult:
-        if match.riot_game_id == str(lcu_game_id) and match.lcu_match_data:
-            actual_winner, winner = self._extract_winner(match.lcu_match_data)
-            # Fallback para actual_winner já persistido (ex: partida simulada)
-            if actual_winner is None and match.actual_winner in (1, 2):
-                actual_winner = match.actual_winner
-                winner = "blue" if actual_winner == 1 else "red"
-            return MatchLinkResult(
-                linked=True,
-                lcu_game_id=lcu_game_id,
-                winner=winner,
-                actual_winner=actual_winner,
-                lcu_match_data=match.lcu_match_data,
-            )
+        weight: int,
+        report: Optional[GameReport],
+        automatic: bool,
+    ) -> None:
+        """Um voto por jogador e partida: votar de novo troca."""
+        match_id = match.id or 0
+        key = player_key(match, voter_name)
+        vote = await self._vote_repository.get_by_match_and_player(match_id, key)
+        previous = (vote.result or {}) if vote else {}
+        manual_before = vote is not None and not previous.get("automatic", False)
+        same_game = vote is not None and vote.lcu_game_id == lcu_game_id
 
-        if match.riot_game_id and match.riot_game_id != str(lcu_game_id):
+        if automatic and manual_before:
+            if not same_game:
+                return  # o que a pessoa escolheu à mão fica
+            automatic, weight = False, vote.weight
+
+        stored: dict[str, Any] = {"automatic": automatic}
+        winner_team = None
+        if report is not None:
+            stored["game"] = report.game
+            winner_team = report.winner_team
+            stored["closes"] = winner_team is not None and (
+                not automatic or (report.complete and not report.remake)
+            )
+        elif same_game and previous.get("game"):
+            stored["game"] = previous["game"]
+            winner_team = vote.winner_team
+            stored["closes"] = winner_team is not None
+
+        if vote is None:
+            vote = MatchVote(match_id=match_id, player_id=key, lcu_game_id=lcu_game_id)
+        vote.lcu_game_id = lcu_game_id
+        vote.weight = weight
+        vote.winner_team = winner_team
+        vote.result = stored
+        if vote.id is None:
+            await self._vote_repository.add(vote)
+        else:
+            await self._vote_repository.update(vote)
+
+    def _link_match(
+        self,
+        match: Match,
+        votes: Sequence[MatchVote],
+        vote_result: VoteResult,
+    ) -> MatchLinkResult:
+        """Qual jogo encerra a partida: pelos relatos dos apps ou pelo que o servidor já tem."""
+        decision = decide(match, votes)
+        if decision is not None:
+            game_id, actual_winner, lcu_match_data = decision
+        else:
+            game_id = vote_result.winning_game_id
+            if game_id is None:
+                return MatchLinkResult(linked=False, lcu_game_id=vote_result.lcu_game_id)
+            # dados que o próprio servidor gravou (partida simulada ou monitorada)
+            if match.riot_game_id != str(game_id) or not match.lcu_match_data:
+                return MatchLinkResult(
+                    linked=False,
+                    lcu_game_id=game_id,
+                    reason=waiting_reason(match, votes, game_id),
+                )
+            lcu_match_data = match.lcu_match_data
+            actual_winner = self._extract_winner(lcu_match_data)
+            if actual_winner is None:
+                actual_winner = match.actual_winner
+
+        if match.riot_game_id and match.riot_game_id != str(game_id):
             raise ValidationError(
                 f"Partida {match.id} ja esta vinculada ao jogo {match.riot_game_id}"
             )
-
-        try:
-            lcu_match_data = await self._lcu_service.get_game_details(lcu_game_id)
-        except LcuConnectionError as exc:
-            logger.warning(
-                "[MatchVoteFlow] falha ao obter game details do LCU match=%s game=%s error=%s",
-                match.id,
-                lcu_game_id,
-                exc,
-            )
-            return MatchLinkResult(
-                linked=False,
-                lcu_game_id=lcu_game_id,
-                reason=str(exc),
-            )
-
-        if not lcu_match_data:
-            return MatchLinkResult(
-                linked=False,
-                lcu_game_id=lcu_game_id,
-                reason="LCU match data indisponivel",
-            )
-
-        actual_winner, winner = self._extract_winner(lcu_match_data)
-        self._apply_lcu_link(match, lcu_game_id, lcu_match_data, actual_winner, winner, linked_by)
-        await self._match_repository.update(match)
-
-        if self._monitoring_service is not None:
-            try:
-                await self._monitoring_service.link_lcu_game(match.id or 0, lcu_game_id)
-            except Exception:
-                logger.debug(
-                    "[MatchVoteFlow] nao foi possivel atualizar game monitoring match=%s game=%s",
-                    match.id,
-                    lcu_game_id,
-                    exc_info=True,
-                )
-
         return MatchLinkResult(
             linked=True,
-            lcu_game_id=lcu_game_id,
-            winner=winner,
+            lcu_game_id=game_id,
+            winner={1: "blue", 2: "red"}.get(actual_winner),
             actual_winner=actual_winner,
             lcu_match_data=lcu_match_data,
         )
 
-    def _apply_lcu_link(
-        self,
-        match: Match,
-        lcu_game_id: int,
-        lcu_match_data: dict[str, Any],
-        actual_winner: Optional[int],
-        winner: Optional[str],
-        linked_by: str,
-    ) -> None:
-        match.riot_game_id = str(lcu_game_id)
-        match.lcu_match_data = lcu_match_data
+    async def _complete(self, match: Match, link: MatchLinkResult, *, linked_by: str) -> bool:
         match.detected_by_lcu = True
         match.linked_results = {
             "linkedAt": _utcnow().isoformat(),
             "linkedBy": linked_by,
-            "lcuGameId": lcu_game_id,
-            "winner": winner,
+            "lcuGameId": link.lcu_game_id,
+            "winner": link.winner,
         }
+        match.actual_winner = link.actual_winner
+        await self._match_repository.update(match)
 
-        if actual_winner is not None:
-            match.actual_winner = actual_winner
+        if self._monitoring_service is not None:
+            try:
+                await self._monitoring_service.link_lcu_game(match.id or 0, link.lcu_game_id)
+            except Exception:
+                logger.debug(
+                    "[MatchVoteFlow] nao foi possivel atualizar game monitoring match=%s game=%s",
+                    match.id,
+                    link.lcu_game_id,
+                    exc_info=True,
+                )
 
-        game_duration = lcu_match_data.get("gameDuration")
-        if isinstance(game_duration, int) and game_duration > 0:
-            match.duration = game_duration
-
-        game_mode = lcu_match_data.get("gameMode")
-        if isinstance(game_mode, str) and game_mode.strip():
-            match.game_mode = game_mode
-
-        match.pick_ban_data = self._merge_pick_ban_data(match.pick_ban_data, lcu_match_data, winner)
-        match.participants_data = self._merge_participants_data(
-            match.participants_data,
-            match.pick_ban_data,
+        result = await self._completion_service.complete_match(
+            match_id=match.id or 0,
+            winner=link.actual_winner,
+            reported_by=linked_by,
+            source="match_vote_consensus",
+            lcu_match_data=link.lcu_match_data,
+            lcu_game_id=link.lcu_game_id,
         )
-
-    def _merge_pick_ban_data(
-        self,
-        pick_ban_data: Optional[dict[str, Any]],
-        lcu_match_data: dict[str, Any],
-        winner: Optional[str],
-    ) -> dict[str, Any]:
-        updated_pick_ban_data = dict(pick_ban_data or {})
-
-        if "gameId" in lcu_match_data:
-            updated_pick_ban_data["lcuGameId"] = lcu_match_data["gameId"]
-        if "gameCreation" in lcu_match_data:
-            updated_pick_ban_data["gameCreation"] = lcu_match_data["gameCreation"]
-        if "gameDuration" in lcu_match_data:
-            updated_pick_ban_data["gameDuration"] = lcu_match_data["gameDuration"]
-
-        updated_pick_ban_data["riotGameId"] = str(lcu_match_data.get("gameId", ""))
-        updated_pick_ban_data["lcuMatchData"] = lcu_match_data
-
-        participants = lcu_match_data.get("participants", [])
-        if participants and "teams" in updated_pick_ban_data:
-            UnifiedMatchDataMapper._merge_participant_stats(updated_pick_ban_data, participants)
-            UnifiedMatchDataMapper._add_legacy_team_arrays(updated_pick_ban_data)
-
-        if winner:
-            updated_pick_ban_data["winningTeam"] = winner
-
-        return updated_pick_ban_data
-
-    def _merge_participants_data(
-        self,
-        participants_data: Optional[list[dict[str, Any]]],
-        pick_ban_data: Optional[dict[str, Any]],
-    ) -> Optional[list[dict[str, Any]]]:
-        if not participants_data:
-            return participants_data
-
-        player_stats = self._index_pick_ban_players(pick_ban_data)
-        if not player_stats:
-            return participants_data
-
-        merged: list[dict[str, Any]] = []
-        for participant in participants_data:
-            name = participant.get("summonerName")
-            stats = player_stats.get(normalize_identity(str(name))) if name else None
-            if not stats:
-                merged.append(participant)
-                continue
-
-            enriched = dict(participant)
-            enriched.update(stats)
-            merged.append(enriched)
-
-        return merged
-
-    def _index_pick_ban_players(
-        self,
-        pick_ban_data: Optional[dict[str, Any]],
-    ) -> dict[str, dict[str, Any]]:
-        if not pick_ban_data:
-            return {}
-
-        teams = pick_ban_data.get("teams", {})
-        indexed: dict[str, dict[str, Any]] = {}
-        for side in ("blue", "red"):
-            players = teams.get(side, {}).get("players", [])
-            for player in players:
-                name = player.get("summonerName")
-                if not name:
-                    continue
-                indexed[normalize_identity(str(name))] = {
-                    key: value
-                    for key, value in player.items()
-                    if key in {
-                        "championId",
-                        "championName",
-                        "kills",
-                        "deaths",
-                        "assists",
-                        "doubleKills",
-                        "tripleKills",
-                        "quadraKills",
-                        "pentaKills",
-                        "totalDamageDealt",
-                        "totalDamageDealtToChampions",
-                        "totalDamageTaken",
-                        "goldEarned",
-                        "totalMinionsKilled",
-                        "neutralMinionsKilled",
-                        "cs",
-                        "visionScore",
-                        "champLevel",
-                        "championLevel",
-                        "wardsPlaced",
-                        "wardsKilled",
-                        "firstBloodKill",
-                        "spell1Id",
-                        "spell2Id",
-                        "items",
-                        "item0",
-                        "item1",
-                        "item2",
-                        "item3",
-                        "item4",
-                        "item5",
-                        "item6",
-                        "endGameStats",
-                    }
-                }
-        return indexed
+        return result.completed
 
     def _build_vote_event_payload(
         self,
@@ -461,28 +372,23 @@ class MatchVoteFlowService:
         return None
 
     @staticmethod
-    def _extract_winner(lcu_match_data: dict[str, Any]) -> tuple[Optional[int], Optional[str]]:
-        for team in lcu_match_data.get("teams", []):
-            if team.get("win") == "Win" or bool(team.get("isWinner")):
-                team_id = team.get("teamId")
-                return MatchVoteFlowService._normalize_team_id(team_id)
-
+    def _extract_winner(lcu_match_data: dict[str, Any]) -> Optional[int]:
+        winners = [
+            team.get("teamId")
+            for team in lcu_match_data.get("teams", [])
+            if team.get("win") == "Win" or bool(team.get("isWinner"))
+        ]
         for participant in lcu_match_data.get("participants", []):
             stats = participant.get("stats") if isinstance(participant.get("stats"), dict) else {}
-            # Checar tanto no participante quanto nos stats (formatos variam por versão do LCU)
+            # o formato varia por versão do LCU
             if bool(participant.get("win")) or bool(stats.get("win")):
-                team_id = participant.get("teamId")
-                return MatchVoteFlowService._normalize_team_id(team_id)
-
-        return None, None
-
-    @staticmethod
-    def _normalize_team_id(team_id: Any) -> tuple[Optional[int], Optional[str]]:
-        if team_id in (100, 1, "100", "1"):
-            return 1, "blue"
-        if team_id in (200, 2, "200", "2"):
-            return 2, "red"
-        return None, None
+                winners.append(participant.get("teamId"))
+        for team_id in winners:
+            if team_id in (100, 1, "100", "1"):
+                return 1
+            if team_id in (200, 2, "200", "2"):
+                return 2
+        return None
 
     @staticmethod
     def _serialize_vote_counts(distribution: dict[int, float]) -> dict[str, int | float]:

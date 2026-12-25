@@ -49,6 +49,7 @@ class Cliente:
         self.base = f"http://127.0.0.1:{porta_http}/api"
         self.alvo_grpc = f"127.0.0.1:{porta_grpc}"
         self.eventos: list[tuple[str, dict[str, Any]]] = []
+        self.crus: list[dict[str, str]] = []  # como o app recebe, para o E367
         self._canal: grpc.aio.Channel | None = None
         self._leitura: asyncio.Task | None = None
         self.canal_encerrado: grpc.StatusCode | None = None  # o servidor fechou o canal
@@ -81,6 +82,9 @@ class Cliente:
         )
         try:
             async for evento in stub.OpenEventStream(pedido, metadata=self._metadados):
+                self.crus.append(
+                    {"event_type": evento.event_type, "payload_json": evento.payload_json}
+                )
                 tipo = evento.event_type.lower().replace(".", "_")
                 self.eventos.append((tipo, json.loads(evento.payload_json or "{}")))
         except grpc.aio.AioRpcError as erro:

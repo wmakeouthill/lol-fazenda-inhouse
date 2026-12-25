@@ -7,20 +7,14 @@ from app.infrastructure.cache.concurrency import event_bus
 from app.infrastructure.database.session import AsyncSessionLocal
 from app.infrastructure.repositories.match_repository_impl import SQLAlchemyMatchRepository
 from app.infrastructure.repositories.player_repository_impl import SQLAlchemyPlayerRepository
-from app.application.services.match_completion_service import MatchCompletionService
 from app.application.services.match_service import MatchService
-from app.application.services.match_vote_flow_service import MatchVoteFlowService
 from app.application.services.match_acceptance_service import get_match_acceptance_service, AcceptanceResult
-from app.application.services.match_vote_service import get_match_vote_service
 from app.application.services.session_ownership_service import is_custom_session_owner
-from app.application.services.special_user_service import SpecialUserService
-from app.application.services.game_monitoring_service import get_game_monitoring_service
 from app.domain.exceptions import (
     MatchNotFoundError,
     PlayerNotInMatchError,
     AcceptanceExpiredError,
-    AcceptanceAlreadyProcessedError,
-    ValidationError
+    AcceptanceAlreadyProcessedError
 )
 from app.interfaces.grpc.generated.lol_fazenda.gateway.v1 import match_pb2
 from app.interfaces.grpc.generated.lol_fazenda.gateway.v1 import match_pb2_grpc
@@ -161,75 +155,7 @@ class MatchServicer(match_pb2_grpc.MatchServiceServicer):
                 return match_pb2.CancelMatchResponse(success=False)
 
     async def VoteGameId(self, request, context):
-        """Vota para vincular um Game ID do LCU à partida."""
-        match_id = request.match_id
-        summoner_name = request.summoner_name
-        game_id = request.game_id
-        custom_session_id = get_custom_session_id(context)
-        if not custom_session_id:
-            context.set_code(grpc.StatusCode.INVALID_ARGUMENT)
-            context.set_details("Reabra o aplicativo: a sessão dele não foi enviada.")
-            return match_pb2.VoteGameIdResponse(success=False)
-        
-        try:
-            async with AsyncSessionLocal() as session:
-                match_repository = SQLAlchemyMatchRepository(session)
-                match = await match_repository.get_by_id(match_id)
-                if not match:
-                    raise MatchNotFoundError(match_id)
-                if not is_custom_session_owner(match, summoner_name, custom_session_id):
-                    raise PlayerNotInMatchError(summoner_name, match_id)
-
-                flow_service = MatchVoteFlowService(
-                    match_repository=match_repository,
-                    vote_service=get_match_vote_service(),
-                    special_user_service=SpecialUserService(session),
-                    monitoring_service=get_game_monitoring_service(),
-                    completion_service=MatchCompletionService(
-                        match_repository=SQLAlchemyMatchRepository(session),
-                        player_repository=SQLAlchemyPlayerRepository(session),
-                        monitoring_service=get_game_monitoring_service(),
-                    ),
-                )
-                flow_result = await flow_service.submit_vote(
-                    match_id=match_id,
-                    summoner_name=summoner_name,
-                    lcu_game_id=game_id,
-                    custom_session_id=custom_session_id,
-                )
-                await session.commit()
-
-            vote_result = flow_result.vote_result
-            return match_pb2.VoteGameIdResponse(
-                success=vote_result.success,
-                current_votes=int(vote_result.current_weighted_votes),
-                required_votes=vote_result.required_votes,
-                has_consensus=flow_result.should_link,
-            )
-
-            service = get_match_vote_service()
-            result: VoteResult = await service.vote(match_id, summoner_name, game_id)
-            
-            return match_pb2.VoteGameIdResponse(
-                success=result.success,
-                current_votes=result.current_votes,
-                required_votes=int(result.total_players * 0.6), # Estimativa, idealmente viria do result/session
-                has_consensus=result.has_consensus
-            )
-
-        except MatchNotFoundError:
-            context.set_code(grpc.StatusCode.NOT_FOUND)
-            context.set_details(f"Sessão de votação para partida {match_id} não encontrada")
-            return match_pb2.VoteGameIdResponse(success=False)
-        except PlayerNotInMatchError:
-             context.set_code(grpc.StatusCode.PERMISSION_DENIED)
-             context.set_details(f"Invocador {summoner_name} não pode votar nesta partida")
-             return match_pb2.VoteGameIdResponse(success=False)
-        except ValidationError as e:
-             context.set_code(grpc.StatusCode.FAILED_PRECONDITION)
-             context.set_details(str(e))
-             return match_pb2.VoteGameIdResponse(success=False)
-        except Exception as e:
-            logger.error(f"Erro ao votar: {e}", exc_info=True)
-            fail(context, e)
-            return match_pb2.VoteGameIdResponse(success=False)
+        """Recusado: `game_id` é int32 e o número do jogo do BR não cabe. O voto é por HTTP."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details("Atualize a tela do aplicativo: o voto agora vai pelo servidor web.")
+        return match_pb2.VoteGameIdResponse(success=False)

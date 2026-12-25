@@ -685,7 +685,6 @@ class DraftService:
         match_id: int,
         summoner_name: str,
         champion_id: int,
-        champion_name: Optional[str] = None,
         custom_session_id: Optional[str] = None,
     ) -> dict[str, Any]:
         """
@@ -695,7 +694,6 @@ class DraftService:
             match_id: ID da partida
             summoner_name: Nome do jogador
             champion_id: Novo campeão escolhido
-            champion_name: Nome do campeão (opcional)
             
         Returns:
             pick_ban_data atualizado
@@ -749,11 +747,8 @@ class DraftService:
                 ):
                     raise ChampionNotAvailableError(champion_id)
 
-                # Busca nome do campeão se não fornecido
-                if not champion_name:
-                    champion_service = get_champion_service()
-                    champion = await champion_service.get_by_id(champion_id)
-                    champion_name = champion.name if champion else f"Champion_{champion_id}"
+                champion = await get_champion_service().get_by_id(champion_id)
+                champion_name = champion.name if champion else f"Champion_{champion_id}"
 
                 UnifiedMatchDataMapper.replace_champion(
                     pick_ban_data, player_action, champion_id, champion_name
