@@ -55,3 +55,9 @@ def test_special_vote_with_weight_six_wins_consensus() -> None:
     assert result.required_votes == 6
     assert result.has_consensus is True
     assert result.winning_game_id == 333
+
+
+def test_e463_peso_antigo_acima_de_seis_conta_seis() -> None:
+    result = tally(_match(4), [_vote(1, 444, 10)], PLAYERS[0], 444, 6)
+
+    assert result.current_weighted_votes == 6

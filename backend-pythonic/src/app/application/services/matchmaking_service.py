@@ -275,7 +275,9 @@ class MatchmakingService:
     def _build_mmr_map(self, players: list[Player]) -> dict[str, int]:
         # MMR de agora, não o copiado ao entrar na fila: o elo pode ter chegado depois (E230)
         return {
-            normalize_identity(player.summoner_name): int(player.custom_mmr or player.current_mmr or 0)
+            normalize_identity(player.summoner_name): int(
+                player.custom_mmr if player.custom_mmr is not None else player.current_mmr or 0
+            )
             for player in players
         }
 

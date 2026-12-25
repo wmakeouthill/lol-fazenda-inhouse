@@ -69,7 +69,7 @@
     @if (inGamePhase) {
     <div class="view-container game-view">
       <app-game-in-progress [gameData]="gameData" [currentPlayer]="currentPlayer"
-        (onGameComplete)="onGameComplete($event)" (onGameCancel)="onGameCancel()">
+        (onGameComplete)="onGameComplete($event)">
       </app-game-in-progress>
     </div>
     }

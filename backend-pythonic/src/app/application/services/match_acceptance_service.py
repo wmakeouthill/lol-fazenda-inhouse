@@ -670,7 +670,7 @@ class MatchAcceptanceService:
             )
             custom_mmr = (
                 int(player.custom_mmr)
-                if player and player.custom_mmr
+                if player and player.custom_mmr is not None
                 else self._coerce_int(
                     entry.get("mmr") or entry.get("customMmr") or entry.get("custom_mmr"),
                     1000,

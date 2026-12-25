@@ -1043,7 +1043,7 @@ export class DraftConfirmationModalComponent implements OnInit, OnDestroy {
         this.confirmationMessage.set(message ||
           (allConfirmed
             ? 'Todos confirmaram! Iniciando partida...'
-            : `Confirmado! Aguardando ${totalPlayers - confirmedCount} jogadores...`));
+            : `Confirmado! Aguardando ${totalPlayers - confirmedCount} ${totalPlayers - confirmedCount === 1 ? 'jogador' : 'jogadores'}...`));
 
         console.log(`📊 [confirmFinalDraft] Confirmações: ${confirmedCount}/${totalPlayers}`);
 

@@ -71,6 +71,12 @@ def game_votes(votes: Sequence[MatchVote]) -> list[MatchVote]:
     return [vote for vote in votes if vote.lcu_game_id is not None]
 
 
+def voted_players(match: Match, votes: Sequence[MatchVote]) -> list[str]:
+    """Quem já relatou um jogo do LoL (voto à mão não conta)."""
+    names = {player_key(match, name): name for name in match.all_players}
+    return [names[vote.player_id] for vote in game_votes(votes) if vote.player_id in names]
+
+
 def decision_board(match: Match, votes: Sequence[MatchVote]) -> dict[str, Any]:
     """O placar das escolhas à mão, no formato que a tela lê."""
     names = {player_key(match, name): name for name in match.all_players}
@@ -87,12 +93,36 @@ def decision_board(match: Match, votes: Sequence[MatchVote]) -> dict[str, Any]:
     return board
 
 
+def _capped(vote: MatchVote) -> int:
+    """E463: linha gravada com peso acima de 6 conta 6."""
+    return min(vote.weight or 1, VOTES_TO_CLOSE)
+
+
 def distribution(votes: Sequence[MatchVote]) -> dict[int, float]:
     """Soma dos pesos por jogo."""
     totals: dict[int, float] = {}
     for vote in game_votes(votes):
-        totals[vote.lcu_game_id] = totals.get(vote.lcu_game_id, 0) + (vote.weight or 1)
+        totals[vote.lcu_game_id] = totals.get(vote.lcu_game_id, 0) + _capped(vote)
     return totals
+
+
+def _leader(totals: dict[int, float], needed: int) -> Optional[int]:
+    """O jogo mais votado, se já tem os votos necessários."""
+    ahead = max(totals, key=totals.__getitem__, default=None)
+    return ahead if ahead is not None and totals[ahead] >= needed else None
+
+
+def server_has_game(match: Match, game_id: int) -> bool:
+    """O próprio servidor gravou os dados do jogo (partida simulada ou monitorada)."""
+    return match.riot_game_id == str(game_id) and bool(match.lcu_match_data)
+
+
+def stalled_game(match: Match, votes: Sequence[MatchVote]) -> Optional[int]:
+    """E465: o jogo com votos de sobra que não encerra a partida, ou None."""
+    if decide(match, votes) is not None:
+        return None
+    game_id = _leader(distribution(votes), required_votes(match))
+    return None if game_id is None or server_has_game(match, game_id) else game_id
 
 
 def tally(
@@ -105,9 +135,7 @@ def tally(
     votes = game_votes(votes)
     totals = distribution(votes)
     needed = required_votes(match)
-    ahead = max(totals, key=totals.__getitem__, default=None)
-    winning = ahead if ahead is not None and totals[ahead] >= needed else None
-    names = {player_key(match, name): name for name in match.all_players}
+    winning = _leader(totals, needed)
     return VoteResult(
         success=True,
         match_id=match.id or 0,
@@ -121,7 +149,7 @@ def tally(
         required_votes=needed,
         winning_game_id=winning,
         vote_distribution=totals,
-        voted_players=[names[vote.player_id] for vote in votes if vote.player_id in names],
+        voted_players=voted_players(match, votes),
     )
 
 
@@ -244,8 +272,8 @@ def decide(match: Match, votes: Sequence[MatchVote]) -> Optional[tuple[int, int,
             if report.get("closes"):
                 key = _fingerprint(vote.winner_team, report["game"])
                 groups.setdefault(key, []).append(vote)
-            elif not report.get("game") and (vote.weight or 1) > 1:
-                backing += vote.weight
+            elif not report.get("game") and _capped(vote) > 1:
+                backing += _capped(vote)
         if not groups:
             continue
         best = max(groups.values(), key=_weight)
@@ -258,7 +286,7 @@ def decide(match: Match, votes: Sequence[MatchVote]) -> Optional[tuple[int, int,
 
 
 def _weight(votes: Sequence[MatchVote]) -> int:
-    return sum(vote.weight or 1 for vote in votes)
+    return sum(_capped(vote) for vote in votes)
 
 
 def _fingerprint(winner_team: Optional[int], game: dict[str, Any]) -> str:

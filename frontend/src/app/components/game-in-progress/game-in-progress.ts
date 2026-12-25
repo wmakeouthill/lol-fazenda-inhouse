@@ -1,10 +1,10 @@
 import { fullName, sameName, nameKey } from '../../utils/names';
 import { Component, inject, input, output, OnInit, OnDestroy, OnChanges, SimpleChanges, ChangeDetectionStrategy, ChangeDetectorRef, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
-import { ApiService } from '../../services/api';
+import { ApiService, ADMIN_UNKNOWN } from '../../services/api';
 import { championFromActions, ChampionService } from '../../services/champion.service';
 import { interval, timer, from, Subscription, Observable, of, firstValueFrom, EMPTY, Subject } from 'rxjs';
-import { shareReplay, exhaustMap, catchError, takeUntil } from 'rxjs/operators';
+import { shareReplay, exhaustMap, catchError, takeUntil, retry } from 'rxjs/operators';
 import { reportFinishedGame } from '../../services/game-report';
 import { historyProblem, NO_CUSTOM_GAME, recentCustomGames } from '../../services/lol-history';
 import { ProfileIconService } from '../../services/profile-icon.service';
@@ -85,7 +85,6 @@ export class GameInProgressComponent implements OnInit, OnDestroy, OnChanges {
 
   // ✅ SIGNALS: Converter @Output → output<T>()
   onGameComplete = output<GameResult>();
-  onGameCancel = output<void>();
 
   // ✅ SIGNALS: Game state convertido para signal()
   gameStatus = signal<'waiting' | 'in-progress' | 'ended'>('waiting');
@@ -116,6 +115,12 @@ export class GameInProgressComponent implements OnInit, OnDestroy, OnChanges {
   ];
   private readonly decisionVotes = signal<{ matchId: number; block: DecisionVotes } | null>(null);
   readonly voting = signal(false);
+  /** Partida para a qual o servidor não deu placar: os botões voltam sem número (E477, E479). */
+  private readonly boardless = signal<number | null>(null);
+  /** Partida cujos relatos o servidor já disse: sem isso, zero não se afirma (E483). */
+  private readonly heard = signal<number | null>(null);
+  private boardQuery?: Subscription;
+  private boardQueryMatch = 0;
 
   // ✅ NOVO: WebSocket subscription para atualizações em tempo real
   private voteWsSubscription?: Subscription;
@@ -220,6 +225,7 @@ export class GameInProgressComponent implements OnInit, OnDestroy, OnChanges {
 
       // ✅ NOVO: Inicializar status de votação
       this.resetAllVoteStatuses();
+      this.readReports();
 
       // ✅ NOVO: Notificar backend que este jogador JÁ ESTÁ vendo o game
       // Isso permite que o backend PARE de enviar retry desnecessário
@@ -244,6 +250,7 @@ export class GameInProgressComponent implements OnInit, OnDestroy, OnChanges {
     } else if (changes['gameData']?.currentValue) {
       this.acertarRelogio(changes['gameData'].previousValue);
     }
+    if (changes['gameData']?.currentValue) this.readReports();
   }
 
   /** Para a mesma partida vale o maior tempo que o servidor já contou: o aviso guardado é velho (E338). */
@@ -702,6 +709,23 @@ export class GameInProgressComponent implements OnInit, OnDestroy, OnChanges {
     return fullName(this.currentPlayer()) || this.summonerName;
   }
 
+  get hasBoard(): boolean {
+    return !!this.votes;
+  }
+
+  /** Sem placar e sem resposta: não se mostra número nem se vota às cegas (E477). */
+  get awaitingVotes(): boolean {
+    return !this.votes && this.boardless() !== Number(this.matchId);
+  }
+
+  get reportsUnknown(): boolean {
+    return !this.votes && this.heard() !== Number(this.matchId) && this.getVoteCount().voted === 0;
+  }
+
+  get unknownReportsText(): string {
+    return this.awaitingVotes ? 'Carregando votos...' : 'Votos ainda não recebidos';
+  }
+
   get votesRequired(): number {
     return this.votes?.required ?? 6;
   }
@@ -727,6 +751,48 @@ export class GameInProgressComponent implements OnInit, OnDestroy, OnChanges {
   private readDecisionVotes(): void {
     const data: any = this.gameData();
     this.applyDecisionVotes(data?.matchId ?? this.matchId, data?.decisionVotes ?? data?.pickBanData?.decisionVotes);
+    this.askBoard();
+  }
+
+  /** O aviso de início, inclusive o que o app reenvia, não traz o placar: pede na hora (E477). */
+  private askBoard(): void {
+    const name = this.voterName;
+    const matchId = Number(this.matchId);
+    if (!name || !matchId || !this.awaitingVotes) return;
+    if (this.boardQuery && !this.boardQuery.closed && this.boardQueryMatch === matchId) return;
+    this.boardQuery?.unsubscribe(); // a pergunta da partida anterior não vale para esta
+    this.boardQueryMatch = matchId;
+    // toda resposta solta os botões e o servidor decide o voto: nada prende a tela (E479)
+    const answered = (match?: any) => {
+      if (Number(this.matchId) !== matchId) return;
+      const mine = Number(match?.matchId ?? match?.id) === matchId && match.status === 'in_progress';
+      if (!mine || !match.decisionVotes) this.boardless.set(matchId);
+      if (!mine) return;
+      this.heard.set(matchId); // o servidor antigo responde sem `votedPlayers`: valem os avisos
+      this.applyDecisionVotes(matchId, match.decisionVotes);
+      this.readReports(match.votedPlayers);
+    };
+    this.boardQuery = this.apiService.getMyActiveMatch(name)
+      .pipe(retry({ count: 2, delay: 3000 })) // o servidor pode estar subindo
+      .subscribe({ next: answered, error: () => answered() });
+    this.subscriptions.push(this.boardQuery);
+  }
+
+  /** Jogo parado, como veio com a partida (E465): o retrato periódico vale, mesmo sem os campos. */
+  stuckGame(): { linkGameId?: number; linkReason?: string } {
+    const data: any = this.gameData();
+    return data && 'linkGameId' in data ? data : data?.pickBanData ?? {};
+  }
+
+  /** O que o servidor já recebeu do LoL, no retrato da partida: atrasado, não apaga nada (E455). */
+  private readReports(received?: string[]): void {
+    const data: any = this.gameData();
+    const reported: string[] | undefined = received ?? data?.votedPlayers ?? data?.pickBanData?.votedPlayers;
+    if (!Array.isArray(reported)) return;
+    const shown = [...(data.team1 || []), ...(data.team2 || [])]
+      .filter((player) => player.voteStatus === 'voted')
+      .map((player) => player.summonerName);
+    this.handleVoteProgress({ matchId: this.matchId, votedPlayers: [...shown, ...reported] });
   }
 
   /** Placar de outra partida, repetido ou mais velho que o da tela não vale. */
@@ -773,7 +839,13 @@ export class GameInProgressComponent implements OnInit, OnDestroy, OnChanges {
 
   /** O administrador decide sozinho e não desfaz; de um jogador, só o cancelar pergunta. */
   private async confirmVote(choice: DecisionChoice, name: string, matchId: number): Promise<boolean> {
-    const admin = !!name && (await firstValueFrom(this.apiService.checkSpecialUserStatus(name))) === true;
+    let admin = false;
+    try {
+      admin = !!name && (await firstValueFrom(this.apiService.checkSpecialUserStatus(name))) === true;
+    } catch {
+      void this.confirmation.tell(ADMIN_UNKNOWN, matchId);
+      return false;
+    }
     const cancel = choice === 'cancel';
     if (admin) {
       const effect = cancel ? 'a partida é cancelada' : `o ${this.getTeamName(choice)} vence a partida`;
@@ -783,7 +855,9 @@ export class GameInProgressComponent implements OnInit, OnDestroy, OnChanges {
     }
     if (!cancel) return true;
     return this.confirmation.ask(
-      `Votar para cancelar esta partida? Ela só é cancelada com ${this.votesRequired} votos; até lá você pode retirar o seu.`,
+      this.hasBoard
+        ? `Votar para cancelar esta partida? Ela só é cancelada com ${this.votesRequired} ${this.votesRequired === 1 ? 'voto' : 'votos'}; até lá você pode retirar o seu.`
+        : 'Votar para cancelar esta partida? Ela é cancelada com os votos necessários.', // pode ser na hora (E485)
       'Votar para cancelar', 'Voltar', matchId);
   }
 
@@ -1516,6 +1590,12 @@ export class GameInProgressComponent implements OnInit, OnDestroy, OnChanges {
     }
   }
 
+  /** Quem informou o jogo do LoL (E437). O app antigo manda só o número, sem ler o resultado (E475). */
+  getVoteStatusLabel(player: any): string {
+    if (this.getPlayerVoteStatus(player.summonerName) === 'voted') return 'Já informou o jogo do LoL';
+    return this.reportsUnknown ? this.unknownReportsText : 'Ainda não informou o jogo do LoL';
+  }
+
   /**
    * Obtém a classe CSS para o status de votação
    */
@@ -1668,6 +1748,7 @@ export class GameInProgressComponent implements OnInit, OnDestroy, OnChanges {
     this.applyDecisionVotes(data?.matchId, data?.decisionVotes);
 
     if (data.votedPlayers && Array.isArray(data.votedPlayers)) {
+      if (Number(data.matchId) === Number(this.matchId)) this.heard.set(Number(data.matchId));
       // ✅ CORREÇÃO: Usar mesma técnica do draft - buscar nos dados dos jogadores
       const gameData = this.gameData();
       const allPlayers = [

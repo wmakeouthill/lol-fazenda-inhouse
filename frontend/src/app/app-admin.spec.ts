@@ -1,7 +1,7 @@
 import { HttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
-import { of } from 'rxjs';
+import { of, throwError } from 'rxjs';
 import { App } from './app';
 import { appConfig } from './app.config';
 import { LeaderboardComponent } from './components/leaderboard/leaderboard';
@@ -91,6 +91,23 @@ describe('Administrador na tela (E171 a E173)', () => {
 
     expect(controle.match((pedido) => pedido.method === 'POST').length).toBe(0);
     expect(avisos).toEqual(['Só quem está na lista de special users pode simular partidas.']);
+  });
+
+  it('E453: sem resposta, não diz que falta permissão nem mostra os botões', async () => {
+    const api = TestBed.inject(ApiService);
+    const controle = TestBed.inject(HttpTestingController);
+    spyOn(api, 'checkSpecialUserStatus').and.returnValue(throwError(() => new Error('500')));
+    const avisos: string[] = [];
+    const app = novoApp();
+    app.addNotification = (_: string, __: string, texto: string) => avisos.push(texto);
+    app.currentPlayer = ana;
+
+    expect(app.isSpecialUser()).toBeFalse();
+    void app.simulateLastMatch();
+    await new Promise((feito) => setTimeout(feito));
+
+    expect(controle.match((pedido) => pedido.method === 'POST').length).toBe(0);
+    expect(avisos).toEqual(['Não deu para conferir se você é administrador. Tente de novo.']);
   });
 
   it('E334: zerar a contagem dos bots chama só a rota que existe, e não há botão de apagar partidas', () => {

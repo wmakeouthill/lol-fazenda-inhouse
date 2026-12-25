@@ -122,3 +122,15 @@ async def test_e411_a_lista_de_campeoes_responde_onde_a_tela_alcanca(api: Api) -
     campeao = next(c for c in resposta.json() if c["id"] == 32)
     assert campeao["name"] == "Campeao 32"
     assert {"key", "image_url"} <= campeao.keys()
+
+
+async def test_e457_o_ranking_nao_mostra_recorde_nunca_alcancado(api: Api) -> None:
+    await _cadastrada(api)
+    await consultar(
+        "update players set current_mmr = 1200, custom_mmr = 1200, custom_peak_mmr = 1200, "
+        "custom_games_played = 0"
+    )
+
+    ranking = (await api.pedir("/stats/participants-leaderboard", metodo="GET", nome=ANA)).json()["data"][0]
+
+    assert ranking["customPeakMmr"] == 0

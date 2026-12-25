@@ -19,7 +19,6 @@ from app.interfaces.admin_access import AccessDenied, require_special_user
 from app.interfaces.api.v1.dependencies.admin import require_admin
 from app.infrastructure.config.settings import settings
 from app.interfaces.api.v1.dependencies.names import summoner_name_header
-from app.domain.names import stored_name
 from app.application.services.match_service import MatchService
 from app.application.services.session_ownership_service import is_custom_session_owner
 from app.application.services.match_vote_flow_service import MatchVoteFlowService
@@ -91,10 +90,6 @@ def _serialize_vote_counts(distribution: dict[int, float]) -> dict[str, int | fl
 def _coerce_vote_count(value: float) -> int | float:
     numeric_value = float(value)
     return int(numeric_value) if numeric_value.is_integer() else numeric_value
-
-
-def _resolve_match_player(match: Match, summoner_name: str) -> Optional[str]:
-    return stored_name(match.all_players, summoner_name)
 
 
 class MatchAcceptanceRequest(BaseModel):
@@ -292,6 +287,7 @@ async def vote_match_result_v2(
         "shouldLink": flow_result.should_link,
         "linked": flow_result.linked,
         "linkReason": flow_result.link_reason,
+        "linkGameId": flow_result.link_game_id,
         "matchStatus": flow_result.match.status,
         "closed": flow_result.match.match_status == MatchStatus.COMPLETED,
         "decisionVotes": flow_result.decision_votes,
@@ -329,6 +325,7 @@ async def _vote_by_hand(
         "shouldLink": False,
         "linked": False,
         "linkReason": None,
+        "linkGameId": None,
         "matchStatus": result.match.status,
         "closed": result.closed,
         "decisionVotes": result.board,

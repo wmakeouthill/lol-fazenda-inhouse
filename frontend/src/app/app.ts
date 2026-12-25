@@ -16,7 +16,7 @@ import { GameInProgressComponent } from './components/game-in-progress/game-in-p
 import { AdjustLpModalComponent } from './components/settings/adjust-lp-modal';
 import { ChampionshipModalComponent } from './components/settings/championship-modal';
 import { GlobalNotificationsComponent } from './components/global-notifications/global-notifications.component';
-import { ApiService } from './services/api';
+import { ApiService, ADMIN_UNKNOWN } from './services/api';
 import { AudioService } from './services/audio.service';
 import { DiscordIntegrationService } from './services/discord-integration.service';
 import { BotService } from './services/bot.service';
@@ -1586,11 +1586,20 @@ export class App implements OnInit, OnDestroy {
           // só o relógio e o placar dos votos seguem para a tela: o aviso guardado pode ser velho (E338, P24h)
           const newerClock = activeMatch.elapsedSeconds > (this.gameData.elapsedSeconds ?? 0);
           const newerVotes = activeMatch.decisionVotes?.revision > (this.gameData.decisionVotes?.revision ?? -1);
-          if (newerClock || newerVotes) {
+          // e quem já relatou o jogo, para quem reabriu o app (E455)
+          const newReports = activeMatch.votedPlayers?.some(
+            (name: string) => !this.gameData.votedPlayers?.includes(name));
+          // e o jogo parado, que também some quando deixa de vir (E465)
+          const shown = 'linkGameId' in this.gameData ? this.gameData : this.gameData.pickBanData;
+          const stuckChanged = activeMatch.linkGameId !== shown?.linkGameId
+            || activeMatch.linkReason !== shown?.linkReason;
+          if (newerClock || newerVotes || newReports || stuckChanged) {
             this.gameData = {
               ...this.gameData,
               ...(newerClock && { elapsedSeconds: activeMatch.elapsedSeconds }),
               ...(newerVotes && { decisionVotes: activeMatch.decisionVotes }),
+              ...(newReports && { votedPlayers: activeMatch.votedPlayers }),
+              ...(stuckChanged && { linkGameId: activeMatch.linkGameId, linkReason: activeMatch.linkReason }),
             };
             this.cdr.markForCheck();
           }
@@ -2504,9 +2513,13 @@ export class App implements OnInit, OnDestroy {
     if (id && this.specialStatus?.id !== id) {
       const status = { id, value: false };
       this.specialStatus = status;
-      this.apiService.checkSpecialUserStatus(id).subscribe((value) => {
-        status.value = value === true;
-        this.cdr.markForCheck();
+      this.apiService.checkSpecialUserStatus(id).subscribe({
+        next: (value) => {
+          status.value = value === true;
+          this.cdr.markForCheck();
+        },
+        // sem resposta os botões ficam escondidos; abrir as configurações pergunta de novo
+        error: (error) => console.error('❌ [App] Não deu para conferir o administrador:', error),
       });
     }
     return !!id && this.specialStatus?.value === true;
@@ -3504,7 +3517,13 @@ export class App implements OnInit, OnDestroy {
         return;
       }
 
-      const isSpecial = await firstValueFrom(this.apiService.checkSpecialUserStatus(summonerName));
+      let isSpecial: boolean;
+      try {
+        isSpecial = await firstValueFrom(this.apiService.checkSpecialUserStatus(summonerName));
+      } catch {
+        this.addNotification('error', 'Administrador', ADMIN_UNKNOWN);
+        return;
+      }
       if (!isSpecial) {
         this.addNotification(
           'error',
@@ -4459,15 +4478,6 @@ export class App implements OnInit, OnDestroy {
       console.error('❌ [App] Erro ao cancelar draft:', error);
       this.addNotification('error', 'Erro ao Cancelar', error.message || 'Erro ao comunicar com servidor');
     }
-  }
-
-  // ✅ NOVO: Handler para cancelamento de jogo
-  onGameCancel(): void {
-    console.log('❌ [App] onGameCancel() chamado - usuário cancelou o jogo');
-    this.clearActiveStates();
-    this._isInQueueSignal.set(false);
-    this.currentView = 'queue';
-    this.cdr.detectChanges();
   }
 
   // ✅ NOVO: Handler para conclusão de jogo

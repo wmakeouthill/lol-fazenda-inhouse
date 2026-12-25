@@ -40,6 +40,7 @@ async def test_participants_leaderboard_includes_resource_averages_from_custom_m
         custom_lp=12,
         custom_mmr=1012,
         custom_peak_mmr=1012,
+        shown_peak_mmr=1012,
         custom_wins=1,
         custom_losses=0,
         custom_games_played=1,

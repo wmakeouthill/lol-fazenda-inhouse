@@ -178,7 +178,8 @@ def resolve_custom_rank(custom_mmr: int | None) -> CustomRankInfo:
     for tier in _CUSTOM_RANK_TIERS:
         if tier.matches(normalized_mmr):
             return tier.info
-    return _CUSTOM_RANK_TIERS[-1].info
+    below = normalized_mmr < _CUSTOM_RANK_TIERS[0].min_mmr
+    return _CUSTOM_RANK_TIERS[0 if below else -1].info
 
 
 def resolve_custom_rank_fields(custom_mmr: int | None) -> dict[str, str | int]:

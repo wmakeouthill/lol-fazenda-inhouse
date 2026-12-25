@@ -46,7 +46,12 @@ from app.application.services.idempotency_service import (
     IdempotencyConflictError,
 )
 from app.application.services.match_service import MatchService
-from app.application.services.match_vote_service import decision_board
+from app.application.services.match_vote_service import (
+    decision_board,
+    stalled_game,
+    voted_players,
+    waiting_reason,
+)
 
 router = APIRouter(prefix="/queue")
 logger = logging.getLogger(__name__)
@@ -95,7 +100,9 @@ async def get_queue_status(
                 position=index,
                 waitTime=format_wait_time(player.wait_time_seconds),
                 customLp=int(getattr(player, "custom_lp", 0) or 0),
-                customMmr=int(getattr(player, "custom_mmr", 1000) or 1000),
+                customMmr=int(
+                    1000 if getattr(player, "custom_mmr", None) is None else player.custom_mmr
+                ),
                 primaryLane=player.primary_lane.value,
                 secondaryLane=player.secondary_lane.value,
                 isCurrentPlayer=is_current,
@@ -390,10 +397,17 @@ async def get_my_active_match(
     payload = await _with_live_state(build_active_match_payload(match), match)
     if getattr(match.status, "value", match.status) == MatchStatus.IN_PROGRESS.value:
         # o placar volta ao reabrir o app (P24h); mesma sessão do pedido (E268)
-        payload["decisionVotes"] = decision_board(
-            await match_repository.get_by_id(match.id),
-            await vote_repository.get_by_match_id(match.id),
-        )
+        current = await match_repository.get_by_id(match.id)
+        votes = await vote_repository.get_by_match_id(match.id)
+        payload["decisionVotes"] = decision_board(current, votes)
+        # E455: os relatos do LoL também voltam, como no aviso match_vote_progress
+        voted = voted_players(current, votes)
+        payload.update(votedPlayers=voted, votedCount=len(voted))
+        stalled = stalled_game(current, votes)  # E465: o motivo volta ao reabrir
+        if stalled is not None:
+            payload.update(
+                linkReason=waiting_reason(current, votes, stalled), linkGameId=stalled
+            )
     return payload
 
 

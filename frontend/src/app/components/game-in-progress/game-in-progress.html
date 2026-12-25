@@ -17,11 +17,11 @@
 
       </div>
 
-      <!-- ✅ NOVO: Progresso de votação -->
+      <!-- Quem já informou o jogo do LoL -->
       <div class="vote-progress-header" *ngIf="showWinnerConfirmationModal()">
         <div class="progress-status-header">
-          {{ getVoteCount().voted }}/{{ getVoteCount().total }} ({{
-          getVoteProgress() }}%)
+          {{ reportsUnknown ? unknownReportsText
+          : getVoteCount().voted + '/' + getVoteCount().total + ' (' + getVoteProgress() + '%)' }}
         </div>
       </div>
     </div>
@@ -119,8 +119,9 @@
             <span class="champion-name"
               >🏆 {{ player.championName || player.champion?.name }}</span
             >
-            <!-- Status de votação ao lado do nome do campeão -->
-            <span class="status-icon" [class]="getVoteStatusClass(player)">{{ getVoteStatusIcon(player) }}</span>
+            <!-- Quem informou o jogo do LoL, ao lado do campeão -->
+            <span class="status-icon" role="img" [class]="getVoteStatusClass(player)"
+              [attr.title]="getVoteStatusLabel(player)" [attr.aria-label]="getVoteStatusLabel(player)">{{ getVoteStatusIcon(player) }}</span>
           </div>
           <div
             class="player-champion"
@@ -227,8 +228,9 @@
             <span class="champion-name"
               >🏆 {{ player.championName || player.champion?.name }}</span
             >
-            <!-- Status de votação ao lado do nome do campeão -->
-            <span class="status-icon" [class]="getVoteStatusClass(player)">{{ getVoteStatusIcon(player) }}</span>
+            <!-- Quem informou o jogo do LoL, ao lado do campeão -->
+            <span class="status-icon" role="img" [class]="getVoteStatusClass(player)"
+              [attr.title]="getVoteStatusLabel(player)" [attr.aria-label]="getVoteStatusLabel(player)">{{ getVoteStatusIcon(player) }}</span>
           </div>
           <div
             class="player-champion"
@@ -241,14 +243,15 @@
     </div>
   </div>
 
-  <!-- ✅ NOVO: Progresso de votação -->
+  <!-- Quem já informou o jogo do LoL -->
   <div class="vote-progress-section">
     <div class="vote-progress-card">
       <div class="progress-header">
-        <h4>Status de Votação</h4>
-        <span class="progress-text">
-          {{ getVoteCount().voted }}/{{ getVoteCount().total }} jogadores
-          votaram ({{ getVoteProgress() }}%)
+        <h4>Jogo do LoL</h4>
+        <span class="progress-text" *ngIf="reportsUnknown">{{ unknownReportsText }}</span>
+        <span class="progress-text" *ngIf="!reportsUnknown">
+          {{ getVoteCount().voted }} de {{ getVoteCount().total }} jogadores
+          {{ getVoteCount().voted === 1 ? 'já informou' : 'já informaram' }} o jogo
         </span>
       </div>
 
@@ -263,7 +266,7 @@
 
       <!-- Mensagem de estado -->
       <p class="vote-message" *ngIf="haveAllPlayersVoted()">
-        ✅ Todos os jogadores votaram! Aguardando resultado final...
+        ✅ Todos os jogadores já informaram o jogo! Aguardando o fechamento da partida...
       </p>
     </div>
   </div>
@@ -276,7 +279,7 @@
       <div class="setting-item">
         <div class="detection-buttons">
           <button
-            class="btn btn-outline retry-detection-btn"
+            class="btn btn-secondary retry-detection-btn"
             (click)="retryAutoDetection()"
             [disabled]="isAutoDetecting()"
           >
@@ -303,14 +306,15 @@
       <div class="setting-item">
         <p class="setting-description">
           Não achou o jogo no histórico do LoL? Votem no vencedor ou no cancelamento: vale com
-          {{ votesRequired }} votos, e dá para trocar ou retirar o seu até lá.
+          {{ hasBoard ? votesRequired + (votesRequired === 1 ? ' voto' : ' votos') : 'os votos necessários' }}, e dá para trocar ou retirar o seu até lá.
         </p>
         <div class="decision-choices">
           <div class="decision-choice" *ngFor="let item of decisionChoices" [class.mine]="myChoice() === item.choice">
-            <strong>{{ item.label }}: {{ choiceVotes(item.choice) }} de {{ votesRequired }}</strong>
-            <span>{{ missingVotes(item.choice) === 1 ? 'Falta' : 'Faltam' }} {{ missingVotes(item.choice) }}</span>
+            <strong>{{ item.label }}<ng-container *ngIf="hasBoard">: {{ choiceVotes(item.choice) }} de {{ votesRequired }}</ng-container></strong>
+            <span *ngIf="awaitingVotes">Carregando votos...</span>
+            <span *ngIf="hasBoard">{{ missingVotes(item.choice) === 1 ? 'Falta' : 'Faltam' }} {{ missingVotes(item.choice) }}</span>
             <span class="decision-voters">{{ choiceVoters(item.choice).join(', ') }}</span>
-            <button type="button" class="btn btn-outline" [disabled]="voting()" (click)="decide(item.choice)">
+            <button type="button" class="btn btn-secondary" [disabled]="voting() || awaitingVotes" (click)="decide(item.choice)">
               {{ myChoice() === item.choice ? 'Retirar meu voto' : 'Votar' }}
             </button>
           </div>
@@ -321,7 +325,7 @@
 
   <!-- Action Buttons -->
   <div class="action-buttons">
-    <button class="btn btn-secondary" [disabled]="voting()" (click)="cancelGame()">
+    <button class="btn btn-secondary" [disabled]="voting() || awaitingVotes" (click)="cancelGame()">
       <span class="btn-icon">❌</span>
       {{ myChoice() === 'cancel' ? 'Retirar voto de cancelar' : 'Cancelar Partida' }}
     </button>
@@ -336,6 +340,9 @@
   <app-winner-confirmation-modal
     *ngIf="showWinnerConfirmationModal()"
     [matchId]="matchId || null"
+    [stuckGameId]="stuckGame().linkGameId"
+    [stuckReason]="stuckGame().linkReason"
+    [totalVotes]="hasBoard ? votesRequired : null"
     [customMatches]="customMatchesForConfirmation()"
     [currentPlayers]="getAllPlayers()"
     [currentPlayer]="currentPlayer()"

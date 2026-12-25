@@ -55,6 +55,9 @@ function historyGames(resp: any): any[] {
   return Array.isArray(resp) ? resp : [];
 }
 
+/** O administrador decide sozinho e não desfaz: sem saber quem é, nada é enviado (E453). */
+export const ADMIN_UNKNOWN = 'Não deu para conferir se você é administrador. Tente de novo.';
+
 @Injectable({
   providedIn: 'root'
 })
@@ -1619,44 +1622,11 @@ export class ApiService {
 
   // ✅ NOVO: Métodos para special user
   /**
-   * Verificar se um jogador é special user
+   * Verificar se um jogador é special user. O erro passa adiante: sem resposta não é "não" (E453).
    */
   checkSpecialUserStatus(summonerName: string): Observable<boolean> {
     return this.http.get<boolean>(`${this.baseUrl}/admin/special-user/${encodeURIComponent(summonerName)}/status`, {
       headers: this.getAuthenticatedHeaders()
-    }).pipe(
-      catchError((error: HttpErrorResponse) => {
-        console.error('❌ [API] Erro ao verificar special user status:', error);
-        return of(false); // Fallback para false
-      })
-    );
-  }
-
-  /**
-   * Obter configuração de special user
-   */
-  getSpecialUserConfig(summonerName: string): Observable<any> {
-    return this.http.get<any>(`${this.baseUrl}/admin/special-user/${encodeURIComponent(summonerName)}/config`, {
-      headers: this.getAuthenticatedHeaders()
-    }).pipe(
-      catchError((error: HttpErrorResponse) => {
-        console.error('❌ [API] Erro ao obter configuração de special user:', error);
-        return of({ voteWeight: 6, allowMultipleVotes: false, maxVotes: 1 }); // Fallback
-      })
-    );
-  }
-
-  /**
-   * Atualizar configuração de special user
-   */
-  updateSpecialUserConfig(summonerName: string, config: any): Observable<any> {
-    return this.http.put<any>(`${this.baseUrl}/admin/special-user/${encodeURIComponent(summonerName)}/config`, config, {
-      headers: this.getAuthenticatedHeaders()
-    }).pipe(
-      catchError((error: HttpErrorResponse) => {
-        console.error('❌ [API] Erro ao atualizar configuração de special user:', error);
-        return throwError(() => error);
-      })
-    );
+    });
   }
 }

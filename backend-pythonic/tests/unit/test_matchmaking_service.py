@@ -329,3 +329,9 @@ def test_bot_e_adc_e_posicao_desconhecida_e_recusada() -> None:
     assert Lane.parse("") is Lane.FILL
     with pytest.raises(ValueError, match="Posição desconhecida"):
         Lane.parse("meio")
+
+
+def test_e451_mmr_zero_nao_vira_o_elo_da_riot() -> None:
+    jogador = Player(summoner_name="Zero#BR1", custom_mmr=0, current_mmr=1500)
+
+    assert MatchmakingService._build_mmr_map(None, [jogador]) == {"zero#br1": 0}

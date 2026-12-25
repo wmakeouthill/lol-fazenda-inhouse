@@ -103,7 +103,7 @@
               />
               <div class="player-details">
                 <span class="summoner-name">{{ player.summoner_name }}</span>
-                <span class="player-games">{{ player.games_played }} partidas</span>
+                <span class="player-games">{{ player.games_played }} {{ player.games_played === 1 ? 'partida' : 'partidas' }}</span>
               </div>
             </div>
           </td>
@@ -121,7 +121,7 @@
               />
               <div class="champion-details">
                 <span class="champion-name">{{ player.favorite_champion.displayName }}</span>
-                <span class="champion-games">{{ player.favorite_champion.games }} partidas</span>
+                <span class="champion-games">{{ player.favorite_champion.games }} {{ player.favorite_champion.games === 1 ? 'partida' : 'partidas' }}</span>
               </div>
             </div>
             <ng-template #noChampion>
@@ -152,7 +152,7 @@
 
           <td class="games-col">
             <div class="games-stats">
-              <div class="games-total">{{ player.games_played }} jogos</div>
+              <div class="games-total">{{ player.games_played }} {{ player.games_played === 1 ? 'jogo' : 'jogos' }}</div>
               <div class="games-breakdown">
                 <span class="wins">{{ player.wins }}V</span>
                 <span class="losses">{{ player.games_played - player.wins }}D</span>

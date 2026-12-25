@@ -1,9 +1,8 @@
-import { Component, OnInit, OnDestroy, inject, input, output, signal, computed } from '@angular/core';
+import { Component, OnInit, OnDestroy, inject, input, output, signal, computed, linkedSignal } from '@angular/core';
 import { CommonModule } from '@angular/common';
-import { FormsModule } from '@angular/forms';
 import { HttpClient } from '@angular/common/http';
 import { Subscription, firstValueFrom } from 'rxjs';
-import { ApiService } from '../../services/api';
+import { ApiService, ADMIN_UNKNOWN } from '../../services/api';
 import { ChampionService } from '../../services/champion.service';
 import { DataDragonService } from '../../services/data-dragon.service';
 import { ElectronEventsService } from '../../services/electron-events.service';
@@ -46,7 +45,7 @@ interface PlayerVoteStatus {
 @Component({
   selector: 'app-winner-confirmation-modal',
   standalone: true,
-  imports: [CommonModule, FormsModule],
+  imports: [CommonModule],
   templateUrl: './winner-confirmation-modal.component.html',
   styleUrls: ['./winner-confirmation-modal.component.scss']
 })
@@ -57,6 +56,9 @@ export class WinnerConfirmationModalComponent implements OnInit, OnDestroy {
   currentPlayers = input<any[]>([]); // Jogadores da partida atual
   currentPlayer = input<any>(null); // ✅ NOVO: Jogador logado via LCU
   matchId = input<number | null>(null); // ID da partida customizada para votação
+  stuckGameId = input<number | undefined>(); // jogo parado que veio com a partida (E465)
+  stuckReason = input<string | undefined>();
+  totalVotes = input<number | null>(6); // quantos votos encerram esta partida (E467); null: não se sabe (E485)
 
   // ✅ SIGNALS: Converter @Output → output<T>()
   onConfirm = output<{ match: CustomMatch, winner: 'blue' | 'red' }>();
@@ -64,17 +66,18 @@ export class WinnerConfirmationModalComponent implements OnInit, OnDestroy {
 
   // ✅ SIGNALS: Propriedades de estado convertidas para signal()
   isSpecialUser = signal<boolean>(false);
-  selectedVoteWeight = signal<number>(1);
   currentSummonerName = signal<string>('');
 
-  // ✅ SIGNALS: Getter/setter para ngModel funcionar com signal
-  get voteWeight(): number {
-    return this.selectedVoteWeight();
-  }
-  set voteWeight(value: number) {
-    this.selectedVoteWeight.set(value);
-  }
-
+  // o total da partida (E467), até um aviso trazer o dele
+  requiredVotes = linkedSignal(() => this.totalVotes());
+  private gameNotices = 0; // avisos de jogo já lidos (E473)
+  // por que não encerrou (E465): o que veio com a partida, até um aviso dizer outra coisa
+  linkReason = linkedSignal<{ gameId: number; text: string } | null>(() => {
+    const text = this.stuckReason();
+    const gameId = Number(this.stuckGameId());
+    return text && gameId ? { gameId, text } : null;
+  });
+  linkedGameId = signal<number | null>(null); // jogo que o servidor disse que ligou
   matchOptions = signal<MatchOption[]>([]);
   selectedMatchIndex = signal<number | null>(null);
   voteCounts = signal<Map<number, number>>(new Map()); // lcuGameId -> voteCount
@@ -132,67 +135,12 @@ export class WinnerConfirmationModalComponent implements OnInit, OnDestroy {
 
           // ✅ SIGNALS: Usar set() para atualizar signal
           this.isSpecialUser.set(isSpecial || false);
-
-          if (this.isSpecialUser()) {
-            this.selectedVoteWeight.set(6);
-            console.log('🌟 [WinnerModal] Special user detectado:', this.currentSummonerName());
-            // Carregar configuração atual do special user
-            await this.loadSpecialUserConfig();
-          }
         }
       }
     } catch (error) {
       console.error('❌ [WinnerModal] Erro ao verificar special user status:', error);
       this.isSpecialUser.set(false);
     }
-  }
-
-  /**
-   * ✅ NOVO: Carregar configuração atual do special user
-   */
-  private async loadSpecialUserConfig(): Promise<void> {
-    try {
-      const config = await firstValueFrom(
-        this.apiService.getSpecialUserConfig(this.currentSummonerName())
-      );
-
-      if (config && config.voteWeight) {
-        // ✅ SIGNALS: Usar set() para atualizar signal
-        this.selectedVoteWeight.set(Math.max(Number(config.voteWeight) || 1, 6));
-        console.log('🌟 [WinnerModal] Configuração carregada - peso:', this.selectedVoteWeight());
-      }
-    } catch (error) {
-      console.error('❌ [WinnerModal] Erro ao carregar configuração:', error);
-    }
-  }
-
-  /**
-   * ✅ NOVO: Salvar configuração do special user
-   */
-  private async saveSpecialUserConfig(): Promise<void> {
-    if (!this.isSpecialUser() || !this.currentSummonerName()) return;
-
-    try {
-      await firstValueFrom(
-        this.apiService.updateSpecialUserConfig(this.currentSummonerName(), {
-          voteWeight: this.selectedVoteWeight(),
-          allowMultipleVotes: false, // Por enquanto, não permitir múltiplos votos
-          maxVotes: 1
-        })
-      );
-
-      console.log('✅ [WinnerModal] Configuração salva - peso:', this.selectedVoteWeight());
-    } catch (error) {
-      console.error('❌ [WinnerModal] Erro ao salvar configuração:', error);
-    }
-  }
-
-  /**
-   * ✅ NOVO: Handler para mudança de peso do voto
-   */
-  onVoteWeightChange(): void {
-    console.log('🌟 [WinnerModal] Peso do voto alterado para:', this.selectedVoteWeight());
-    this.saveSpecialUserConfig();
   }
 
   private setupWebSocketListeners() {
@@ -264,6 +212,8 @@ export class WinnerConfirmationModalComponent implements OnInit, OnDestroy {
 
     const currentMatchId = this.matchId();
     if (data.matchId !== currentMatchId) return;
+    this.requiredVotes.set(Number(data.requiredVotes) || this.requiredVotes());
+    this.readLinkState(data);
 
     // Atualizar contadores de votos
     if (data.voteCounts) {
@@ -291,6 +241,8 @@ export class WinnerConfirmationModalComponent implements OnInit, OnDestroy {
 
     const currentMatchId = this.matchId();
     if (data.matchId !== currentMatchId) return;
+    this.requiredVotes.set(Number(data.requiredVotes) || this.requiredVotes());
+    this.readLinkState(data);
 
     if (Array.isArray(data.votedPlayers)) {
       this.updatePlayerVoteStatuses(data.votedPlayers, data.totalPlayers);
@@ -321,10 +273,28 @@ export class WinnerConfirmationModalComponent implements OnInit, OnDestroy {
     this.totalPlayers.set(totalPlayers || currentPlayers.length || 10);
   }
 
+  /**
+   * O que o aviso ou a resposta diz sobre o jogo (E465): o ligado e o parado. Servidor sem
+   * `linkGameId`: é o jogo com mais votos (o `lcuGameId` é o do último voto). Aviso sem os dois
+   * números é de escolha e não fala de jogo.
+   */
+  private readLinkState(data: any, counts?: Map<number, number>) {
+    if (!data?.lcuGameId && !data?.linkGameId) return;
+    this.gameNotices++;
+    const votes = counts ?? new Map(
+      Object.entries(data.voteCounts ?? {}).map(([id, total]) => [Number(id), Number(total)]));
+    const total = (id: number) => votes.get(id) ?? 0;
+    const gameId = Number(data.linkGameId) || [...votes.keys()].reduce(
+      (lead, id) => (total(id) > total(lead) ? id : lead), Number(data.lcuGameId));
+    if (data.linked || data.shouldLink) this.linkedGameId.set(gameId);
+    this.linkReason.set(data.linkReason ? { gameId, text: data.linkReason } : null);
+  }
+
   private handleMatchLinked(data: any) {
     console.log('🔗 [WinnerModal] Partida vinculada:', data);
 
     if (data.matchId !== this.matchId()) return;
+    this.readLinkState(data);
 
     // Fechar modal automaticamente após vinculação
     setTimeout(() => {
@@ -505,7 +475,7 @@ export class WinnerConfirmationModalComponent implements OnInit, OnDestroy {
     const diffMins = Math.floor(diffMs / 60000);
 
     if (diffMins < 60) {
-      return `${diffMins} minutos atrás`;
+      return `${diffMins} minuto${diffMins === 1 ? '' : 's'} atrás`;
     } else if (diffMins < 1440) { // 24 hours
       const hours = Math.floor(diffMins / 60);
       return `${hours} hora${hours > 1 ? 's' : ''} atrás`;
@@ -564,10 +534,25 @@ export class WinnerConfirmationModalComponent implements OnInit, OnDestroy {
 
     console.log('✅ [WinnerModal] currentPlayer disponível, prosseguindo com votação...');
 
-    // ✅ NOVO: Garantir que a configuração do special user esteja salva antes de votar
-    if (this.isSpecialUser()) {
-      console.log('🌟 [WinnerModal] Special user detectado, salvando configuração antes de votar...');
-      await this.saveSpecialUserConfig();
+    const summonerName = player?.gameName && player?.tagLine
+      ? `${player.gameName}#${player.tagLine}`
+      : player?.displayName || player?.summonerName || '';
+
+    // E453: o administrador decide sozinho e não desfaz; sem saber se é, o voto não sai
+    if (currentMatchId && summonerName) {
+      let admin: boolean;
+      try {
+        admin = (await firstValueFrom(this.apiService.checkSpecialUserStatus(summonerName))) === true;
+      } catch {
+        void this.confirmation.tell(ADMIN_UNKNOWN, currentMatchId);
+        return;
+      }
+      if (admin && !this.isSpecialUser()) { // a consulta da abertura falhou: avisa antes
+        this.isSpecialUser.set(true);
+        void this.confirmation.tell(
+          'Você é administrador: seu voto encerra a partida na hora. Confirme de novo.', currentMatchId);
+        return;
+      }
     }
 
     // ✅ VOTAÇÃO: Enviar voto ao backend
@@ -586,10 +571,6 @@ export class WinnerConfirmationModalComponent implements OnInit, OnDestroy {
     console.log('🔍 [DEBUG 10/10] lcuGameId:', lcuGameId);
 
     try {
-      const summonerName = player?.gameName && player?.tagLine
-        ? `${player.gameName}#${player.tagLine}`
-        : player?.displayName || player?.summonerName || '';
-
       if (!summonerName) {
         console.error('❌ [WinnerModal] Não foi possível identificar summonerName do currentPlayer');
         void this.confirmation.tell('Erro: Não foi possível identificar o jogador. Tente novamente.', this.matchId());
@@ -597,6 +578,7 @@ export class WinnerConfirmationModalComponent implements OnInit, OnDestroy {
       }
 
       // dentro e fora do app o voto vai por HTTP, com o jogo que este PC leu do LoL
+      const noticesBefore = this.gameNotices;
       const voteResponse: any = await firstValueFrom(
         this.apiService.reportGame(currentMatchId, summonerName, selectedOption.match, false)
       );
@@ -608,6 +590,11 @@ export class WinnerConfirmationModalComponent implements OnInit, OnDestroy {
       console.log('✅ [WinnerModal] <<< VOTO RETORNOU <<<');
       // ✅ SIGNALS: Atualizar signal
       this.myVotedGameId.set(lcuGameId);
+      // aviso que chegou depois do envio é mais novo que a resposta (E473); jogo ligado não desliga
+      if (noticesBefore === this.gameNotices || voteResponse?.shouldLink) {
+        this.readLinkState(voteResponse,
+          new Map(this.voteCounts()).set(Number(voteResponse?.lcuGameId), Number(voteResponse?.voteCount)));
+      }
 
       console.log('✅ [WinnerModal] Voto registrado para LCU game:', lcuGameId);
       console.log('📊 [WinnerModal] Resposta do voto:', voteResponse);
@@ -639,19 +626,20 @@ export class WinnerConfirmationModalComponent implements OnInit, OnDestroy {
         }
       } else {
         // Voto registrado, mas aguardando mais votos
-        const requiredVotes = Number(voteResponse?.requiredVotes || 6);
+        const requiredVotes = Number(voteResponse?.requiredVotes) || this.requiredVotes();
+        this.requiredVotes.set(requiredVotes);
         const currentVotes = Number(voteResponse?.voteCount || 1);
-        const remainingVotes = Math.max(0, requiredVotes - currentVotes);
+        const left = Math.max(0, (requiredVotes ?? 0) - currentVotes);
+        const missing = requiredVotes
+          ? `mais ${left} ${left === 1 ? 'voto' : 'votos'}`
+          : 'os votos necessários';
 
         if (voteResponse?.linkReason) {
           // há votos de sobra, mas os relatos do jogo ainda não bastam
           void this.confirmation.tell(`✅ Seu voto foi registrado!\n${voteResponse.linkReason}.`, this.matchId());
-        } else if (voteResponse?.specialUserVote === true) {
-          console.log('⏳ [WinnerModal] Special user votou, mas peso insuficiente. Aguardando mais votos...');
-          void this.confirmation.tell(`🌟 ${voteResponse.voterName || 'Você'} é um SPECIAL USER!\nSeu voto valeu ${voteResponse.voteWeight || 1} voto(s).\nAguardando mais ${remainingVotes} votos para finalizar automaticamente.`, this.matchId());
         } else {
           console.log('⏳ [WinnerModal] Voto registrado, aguardando mais votos...');
-          void this.confirmation.tell(`✅ Seu voto foi registrado!\nAguardando mais ${remainingVotes} votos para finalizar automaticamente.`, this.matchId());
+          void this.confirmation.tell(`✅ Seu voto foi registrado!\nAguardando ${missing} para finalizar automaticamente.`, this.matchId());
         }
 
         // Não fechar o modal, deixar aberto para outros votarem

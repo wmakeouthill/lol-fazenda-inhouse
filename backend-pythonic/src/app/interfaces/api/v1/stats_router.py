@@ -96,7 +96,7 @@ async def get_participants_leaderboard(
             "tagLine": tag_line,
             "customLp": player.custom_lp,
             "customMmr": player.custom_mmr,
-            "customPeakMmr": player.custom_peak_mmr,
+            "customPeakMmr": player.shown_peak_mmr,
             "customWins": player.custom_wins,
             "customLosses": player.custom_losses,
             "customGamesPlayed": player.custom_games_played,

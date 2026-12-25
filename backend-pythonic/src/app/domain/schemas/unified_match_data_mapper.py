@@ -167,7 +167,7 @@ class UnifiedMatchDataMapper:
                 summoner_name=summoner_name,  # type: ignore[call-arg]
                 game_name=name_parts[0],  # type: ignore[call-arg]
                 tag_line=name_parts[1] if len(name_parts) > 1 else "",  # type: ignore[call-arg]
-                mmr=player.custom_mmr or player.current_mmr,  # type: ignore[call-arg]
+                mmr=player.current_mmr if player.custom_mmr is None else player.custom_mmr,  # type: ignore[call-arg]
                 custom_lp=player.custom_lp,  # type: ignore[call-arg]
                 profile_icon_id=29,  # Default icon - player não tem esse campo  # type: ignore[call-arg]
                 summoner_level=None,  # Player não tem esse campo  # type: ignore[call-arg]

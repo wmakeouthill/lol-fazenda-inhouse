@@ -254,7 +254,7 @@
         <div class="acceptance-progress">
           <div class="progress-header">
             <span class="progress-text">
-              {{ acceptedPlayersCount() }}/{{ totalPlayersCount() }} aceitaram
+              {{ acceptedPlayersCount() }}/{{ totalPlayersCount() }} {{ acceptedPlayersCount() === 1 ? 'aceitou' : 'aceitaram' }}
             </span>
             <span class="progress-percentage">{{ acceptanceProgress() }}%</span>
           </div>

@@ -143,8 +143,8 @@ async def get_special_user_status(
     summoner_name: str,
     special_user_service: SpecialUserService = Depends(get_special_user_service),
 ) -> bool:
-    """Retorna se o jogador está marcado como special user."""
-    return await special_user_service.is_admin(summoner_name)
+    """Se é administrador. Falha de leitura vira erro: a tela não pode tomar como "não" (E471)."""
+    return await special_user_service.is_listed(summoner_name)
 
 
 @router.get("/special-user/{summoner_name}/config")
@@ -173,7 +173,6 @@ async def update_special_user_config(
 
     config = await special_user_service.update_user_config(
         summoner_name,
-        vote_weight=payload.vote_weight,
         allow_multiple_votes=payload.allow_multiple_votes,
         max_votes=payload.max_votes,
     )

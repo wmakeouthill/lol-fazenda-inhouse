@@ -27,10 +27,11 @@ from app.application.services.match_vote_service import (
     decide,
     decision_board,
     distribution,
-    game_votes,
     player_key,
     read_game,
+    server_has_game,
     tally,
+    voted_players,
     waiting_reason,
 )
 from app.application.services.session_ownership_service import is_custom_session_owner
@@ -76,6 +77,7 @@ class MatchVoteFlowResult:
     linked: bool
     linked_winner: Optional[str] = None
     link_reason: Optional[str] = None
+    link_game_id: Optional[int] = None  # só com motivo (E465)
     decision_votes: Optional[dict[str, Any]] = None
 
 
@@ -209,6 +211,7 @@ class MatchVoteFlowService:
             linked=link_result.linked,
             linked_winner=link_result.winner,
             link_reason=link_result.reason,
+            link_game_id=link_result.lcu_game_id if link_result.reason else None,
             decision_votes=board,
         )
 
@@ -320,8 +323,7 @@ class MatchVoteFlowService:
         self, match: Match, votes: Sequence[MatchVote], board: dict[str, Any]
     ) -> dict[str, Any]:
         """O `match_vote_progress` de sempre: os números do jogo do LoL não mudam."""
-        names = {player_key(match, name): name for name in match.all_players}
-        voted = [names[vote.player_id] for vote in game_votes(votes) if vote.player_id in names]
+        voted = voted_players(match, votes)
         return {
             "matchId": match.id,
             "team1": match.team1_players,
@@ -402,7 +404,7 @@ class MatchVoteFlowService:
             if game_id is None:
                 return MatchLinkResult(linked=False, lcu_game_id=vote_result.lcu_game_id)
             # dados que o próprio servidor gravou (partida simulada ou monitorada)
-            if match.riot_game_id != str(game_id) or not match.lcu_match_data:
+            if not server_has_game(match, game_id):
                 return MatchLinkResult(
                     linked=False,
                     lcu_game_id=game_id,
@@ -496,6 +498,7 @@ class MatchVoteFlowService:
             payload["votedFor"] = link_result.winner
         if link_result.reason:
             payload["linkReason"] = link_result.reason
+            payload["linkGameId"] = link_result.lcu_game_id
         return payload
 
     def _build_match_linked_payload(

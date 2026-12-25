@@ -26,7 +26,9 @@ As funcionalidades observadas incluem:
 - **Detecção Automática de Vencedor:** `tryAutoResolveWinner()` e `retryAutoDetection()` (chamado manualmente) tentam determinar o vencedor da partida automaticamente usando dados do LCU. Ele busca o histórico de partidas do LCU (`apiService.getLCUMatchHistoryAll()`), tenta encontrar uma partida correspondente (`findMatchingLCUGame()`), e, se um vencedor for detectado, completa o jogo automaticamente (`autoCompleteGameWithRealData()`).
 - **Declaração Manual do Vencedor:** O componente permite que o usuário declare manualmente o vencedor (`declareWinner()`, `confirmWinner()`) caso a detecção automática falhe.
 - **Conclusão da Partida:** `onGameComplete` é emitido com os `GameResult` quando a partida é finalizada (seja por detecção automática ou declaração manual), enviando os dados para o componente pai para registro no backend.
-- **Cancelamento da Partida:** `cancelGame()` permite que o usuário cancele a partida em andamento, emitindo `onGameCancel`.
+- **Cancelamento da Partida:** `cancelGame()` é o voto para cancelar (`decide('cancel')`). A tela não sai por conta própria: quem tira os 10 é o aviso do servidor.
+- **Jogo do LoL:** a barra e os ícones ao lado dos jogadores contam quem já informou o jogo (`votedPlayers`), pelo aviso `match_vote_progress` e pelo retrato da partida ativa.
+- **Administrador:** antes de enviar um voto a tela pergunta quem é; sem resposta, nada é enviado.
 - **Métodos Auxiliares para Dados:** Inclui métodos para formatar informações (`formatGameDuration()`, `formatLCUMatchDate()`), obter nomes de campeões e lanes (`getChampionNameById()`, `getLaneName()`, `getLaneIcon()`), e manipular dados dos times (`getTeamPlayers()`, `getTeamBans()`).
 - **Notificações:** `showSuccessNotification()` e `showErrorNotification()` fornecem feedback simples ao usuário (atualmente usando `alert()`).
 
@@ -45,7 +47,7 @@ O template HTML é dividido nas seguintes seções principais:
 - **Game Status Section (`game-status-section`):** Exibe detalhes sobre o status da partida, incluindo detecção LCU e o `currentLiveMatchId` se uma partida real for vinculada.
 - **Winner Section (`winner-section`):** Permite a declaração manual do vencedor, com botões para cada time (`team-button`) e um resumo do resultado se o usuário estiver na equipe vencedora (`your-team-info`).
 - **Settings Section (`settings-section`):** Contém opções para o usuário, como ativar/desativar a detecção LCU (`lcuDetectionEnabled`).
-- **Encerrar por voto (`decision-choices`):** azul venceu, vermelho venceu ou cancelar, com placar, nomes e quantos faltam; o jogador troca ou retira o voto. Vale com 6 (`decisionVotes.required`); administrador decide sozinho.
+- **Encerrar por voto (`decision-choices`):** azul venceu, vermelho venceu ou cancelar, com placar, nomes e quantos faltam; o jogador troca ou retira o voto. Vale com 6 (`decisionVotes.required`); sem o placar a tela diz "os votos necessários", e "Votos ainda não recebidos" enquanto não sabe quem informou o jogo do LoL; administrador decide sozinho.
 - **Action Buttons (`action-buttons`):** "Cancelar Partida" (vota para cancelar) e "Espectadores".
 - **Match Confirmation Modal (`modal-overlay`, `match-confirmation-modal`):** Um modal opcional que aparece quando uma partida LCU é detectada e precisa de confirmação. Ele exibe detalhes da partida LCU, um indicador de confiança (`confidence-indicator`), e permite que o usuário confirme ou rejeite a vinculação.
 
@@ -79,7 +81,7 @@ O SCSS é bem segmentado para estilizar cada parte do componente:
 - **Seção de Status do Jogo (`.game-status-section`, `.status-card`, `.status-item`):** Estilos para exibir informações de status da partida, incluindo `status-label` e `status-value` com cores dinâmicas para diferentes estados (waiting, in-progress, ended, connected, linked).
 - **Seção de Vencedor (`.winner-section`, `.winner-declaration`):** Estilos para a área de declaração do vencedor, incluindo botões de seleção de time (`team-button`, com estados `selected`), e informações do time do usuário.
 - **Seção de Configurações (`.settings-section`, `.settings-card`, `.setting-item`):** Estilos para opções de configuração, como o toggle de detecção LCU, com um checkbox customizado (`checkmark`).
-- **Botões de Ação (`.action-buttons`, `.btn`, `.btn-primary`, `.btn-secondary`, `.btn-outline`):** Estilos genéricos e específicos para os botões do componente, com fundos, cores, bordas, e efeitos de hover e disabled.
+- **Botões de Ação (`.action-buttons`, `.btn`, `.btn-primary`, `.btn-secondary`):** Estilos genéricos e específicos para os botões do componente, com fundos, cores, bordas, e efeitos de hover e disabled.
 - **Seção de Debug (`.debug-section`):** Estilos para a área de debug, com um fundo escuro e borda.
 - **Modal de Confirmação de Partida (`.modal-overlay`, `.match-confirmation-modal`):** Estilos para o modal que confirma a detecção de uma partida LCU. Inclui estilos para o header, conteúdo, indicador de confiança (`confidence-indicator` com `high-confidence`, `medium-confidence`, `low-confidence`), e seções de comparação de times (`team-comparison-section`).
 

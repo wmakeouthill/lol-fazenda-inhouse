@@ -57,100 +57,56 @@ class SpecialUserService:
         self._session = session
         self._lock = asyncio.Lock()
     
-    async def is_admin(self, summoner_name: str) -> bool:
-        """Está na lista? Lê do banco a cada pedido; na dúvida, não está."""
+    async def is_listed(self, summoner_name: str) -> bool:
+        """Está na lista? Lê do banco a cada pedido; a falha de leitura sobe (E471)."""
         if not normalize_identity(summoner_name):
             return False
+        return stored_name(await self._read_special_users(), summoner_name) is not None
+
+    async def is_admin(self, summoner_name: str) -> bool:
+        """Para permissão: na dúvida, não é."""
         try:
-            users = await self._read_special_users()
+            return await self.is_listed(summoner_name)
         except Exception:
             logger.exception("Não foi possível ler special_users; acesso negado")
             return False
-        return stored_name(users, summoner_name) is not None
 
     async def get_vote_weight(self, summoner_name: str) -> int:
-        """
-        Retorna o peso do voto de um jogador.
-        
-        Args:
-            summoner_name: Nome do invocador
-            
-        Returns:
-            Peso do voto (6 para especiais por padrão, 1 para normais)
-        """
-        config = await self.get_user_config(summoner_name)
-        return config.vote_weight
+        """Peso do voto: 6 para quem está na lista, 1 para os demais (E463)."""
+        if await self.is_admin(summoner_name):
+            return self.SPECIAL_VOTE_WEIGHT
+        return self.NORMAL_VOTE_WEIGHT
 
     async def get_user_config(self, summoner_name: str) -> SpecialUserConfig:
         """
-        Retorna configuração persistida do usuário.
-
-        Para usuários não especiais, sempre retorna a configuração padrão segura.
+        Configuração efetiva. O peso vem só da lista (E463): 6 para quem está nela,
+        1 para os demais, seja qual for o guardado.
         """
-        is_special = await self.is_admin(summoner_name)
-        default = SpecialUserConfig(
-            vote_weight=(
-                self.SPECIAL_VOTE_WEIGHT
-                if is_special
-                else self.NORMAL_VOTE_WEIGHT
-            ),
-            allow_multiple_votes=False,
-            max_votes=1,
-        )
-
-        if not self._session:
-            return default
-
-        from app.infrastructure.repositories.setting_repository_impl import (
-            SQLAlchemySettingRepository,
-        )
-
-        repo = SQLAlchemySettingRepository(self._session)
-        raw_value = await repo.get_value(self._config_key(summoner_name))
-        if not raw_value:
-            return default
-
-        try:
-            payload = json.loads(raw_value)
-        except json.JSONDecodeError:
-            return default
-
-        vote_weight = int(payload.get("voteWeight", default.vote_weight) or default.vote_weight)
-        allow_multiple_votes = bool(
-            payload.get("allowMultipleVotes", default.allow_multiple_votes)
-        )
-        max_votes = int(payload.get("maxVotes", default.max_votes) or default.max_votes)
-
-        if not is_special:
-            vote_weight = self.NORMAL_VOTE_WEIGHT
-            allow_multiple_votes = False
-            max_votes = 1
-        else:
-            vote_weight = max(self.SPECIAL_VOTE_WEIGHT, vote_weight)
-
+        if not await self.is_admin(summoner_name):
+            return SpecialUserConfig(vote_weight=self.NORMAL_VOTE_WEIGHT)
+        stored = await self._stored_config(summoner_name)
         return SpecialUserConfig(
-            vote_weight=max(1, vote_weight),
-            allow_multiple_votes=allow_multiple_votes,
-            max_votes=max(1, max_votes),
+            vote_weight=self.SPECIAL_VOTE_WEIGHT,
+            allow_multiple_votes=bool(stored.get("allowMultipleVotes", False)),
+            max_votes=max(1, int(stored.get("maxVotes") or 1)),
         )
 
     async def update_user_config(
         self,
         summoner_name: str,
         *,
-        vote_weight: Optional[int] = None,
         allow_multiple_votes: Optional[bool] = None,
         max_votes: Optional[int] = None,
     ) -> SpecialUserConfig:
         """
-        Atualiza configuração persistida do usuário especial.
+        Atualiza configuração persistida do usuário especial. O peso não muda (E463).
         """
         if not self._session:
             raise RuntimeError("Session is required to update special user config")
 
         current = await self.get_user_config(summoner_name)
         updated = SpecialUserConfig(
-            vote_weight=max(1, vote_weight if vote_weight is not None else current.vote_weight),
+            vote_weight=current.vote_weight,
             allow_multiple_votes=(
                 allow_multiple_votes
                 if allow_multiple_votes is not None
@@ -163,12 +119,25 @@ class SpecialUserService:
             SQLAlchemySettingRepository,
         )
 
+        stored = await self._stored_config(summoner_name)  # o voteWeight antigo fica como está
+        stored.update(allowMultipleVotes=updated.allow_multiple_votes, maxVotes=updated.max_votes)
         repo = SQLAlchemySettingRepository(self._session)
-        await repo.set_value(
-            self._config_key(summoner_name),
-            json.dumps(updated.to_dict()),
-        )
+        await repo.set_value(self._config_key(summoner_name), json.dumps(stored))
         return updated
+
+    async def _stored_config(self, summoner_name: str) -> dict:
+        if not self._session:
+            return {}
+        from app.infrastructure.repositories.setting_repository_impl import (
+            SQLAlchemySettingRepository,
+        )
+
+        repo = SQLAlchemySettingRepository(self._session)
+        try:
+            payload = json.loads(await repo.get_value(self._config_key(summoner_name)) or "{}")
+        except json.JSONDecodeError:
+            return {}
+        return payload if isinstance(payload, dict) else {}
     
     async def add_special_user(self, summoner_name: str) -> bool:
         """

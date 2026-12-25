@@ -17,8 +17,6 @@ class LpChangeResult:
     """Resultado do cálculo de LP para um jogador."""
     
     summoner_name: str
-    old_lp: int
-    new_lp: int
     lp_change: int
     old_mmr: int
     new_mmr: int
@@ -67,7 +65,6 @@ class LpCalculationService:
     
     # Constantes
     DEFAULT_K_FACTOR = 24
-    DEFAULT_LP = 1000
     DEFAULT_MMR = 1200
 
     # Fatores de ajuste
@@ -77,7 +74,6 @@ class LpCalculationService:
     # Limites
     MIN_LP_CHANGE = 10
     MAX_LP_CHANGE = 40
-    MIN_LP = 0
     
     def __init__(
         self,
@@ -176,19 +172,15 @@ class LpCalculationService:
         Returns:
             Resultado com LP e MMR antigos e novos
         """
-        old_lp = player.custom_lp or self.DEFAULT_LP
-        old_mmr = player.custom_mmr or self.DEFAULT_MMR
+        old_mmr = self.DEFAULT_MMR if player.custom_mmr is None else player.custom_mmr
         
         lp_change = self.calculate_lp_change(old_mmr, opponent_avg_mmr, won)
         mmr_change = self.calculate_mmr_change(old_mmr, opponent_avg_mmr, won)
         
-        new_lp = max(self.MIN_LP, old_lp + lp_change)
         new_mmr = old_mmr + mmr_change
         
         return LpChangeResult(
             summoner_name=player.summoner_name,
-            old_lp=old_lp,
-            new_lp=new_lp,
             lp_change=lp_change,
             old_mmr=old_mmr,
             new_mmr=new_mmr,
@@ -254,61 +246,12 @@ class LpCalculationService:
             red_team=red_team_result,
         )
     
-    def recalculate_all_lp(
-        self,
-        players: list[Player],
-        matches: list[dict],  # [{winner: TeamSide, blue_team: [names], red_team: [names]}]
-    ) -> dict[str, int]:
-        """
-        Recalcula LP de todos os jogadores baseado no histórico.
-        
-        Útil para recalibração do sistema.
-        
-        Args:
-            players: Lista de jogadores
-            matches: Histórico de partidas ordenado
-        
-        Returns:
-            Dicionário {summoner_name: new_lp}
-        """
-        # Inicializa todos com LP padrão
-        lp_map = {p.summoner_name: self.DEFAULT_LP for p in players}
-        mmr_map = {p.summoner_name: self.DEFAULT_MMR for p in players}
-        
-        # Mapeia jogadores por nome
-        # Processa cada partida em ordem
-        for match in matches:
-            winner = match["winner"]
-            blue_names = match["blue_team"]
-            red_names = match["red_team"]
-            
-            # Calcula MMR médio
-            blue_avg_mmr = sum(mmr_map.get(n, self.DEFAULT_MMR) for n in blue_names) / len(blue_names)
-            red_avg_mmr = sum(mmr_map.get(n, self.DEFAULT_MMR) for n in red_names) / len(red_names)
-            
-            blue_won = winner == TeamSide.BLUE
-            
-            # Atualiza LP/MMR de cada jogador
-            for name in blue_names:
-                lp_change = self.calculate_lp_change(mmr_map[name], red_avg_mmr, blue_won)
-                mmr_change = self.calculate_mmr_change(mmr_map[name], red_avg_mmr, blue_won)
-                lp_map[name] = max(self.MIN_LP, lp_map[name] + lp_change)
-                mmr_map[name] += mmr_change
-            
-            for name in red_names:
-                lp_change = self.calculate_lp_change(mmr_map[name], blue_avg_mmr, not blue_won)
-                mmr_change = self.calculate_mmr_change(mmr_map[name], blue_avg_mmr, not blue_won)
-                lp_map[name] = max(self.MIN_LP, lp_map[name] + lp_change)
-                mmr_map[name] += mmr_change
-        
-        return lp_map
-    
     def _calculate_team_avg_mmr(self, players: list[Player]) -> int:
         """Calcula MMR médio de um time."""
         if not players:
             return self.DEFAULT_MMR
         
-        total = sum(p.custom_mmr or self.DEFAULT_MMR for p in players)
+        total = sum(self.DEFAULT_MMR if p.custom_mmr is None else p.custom_mmr for p in players)
         return int(total / len(players))
 
 

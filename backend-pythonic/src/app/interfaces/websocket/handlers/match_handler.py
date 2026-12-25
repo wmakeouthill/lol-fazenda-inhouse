@@ -307,6 +307,7 @@ class MatchHandler(BaseHandler):
                 "linked": flow_result.linked,
                 "linkedWinner": flow_result.linked_winner,
                 "linkReason": flow_result.link_reason,
+                "linkGameId": flow_result.link_game_id,
             },
         )
     

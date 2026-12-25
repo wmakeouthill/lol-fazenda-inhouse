@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -191,3 +192,16 @@ def _build_lcu_match_payload() -> dict[str, Any]:
             },
         ],
     }
+
+
+def test_e451_quem_tem_zero_de_mmr_entra_na_media_com_zero() -> None:
+    service = MatchSimulationService(_FakeMatchRepository(), _FakePlayerRepository())
+    players = {
+        "zero#br1": SimpleNamespace(custom_mmr=0),
+        "mil#br1": SimpleNamespace(custom_mmr=1000),
+        "novo#br1": SimpleNamespace(custom_mmr=None),
+    }
+
+    assert service._calculate_average_mmr(["Zero#BR1", "Mil#BR1"], players) == 500
+    # sem MMR nenhum continua valendo o padrão da simulação
+    assert service._calculate_average_mmr(["Novo#BR1"], players) == 1500

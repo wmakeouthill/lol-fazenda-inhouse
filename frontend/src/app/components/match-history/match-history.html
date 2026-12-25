@@ -24,7 +24,7 @@
       <div class="history-stats" *ngIf="getCurrentMatches().length > 0">
         <div class="stat-summary">
           <span class="total-matches"
-            >{{ getCurrentMatches().length }} partidas</span
+            >{{ getCurrentMatches().length }} {{ getCurrentMatches().length === 1 ? 'partida' : 'partidas' }}</span
           >
           <span class="win-rate">{{ getWinRate() }}% de vitória</span>
         </div>

@@ -46,6 +46,7 @@ async def test_match_handler_vote_uses_flow_result_for_ack(monkeypatch) -> None:
         linked=True,
         linked_winner="blue",
         link_reason=None,
+        link_game_id=None,
     )
 
     async def fake_run(_action):

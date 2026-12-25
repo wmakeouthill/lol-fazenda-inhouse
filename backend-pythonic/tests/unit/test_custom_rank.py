@@ -21,3 +21,8 @@ def test_resolve_custom_rank_payloads_include_expected_keys() -> None:
     assert snake_case["custom_rank_badge_variant"] == "elite"
     assert camel_case["customRankKey"] == "fazendeiro_leao"
     assert camel_case["customRankName"] == "Fazendeiro Leao"
+
+
+def test_e451_abaixo_do_primeiro_degrau_fica_no_primeiro() -> None:
+    assert resolve_custom_rank(0).name == "Fazendeiro Bagre"
+    assert resolve_custom_rank(-1).name == "Fazendeiro Bagre"

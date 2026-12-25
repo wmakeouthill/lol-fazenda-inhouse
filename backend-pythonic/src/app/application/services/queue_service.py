@@ -371,8 +371,10 @@ class QueueService:
                     fill=p.is_fill,
                     custom_lp=int(p.custom_lp or 0),
                     custom_mmr=int(
-                        getattr(registered.get(normalize_identity(p.summoner_name)), "custom_mmr", None)
-                        or p.custom_mmr or 1200
+                        next((mmr for mmr in (
+                            getattr(registered.get(normalize_identity(p.summoner_name)), "custom_mmr", None),
+                            p.custom_mmr,
+                        ) if mmr is not None), 1200)
                     ),
                     joined_at=p.join_time,
                     wait_time_seconds=p.wait_time_seconds,

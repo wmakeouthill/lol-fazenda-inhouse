@@ -726,7 +726,8 @@ $dark-panel: #1a1a2e;
       }
 
       .setting-description {
-        margin: 8px 0 0 32px;
+        margin: 8px 0 0;
+        line-height: 1.6;
         font-size: $base-font-size;
         font-family: $pixel-font;
         color: #a09b8c;
@@ -740,6 +741,7 @@ $dark-panel: #1a1a2e;
           font-size: $base-font-size;
           font-family: $pixel-font;
           padding: 10px 20px;
+          line-height: 1.8; // em duas linhas, na janela estreita, elas se encostavam (E439)
         }
       }
     }
@@ -793,18 +795,6 @@ $dark-panel: #1a1a2e;
 
       &:hover {
         background: #5a5a5a;
-        transform: translateY(-2px);
-      }
-    }
-
-    &.btn-outline {
-      background: transparent;
-      color: #c8aa6e;
-      border: 2px solid #c8aa6e;
-
-      &:hover {
-        background: #c8aa6e;
-        color: #1e2328;
         transform: translateY(-2px);
       }
     }
@@ -1375,17 +1365,6 @@ $dark-panel: #1a1a2e;
         &:hover {
           background-color: #ec971f;
           transform: translateY(-1px);
-        }
-      }
-
-      &.btn-outline {
-        background-color: transparent;
-        color: #a09b8c;
-        border: 1px solid #5a5a5a;
-
-        &:hover {
-          background-color: #5a5a5a;
-          color: #fff;
         }
       }
     }

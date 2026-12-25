@@ -348,7 +348,9 @@ class MatchSimulationService:
                 "summonerName": summoner_name,
                 "playerId": player.id,
                 "puuid": participant.get("puuid"),
-                "mmr": int(player.custom_mmr or DEFAULT_SIMULATION_MMR),
+                "mmr": int(
+                    DEFAULT_SIMULATION_MMR if player.custom_mmr is None else player.custom_mmr
+                ),
                 "customLp": int(player.custom_lp or 0),
                 "teamIndex": start_index + team_offset,
                 "team": team_number,
@@ -498,7 +500,9 @@ class MatchSimulationService:
                 "gameName": game_name,
                 "tagLine": tag_line,
                 "puuid": participant.get("puuid"),
-                "mmr": int(player.custom_mmr or DEFAULT_SIMULATION_MMR),
+                "mmr": int(
+                    DEFAULT_SIMULATION_MMR if player.custom_mmr is None else player.custom_mmr
+                ),
                 "customLp": int(player.custom_lp or 0),
                 "profileIconId": 29,
                 "summonerLevel": None,
@@ -650,10 +654,11 @@ class MatchSimulationService:
         player_names: list[str],
         players_by_name: dict[str, Player],
     ) -> int:
+        found = [players_by_name.get(normalize_identity(name)) for name in player_names]
         mmr_values = [
-            int((players_by_name[normalize_identity(name)].custom_mmr or DEFAULT_SIMULATION_MMR))
-            for name in player_names
-            if normalize_identity(name) in players_by_name
+            int(DEFAULT_SIMULATION_MMR if player.custom_mmr is None else player.custom_mmr)
+            for player in found
+            if player is not None
         ]
         if not mmr_values:
             return DEFAULT_SIMULATION_MMR
@@ -664,7 +669,7 @@ class MatchSimulationService:
         team_players: list[dict[str, Any]],
     ) -> int:
         mmr_values = [
-            int(player.get("mmr") or DEFAULT_SIMULATION_MMR)
+            int(DEFAULT_SIMULATION_MMR if player.get("mmr") is None else player["mmr"])
             for player in team_players
         ]
         if not mmr_values:
