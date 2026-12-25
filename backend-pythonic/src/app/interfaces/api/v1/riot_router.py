@@ -4,11 +4,28 @@ Riot Router
 Endpoints para integração com a API da Riot Games.
 """
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from typing import Optional
+
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
 
 from app.infrastructure.external.riot_api_service import Region, RiotApiService, get_riot_api_service
+from app.interfaces.admin_access import AccessDenied, session_player
+from app.interfaces.api.v1.dependencies.names import summoner_name_header
 
-router = APIRouter(prefix="/api/riot")  # o que a tela e o proxy /api alcançam (E216)
+
+async def _require_app_session(
+    session_id: Optional[str] = Header(None, alias="X-Custom-Session-Id"),
+    claimed_name: Optional[str] = Depends(summoner_name_header),
+) -> None:
+    """Daqui sai a chave da Riot do servidor: só para quem está com o app aberto (E309)."""
+    try:
+        session_player(session_id, claimed_name)
+    except AccessDenied as denied:
+        raise HTTPException(status_code=denied.status, detail=denied.message) from denied
+
+
+# /api: o que a tela e o proxy alcançam (E216); a sessão vale para toda rota, inclusive as novas
+router = APIRouter(prefix="/api/riot", dependencies=[Depends(_require_app_session)])
 
 
 def _parse_region(region: str) -> Region:

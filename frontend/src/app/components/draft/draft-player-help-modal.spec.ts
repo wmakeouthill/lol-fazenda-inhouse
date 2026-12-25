@@ -197,6 +197,17 @@ describe('Estatísticas do jogador (P20)', () => {
     expect(text()).toMatch(/Falta para o próximo:\s*600/);
   });
 
+  it('E311: o nível 7 não é o máximo; o que falta aparece sempre que houver valor', async () => {
+    const data = stats(2);
+    Object.assign(data.masteryChampions[0], { championLevel: 12, championPointsUntilNextLevel: 600 });
+    await open('A#BR1');
+    await answer('A#BR1', data);
+    tab('mastery');
+
+    expect(text()).not.toContain('Maestria Máxima');
+    expect(text()).toMatch(/Falta para o próximo:\s*600/);
+  });
+
   it('E251: o "Í" do título não sai na fonte pixelada', async () => {
     await open('A#BR1');
     const faces = [...document.styleSheets].flatMap((sheet) => {

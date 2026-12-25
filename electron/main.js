@@ -67,6 +67,7 @@ const WebSocket = require("ws");
 const ipcMain = electron?.ipcMain || electron?.default?.ipcMain;
 const GrpcManager = require("./src/grpc/grpc_manager");
 const { DiscordIpcClient } = require("./src/discord_ipc");
+const Lol = require("./src/lol");
 
 GrpcManager.onIdentity = (summonerName, customSessionId, error) =>
   anotarConfirmacao(summonerName, customSessionId, error);
@@ -1201,32 +1202,6 @@ async function startWebSocketGateway(backendBase) {
   }
 }
 
-// ✅ NOVO: Atualizar lista de candidatos com caminho personalizado
-function updateLockfileCandidates(customPath) {
-  const customLockfile = path.join(customPath, "lockfile");
-
-  // Remover duplicatas e adicionar caminho personalizado no início
-  const allCandidates = [
-    customLockfile,
-    "C:/Riot Games/League of Legends/lockfile",
-    "D:/Riot Games/League of Legends/lockfile",
-    "E:/Riot Games/League of Legends/lockfile",
-    "F:/Riot Games/League of Legends/lockfile",
-    "G:/Riot Games/League of Legends/lockfile",
-  ];
-
-  // Remover duplicatas mantendo ordem
-  const uniqueCandidates = [...new Set(allCandidates)];
-
-  // Atualizar variável global
-  lockfileCandidates = uniqueCandidates;
-
-  safeLog(
-    "✅ [Electron] Candidatos de lockfile atualizados:",
-    uniqueCandidates
-  );
-}
-
 // ✅ NOVO: Carregar configuração personalizada do League
 function loadLeagueConfig() {
   try {
@@ -1245,7 +1220,7 @@ function loadLeagueConfig() {
           config.customLeaguePath
         );
         safeLog("✅ [Electron] Configuração salva em:", configPath);
-        updateLockfileCandidates(config.customLeaguePath);
+        pastaConfigurada = config.customLeaguePath;
         return config.customLeaguePath;
       }
     } else {
@@ -1317,22 +1292,7 @@ app.on("window-all-closed", () => {
 });
 
 // --- Lockfile watcher & reporter -------------------------------------------------
-// Parses Riot lockfile format and POSTs LCU config to backend /api/lcu/configure
-function parseLockfileContent(content) {
-  // expected: <name>:<pid>:<port>:<password>:<protocol>
-  const parts = (content || "").trim().split(":");
-  if (parts.length >= 5) {
-    return {
-      name: parts[0],
-      pid: parts[1],
-      port: Number.parseInt(parts[2], 10) || 0,
-      password: parts[3],
-      protocol: parts[4],
-    };
-  }
-  return null;
-}
-
+// POSTs LCU config to backend /api/lcu/configure
 function postConfigToBackend(backendBase, cfg) {
   try {
     const url = new URL("/api/lcu/configure", backendBase).toString();
@@ -1406,64 +1366,18 @@ function shouldPushLcuConfigToBackend(backendBase) {
 }
 
 function startLockfileWatcher(backendBase) {
-  const candidates = [
-    "C:/Riot Games/League of Legends/lockfile",
-    "D:/Riot Games/League of Legends/lockfile",
-    "E:/Riot Games/League of Legends/lockfile",
-    path.join(
-      process.env.LOCALAPPDATA || "",
-      "Riot Games",
-      "League of Legends",
-      "lockfile"
-    ),
-    path.join(
-      process.env.USERPROFILE || "",
-      "AppData",
-      "Local",
-      "Riot Games",
-      "League of Legends",
-      "lockfile"
-    ),
-  ];
-
   let lastSeen = "";
   let loggedLegacyPushSkip = false;
 
-  // handle single candidate path: return true if the path exists (so we should stop searching)
-  function handleCandidate(p) {
-    if (!p) return false;
-    if (!fs.existsSync(p)) return false;
-    try {
-      const content = fs.readFileSync(p, { encoding: "utf8" });
-      if (content && content !== lastSeen) {
-        lastSeen = content;
-        const parsed = parseLockfileContent(content);
-        if (parsed) {
-          safeLog("lockfile parsed", parsed);
-          if (shouldPushLcuConfigToBackend(backendBase)) {
-            postConfigToBackend(backendBase, parsed);
-          } else if (!loggedLegacyPushSkip) {
-            loggedLegacyPushSkip = true;
-            safeLog(
-              "ℹ️ [Electron] Push legado /api/lcu/configure ignorado para backend não local",
-              backendBase
-            );
-          }
-
-        } else {
-          safeLog("lockfile found but could not parse", p);
-        }
-      }
-      return true; // path exists -> stop after first found path
-    } catch (err) {
-      safeLog("error reading lockfile candidate", p, String(err));
-      return false; // error reading this candidate, continue to next
-    }
-  }
-
   function probeOnce() {
-    for (const p of candidates) {
-      if (handleCandidate(p)) return;
+    const info = readLockfileInfo();
+    if (!info || `${info.port}:${info.password}` === lastSeen) return;
+    lastSeen = `${info.port}:${info.password}`;
+    if (shouldPushLcuConfigToBackend(backendBase)) {
+      postConfigToBackend(backendBase, info);
+    } else if (!loggedLegacyPushSkip) {
+      loggedLegacyPushSkip = true;
+      safeLog("ℹ️ [Electron] Push legado /api/lcu/configure ignorado para backend não local", backendBase);
     }
   }
 
@@ -1477,8 +1391,6 @@ function startLockfileWatcher(backendBase) {
   app.on("will-quit", () => {
     clearInterval(iv);
   });
-
-  safeLog("lockfile watcher started, probing candidates", candidates);
 }
 
 // -------------------------------------------------------------------------------
@@ -1751,26 +1663,8 @@ let entradaPedida = null; // a última entrada do LoL cujo pedido marcado o serv
 let currentBackendBaseUrl = null;
 const pendingCriticalRendererEvents = new Map();
 
-// ✅ NOVO: Variáveis para configuração personalizada do League
-let lockfileCandidates = [
-  "C:/Riot Games/League of Legends/lockfile",
-  "D:/Riot Games/League of Legends/lockfile",
-  "E:/Riot Games/League of Legends/lockfile",
-  path.join(
-    process.env.LOCALAPPDATA || "",
-    "Riot Games",
-    "League of Legends",
-    "lockfile"
-  ),
-  path.join(
-    process.env.USERPROFILE || "",
-    "AppData",
-    "Local",
-    "Riot Games",
-    "League of Legends",
-    "lockfile"
-  ),
-];
+// pasta do LoL escolhida na configuração; as outras saem de Lol.pastasDoLol (E211)
+let pastaConfigurada = null;
 
 // Discord integration
 
@@ -3836,39 +3730,29 @@ ipcMain.handle("storage:listPlayers", async (_evt) => {
 });
 
 function readLockfileInfo() {
-  // ✅ NOVO: Usar lista de candidatos atualizada (inclui caminho personalizado)
-  for (const p of lockfileCandidates) {
-    try {
-      if (p && fs.existsSync(p)) {
-        const content = fs.readFileSync(p, "utf8");
-        const parsed = parseLockfileContent(content);
-        if (parsed) {
-          if (lastLoggedLockfilePath !== p) {
-            safeLog("✅ [Electron] Lockfile encontrado em:", p);
-            lastLoggedLockfilePath = p;
-          }
-          return {
-            host: "127.0.0.1",
-            port: parsed.port,
-            protocol: parsed.protocol,
-            password: parsed.password,
-          };
-        }
-      }
-    } catch (err) {
-      safeLog("readLockfileInfo error", String(err));
+  const info = Lol.lerLockfile(Lol.pastasDoLol(pastaConfigurada));
+  if (info) {
+    if (lastLoggedLockfilePath !== info.arquivo) {
+      safeLog("✅ [Electron] Lockfile encontrado em:", info.arquivo);
+      lastLoggedLockfilePath = info.arquivo;
     }
+    return info;
   }
   lastLoggedLockfilePath = null;
   if (Date.now() - lastMissingLockfileLogAt > 30000) {
     lastMissingLockfileLogAt = Date.now();
-    safeLog(
-      "⚠️ [Electron] Nenhum lockfile encontrado nos candidatos:",
-      lockfileCandidates
-    );
+    safeLog("⚠️ [Electron] Nenhum lockfile de um LoL aberto encontrado");
   }
   return null;
 }
+
+// D9 (E209): a página só chega ao LoL por aqui, e só com o que a tela usa
+async function pedidoDaTela(pathname, method) {
+  if (!Lol.daTela(pathname, method)) throw new Error("Pedido ao LoL não permitido");
+  return performLcuRequest("GET", pathname);
+}
+
+ipcMain.handle("lcu:request", (_event, pathname, method) => pedidoDaTela(pathname, method));
 
 function performLcuRequest(method, pathname, body, timeoutMs = 5000) {
   return new Promise((resolve, reject) => {
@@ -3893,17 +3777,7 @@ function performLcuRequest(method, pathname, body, timeoutMs = 5000) {
           "Content-Type": "application/json",
         },
       };
-      // if LCU is https with self-signed cert, allow it for local requests
-      if (isHttps) {
-        try {
-          opts.agent = new https.Agent({ rejectUnauthorized: false });
-        } catch (e) {
-          safeLog(
-            "could not create https agent to ignore self-signed certs",
-            String(e)
-          );
-        }
-      }
+      if (isHttps) opts.agent = Lol.agente; // E225: só o certificado da Riot
 
       const req = protocol.request(full, opts, (res) => {
         let data = "";

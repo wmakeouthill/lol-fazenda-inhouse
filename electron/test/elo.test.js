@@ -70,7 +70,7 @@ function carregar() {
     mainWindow: { isDestroyed: () => false, webContents: { send: (canal, dados) => tela.push({ canal, dados }) } },
     setTimeout() {}, clearTimeout() {},
     pendingCriticalRendererEvents: new Map(),
-    https, http: https, URL, Buffer,
+    https, http: https, URL, Buffer, Lol: require("../src/lol"),
     Date: class extends Date { static now() { return agora; } },
     fetch: async (_url, { body }) => {
       if (!servidor.no_ar) throw new Error("servidor fora");

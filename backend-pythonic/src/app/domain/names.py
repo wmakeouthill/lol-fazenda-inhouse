@@ -15,12 +15,6 @@ def clean_name(value: Any) -> str:
     return unicodedata.normalize("NFC", str(value or "")).strip()
 
 
-def riot_id_parts(summoner_name: str) -> tuple[str, str]:
-    """Nome e tag de um jogador já reconhecido; sem tag, a do Brasil."""
-    name, _, tag = clean_name(summoner_name).partition("#")
-    return name.strip(), tag.strip() or "BR1"
-
-
 def parse_riot_id(typed: str) -> tuple[str, str]:
     """Nome e tag digitados por uma pessoa: sem adivinhar o que faltou (E181)."""
     name, _, tag = clean_name(typed).partition("#")

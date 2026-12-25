@@ -116,12 +116,9 @@
                   <span class="stat-label">No nível atual:</span>
                   <span class="stat-value">{{ formatNumber(champ.championPointsSinceLastLevel) }}</span>
                 </div>
-                <div class="stat-row" *ngIf="champ.championLevel < 7 && champ.championPointsUntilNextLevel > 0">
+                <div class="stat-row" *ngIf="champ.championPointsUntilNextLevel > 0">
                   <span class="stat-label">Falta para o próximo:</span>
                   <span class="stat-value">{{ formatNumber(champ.championPointsUntilNextLevel) }}</span>
-                </div>
-                <div class="stat-row" *ngIf="champ.championLevel >= 7">
-                  <span class="stat-badge max-level">Maestria Máxima</span>
                 </div>
               </div>
             </div>

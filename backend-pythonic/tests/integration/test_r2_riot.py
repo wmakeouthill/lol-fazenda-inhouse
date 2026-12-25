@@ -2,17 +2,35 @@
 
 from __future__ import annotations
 
+import asyncio
+import re
 from types import SimpleNamespace
 from typing import Callable
 
 import httpx
 import pytest
+from fastapi import FastAPI
+from fastapi.routing import APIRoute
 
 from app.domain.exceptions import RiotApiError
 from app.infrastructure.external import riot_api_service as riot
-from tests.integration.conftest import Api, consultar
+from app.interfaces.api.v1.riot_router import router
+from app.interfaces.grpc.event_emitter import grpc_event_emitter
+from tests.integration.conftest import Api, consultar, sessao_de
 
 CONTA = {"puuid": "p" * 78, "gameName": "Ana", "tagLine": "BR1"}
+EU = "Eu#BR1"
+
+
+async def _conectar(nome: str) -> str:
+    await grpc_event_emitter.register_listener(nome, asyncio.Queue(), sessao_de(nome))
+    return sessao_de(nome)
+
+
+async def _riot(api: Api, url: str) -> httpx.Response:
+    """Pedido de um jogador com o app aberto: as rotas da Riot exigem a sessão (E309)."""
+    await _conectar(EU)
+    return await api.pedir(url, nome=EU, metodo="GET")
 
 
 class RiotFalsa:
@@ -77,7 +95,7 @@ async def test_e213_a_chave_salva_na_tela_vale_no_pedido_seguinte(api: Api, fals
 async def test_e214_pedido_do_usuario_nao_fica_preso_no_429(api: Api, falsa: RiotFalsa) -> None:
     falsa.responder = lambda _: httpx.Response(429, headers={"Retry-After": "120"})
 
-    resposta = await api.pedir("/riot/account/Ana/BR1", metodo="GET")
+    resposta = await _riot(api, "/riot/account/Ana/BR1")
 
     assert resposta.status_code == 429, resposta.text
     assert resposta.headers["Retry-After"] == "120"
@@ -117,8 +135,8 @@ async def test_e215_formato_atual_por_puuid(api: Api, falsa: RiotFalsa) -> None:
         200, json=[fila] if "league" in p.url.path else atual
     )
 
-    jogador = await api.pedir("/riot/summoner/puuid/abc", metodo="GET")
-    ranked = await api.pedir("/riot/ranked/abc", metodo="GET")
+    jogador = await _riot(api, "/riot/summoner/puuid/abc")
+    ranked = await _riot(api, "/riot/ranked/abc")
 
     assert jogador.status_code == 200 and jogador.json()["summoner_level"] == 30, jogador.text
     assert ranked.status_code == 200 and ranked.json()[0]["tier"] == "GOLD", ranked.text
@@ -126,7 +144,7 @@ async def test_e215_formato_atual_por_puuid(api: Api, falsa: RiotFalsa) -> None:
 
 
 async def test_e216_as_rotas_da_riot_ficam_sob_api_riot(api: Api, falsa: RiotFalsa) -> None:
-    resposta = await api.pedir("/riot/account/Ana/BR1", metodo="GET")
+    resposta = await _riot(api, "/riot/account/Ana/BR1")
 
     assert resposta.status_code == 200, resposta.text
     assert resposta.json()["puuid"] == CONTA["puuid"]
@@ -144,7 +162,7 @@ async def test_e217_erro_da_riot_chega_em_portugues(
 ) -> None:
     falsa.responder = lambda _: httpx.Response(da_riot, text='{"status":{"message":"Forbidden"}}')
 
-    resposta = await api.pedir("/riot/account/Ana/BR1", metodo="GET")
+    resposta = await _riot(api, "/riot/account/Ana/BR1")
 
     assert resposta.status_code == nosso, resposta.text
     assert trecho in resposta.json()["detail"]
@@ -160,7 +178,7 @@ async def test_e217_riot_sem_resposta_nao_vira_erro_interno(
 
     falsa.responder = cair
 
-    resposta = await api.pedir("/riot/account/Ana/BR1", metodo="GET")
+    resposta = await _riot(api, "/riot/account/Ana/BR1")
 
     assert resposta.status_code == 504, resposta.text
     assert "não respondeu" in resposta.json()["detail"]
@@ -195,8 +213,8 @@ async def test_e228_a_regiao_de_um_pedido_nao_muda_a_dos_outros(api: Api, falsa:
         200, json={"puuid": "a", "profileIconId": 1, "revisionDate": 1, "summonerLevel": 1}
     )
 
-    await api.pedir("/riot/summoner/puuid/a?region=euw1", metodo="GET")
-    await api.pedir("/riot/summoner/puuid/b", metodo="GET")
+    await _riot(api, "/riot/summoner/puuid/a?region=euw1")
+    await _riot(api, "/riot/summoner/puuid/b")
 
     assert [p.url.host for p in falsa.pedidos] == ["euw1.api.riotgames.com", "br1.api.riotgames.com"]
 
@@ -240,3 +258,48 @@ def test_e224_as_duas_fases_que_faltavam() -> None:
 
     assert GameflowPhase("CheckedIntoTournament").value == "CheckedIntoTournament"
     assert GameflowPhase("FailedToLaunch").value == "FailedToLaunch"
+
+
+async def test_e309_sem_sessao_nenhuma_rota_da_riot_usa_a_chave(api: Api, falsa: RiotFalsa) -> None:
+    from app.main import app
+
+    rotas = [
+        (metodo, rota.path)
+        for rota in app.routes
+        if isinstance(rota, APIRoute) and rota.path.startswith("/api/riot")
+        for metodo in rota.methods
+    ]
+    assert len(rotas) >= 8
+
+    for metodo, caminho in rotas:
+        url = "http://teste" + re.sub(r"{\w+}", "x", caminho)
+        resposta = await api.http.request(metodo, url)
+        assert resposta.status_code == 401, f"{caminho}: {resposta.status_code}"
+    assert falsa.pedidos == []
+
+
+async def test_e309_so_a_sessao_do_proprio_jogador_passa(api: Api, falsa: RiotFalsa) -> None:
+    sessao = await _conectar("Ana#BR1")
+    url = "/riot/account/Ana/BR1"
+
+    de_outro = await api.pedir(url, nome="Beto#BR1", sessao=sessao, metodo="GET")
+    desconhecida = await api.pedir(url, nome="Ninguem#BR1", metodo="GET")
+    assert (de_outro.status_code, desconhecida.status_code) == (403, 401)
+    assert falsa.pedidos == []
+
+    # sem special_users: não é função de administrador
+    certa = await api.pedir(url, nome="Ana#BR1", metodo="GET")
+    assert certa.status_code == 200, certa.text
+
+
+async def test_e309_rota_nova_da_riot_nasce_fechada() -> None:
+    antes = list(router.routes)
+    router.get("/nova")(lambda: {})
+    app = FastAPI()
+    app.include_router(router)
+    router.routes[:] = antes
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://teste"
+    ) as http:
+        assert (await http.get("/api/riot/nova")).status_code == 401

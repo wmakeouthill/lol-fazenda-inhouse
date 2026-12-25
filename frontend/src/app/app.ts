@@ -1263,18 +1263,25 @@ export class App implements OnInit, OnDestroy {
       clearInterval(this.lcuTelemetryInterval);
     }
 
+    // E220: com o LoL fechado, ou o jogador já identificado, uma consulta a cada 15 s
+    let skip = 0;
     const tick = async () => {
+      if (skip > 0) {
+        skip--;
+        return;
+      }
       try {
-        const [summoner, phase, session] = await Promise.all([
+        const [summoner, phase] = await Promise.all([
           electronAPI.lcu.getCurrentSummoner().catch(() => null),
-          electronAPI.lcu.getGameflowPhase().catch(() => null),
-          electronAPI.lcu.getSession().catch(() => null)
+          electronAPI.lcu.getGameflowPhase().catch(() => null)
         ]);
+        const connected = !!(summoner || phase);
+        skip = !connected || this.currentPlayer ? 2 : 0;
 
-        const payload = {
-          timestamp: new Date().toISOString(),
-          phase,
-          session: session ? { gameId: session?.gameData?.gameId, mapId: session?.mapId, queueId: session?.gameData?.queue?.id } : null,
+        // Atualizar localmente o status do LCU para a UI
+        this.lolRespondeu({
+          isConnected: connected,
+          gameflowPhase: phase,
           summoner: summoner ? {
             gameName: summoner.gameName,
             tagLine: summoner.tagLine,
@@ -1282,30 +1289,16 @@ export class App implements OnInit, OnDestroy {
             summonerId: summoner.summonerId,
             summonerLevel: summoner.summonerLevel,
             profileIconId: summoner.profileIconId
-          } : null
-        };
-
-        // Atualizar localmente o status do LCU para a UI
-        this.lolRespondeu({
-          isConnected: !!(summoner || session || phase),
-          gameflowPhase: phase,
-          summoner: payload.summoner,
+          } : null,
           lobby: undefined
         } as any);
-
-        this.apiService.sendWebSocketMessage({ type: 'lcu_status', data: payload });
       } catch (e) {
         console.warn('⚠️ [App] Falha ao coletar telemetria LCU:', e);
       }
     };
 
-    // ✅ OTIMIZADO: Usar polling mais lento quando jogador já identificado
-    const intervalTime = this.currentPlayer ? 15000 : 5000;
-
-    // Disparar imediatamente e depois repetir no intervalo
     tick();
-    this.lcuTelemetryInterval = setInterval(tick, intervalTime);
-    console.log(`📡 [App] Telemetria LCU iniciada com intervalo de ${intervalTime}ms`);
+    this.lcuTelemetryInterval = setInterval(tick, 5000);
   }
 
   // Simplificar para evitar referências indefinidas

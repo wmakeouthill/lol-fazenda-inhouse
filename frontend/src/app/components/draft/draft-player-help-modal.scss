@@ -504,21 +504,6 @@ $dark-panel: #1a1a2e;
   }
 }
 
-.stat-badge {
-  padding: 6px 10px;
-  background: rgba(255, 255, 0, 0.2);
-  border: 2px solid $cyber-yellow;
-  border-radius: 3px;
-  color: $cyber-yellow;
-  font-size: $base-font-size;
-  font-weight: 700;
-  font-family: $pixel-font;
-  text-align: center;
-  text-transform: uppercase;
-  text-shadow: 0 0 5px $cyber-yellow;
-  box-shadow: 0 0 8px rgba(255, 255, 0, 0.3);
-}
-
 /* Footer */
 .modal-footer {
   padding: 16px 24px;

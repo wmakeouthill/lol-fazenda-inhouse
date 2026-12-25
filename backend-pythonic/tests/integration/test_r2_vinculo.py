@@ -188,6 +188,13 @@ async def test_e181_nome_sem_formato_e_recusado_com_o_exemplo(
     assert await _vinculos() == []
 
 
+async def test_e312_nome_sem_tag_nao_ganha_br1_no_vinculo(api: Api) -> None:
+    recusa = await _confirmar(api, "SemTag", D_ANA)
+
+    assert recusa.status_code == 409 and "Nome#TAG" in recusa.json()["detail"], recusa.text
+    assert await _vinculos() == []
+
+
 async def test_e187_alterar_que_falha_nao_perde_o_vinculo(api: Api, monkeypatch) -> None:
     from app.infrastructure.repositories import SQLAlchemyDiscordLolLinkRepository as Repo
 

@@ -333,7 +333,8 @@ test("E68: pedido ao LoL que nunca responde desiste no prazo", async () => {
   const req = pedidoMudo();
   const contexto = vm.createContext({
     readLockfileInfo: () => ({ protocol: "https", host: "127.0.0.1", port: 1, password: "x" }),
-    https: { Agent: class {}, request: () => req },
+    Lol: require("../src/lol"),
+    https: { request: () => req },
     http: {},
     URL,
     Buffer,
@@ -346,26 +347,32 @@ test("E68: pedido ao LoL que nunca responde desiste no prazo", async () => {
 
 test("E68: o mesmo prazo vale para o pedido ao LoL feito pela ponte da tela", async () => {
   const req = pedidoMudo();
+  const principal = vm.createContext({
+    readLockfileInfo: () => ({ protocol: "https", host: "127.0.0.1", port: 1, password: "x" }),
+    Lol: require("../src/lol"),
+    https: { request: () => req },
+    http: {},
+    URL,
+    Buffer,
+    safeLog() {},
+  });
+  for (const nome of ["performLcuRequest", "pedidoDaTela"]) {
+    vm.runInContext(main.match(new RegExp(`^(async )?function ${nome}[\\s\\S]*?^}`, "m"))[0], principal);
+  }
   let exposto = null;
   const falsos = {
     electron: {
       contextBridge: { exposeInMainWorld: (_nome, api) => (exposto = api) },
-      ipcRenderer: { on() {}, invoke() {}, send() {}, sendSync() {}, removeAllListeners() {} },
+      // o preload só repassa: quem fala com o LoL é o processo principal (E209)
+      ipcRenderer: { on() {}, invoke: (_canal, ...args) => principal.pedidoDaTela(...args), send() {}, sendSync() {} },
     },
-    fs: { existsSync: () => true, readFileSync: () => "LeagueClient:1:1000:x:https" },
-    path,
-    https: { Agent: class {}, request: () => req },
-    url: { URL },
   };
   vm.runInNewContext(lerFonte("preload.js"), {
     require: (nome) => falsos[nome] ?? {},
     process: { env: {}, versions: {} },
     console: { log() {}, warn() {}, error() {} },
-    Buffer,
-    setTimeout,
-    clearTimeout,
   });
-  await assert.rejects(noPrazo(exposto.lcu.request("/x")), /LCU/);
+  await assert.rejects(noPrazo(exposto.lcu.getGameflowPhase()), /LCU/);
   assert.strictEqual(req.prazo, 5000);
 });
 

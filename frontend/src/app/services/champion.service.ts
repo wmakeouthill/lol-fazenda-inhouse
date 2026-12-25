@@ -1,7 +1,7 @@
 import { Injectable } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { Observable, of, BehaviorSubject } from 'rxjs';
-import { map, catchError, tap } from 'rxjs/operators';
+import { map, catchError, switchMap, tap } from 'rxjs/operators';
 import { DataDragonService } from './data-dragon.service';
 
 export interface ChampionData {
@@ -158,7 +158,8 @@ export class ChampionService {
 
     this.loadingSubject.next(true);
 
-    return this.http.get<ChampionResponse>(`${this.dataDragon.baseUrl}/data/pt_BR/champion.json`).pipe(
+    return this.dataDragon.resolveVersion().pipe(
+      switchMap(() => this.http.get<ChampionResponse>(`${this.dataDragon.baseUrl}/data/pt_BR/champion.json`)),
       tap(response => {
         console.log('🔍 [ChampionService] Loaded champions from Data Dragon:', Object.keys(response.data).length);
 

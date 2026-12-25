@@ -7,7 +7,7 @@ por Discord e um Discord por LoL, e ninguém tira o vínculo confirmado de outra
 
 from app.domain.entities.discord_lol_link import DiscordLolLink
 from app.domain.exceptions import DiscordLinkRefused
-from app.domain.names import normalize_identity, riot_id_parts
+from app.domain.names import normalize_identity, parse_riot_id
 from app.domain.repositories.discord_lol_link_repository import DiscordLolLinkRepository
 
 
@@ -26,7 +26,10 @@ async def save_link(
     `replace` é o dono do Discord pedindo para trocar (/alterar).
     Devolve o que foi feito ("created", "updated" ou "unchanged") e o nome gravado.
     """
-    game_name, tag_line = riot_id_parts(summoner_name)
+    try:
+        game_name, tag_line = parse_riot_id(summoner_name)  # sem a tag não há conta certa (E312)
+    except ValueError as error:
+        raise DiscordLinkRefused(str(error)) from error
     full_name = f"{game_name}#{tag_line}"
     await repo.lock_writes()
 

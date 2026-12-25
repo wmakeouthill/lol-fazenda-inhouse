@@ -1,21 +1,44 @@
 import { Injectable } from '@angular/core';
-import { BehaviorSubject, Observable } from 'rxjs';
+import { HttpClient } from '@angular/common/http';
+import { BehaviorSubject, Observable, of } from 'rxjs';
+import { catchError, map, shareReplay } from 'rxjs/operators';
 
 /**
  * Serviço centralizado para gerenciar a versão do Data Dragon.
  * 
- * A versão é carregada do backend via /api/config/settings e
- * armazenada em memória para uso em toda a aplicação.
+ * Vale a versão configurada no backend (/api/config/settings); sem ela,
+ * a mais nova do Data Dragon.
  */
 @Injectable({
     providedIn: 'root'
 })
 export class DataDragonService {
-    /** Versão padrão caso não seja possível obter do backend */
+    /** Reserva para quando nem o backend nem o Data Dragon dizem a versão */
     private readonly DEFAULT_VERSION = '15.19.1';
 
     private _version$ = new BehaviorSubject<string>(this.DEFAULT_VERSION);
     private _initialized = false;
+    private _latest$?: Observable<string>;
+
+    constructor(private readonly http: HttpClient) { }
+
+    /** Sem versão configurada, a mais nova: a mesma que o servidor usa para sortear campeões (E208). */
+    resolveVersion(): Observable<string> {
+        if (this._initialized) return of(this.version);
+        this._latest$ ??= this.http.get<string[]>('https://ddragon.leagueoflegends.com/api/versions.json').pipe(
+            map(versions => {
+                // a configurada que chegou durante a consulta vence
+                if (!this._initialized && versions?.[0]) this._version$.next(versions[0]);
+                return this.version;
+            }),
+            catchError(() => {
+                this._latest$ = undefined; // a próxima carga pergunta de novo
+                return of(this.version);
+            }),
+            shareReplay(1),
+        );
+        return this._latest$;
+    }
 
     /** Observable da versão atual do Data Dragon */
     get version$(): Observable<string> {

@@ -1,73 +1,5 @@
 "use strict";
 const { contextBridge, ipcRenderer } = require("electron");
-const fs = require("fs");
-const path = require("path");
-
-// ⚠️ LOGS DESABILITADOS - Não criar arquivos .log na raiz
-function appendLogLinePre(line) {
-  // Os logs continuam no console, mas não são salvos em arquivo
-  return; // Desabilitado
-}
-
-function sanitizeBody(b) {
-  try {
-    if (b === null || b === undefined) return b;
-    if (
-      typeof b === "string" ||
-      typeof b === "number" ||
-      typeof b === "boolean"
-    )
-      return b;
-    const redact = [
-      "password",
-      "auth",
-      "token",
-      "authorization",
-      "Authorization",
-    ];
-    const out = Array.isArray(b) ? [] : {};
-    for (const k in b) {
-      out[k] = redact.includes(k) ? "<redacted>" : b[k];
-    }
-    return out;
-  } catch (e) {
-    return String(b);
-  }
-}
-
-// Read lockfile from the game installation folder with fallback support
-function readLockfile() {
-  const fs = require("fs");
-  const candidates = [
-    "C:/Riot Games/League of Legends/lockfile",
-    "D:/Riot Games/League of Legends/lockfile",
-    "E:/Riot Games/League of Legends/lockfile",
-  ];
-
-  for (const path of candidates) {
-    if (fs.existsSync(path)) {
-      try {
-        const content = fs.readFileSync(path, "utf8");
-        try {
-          appendLogLinePre(
-            "[preload] readLockfile content=" + content.replace(/\r?\n/g, " ")
-          );
-        } catch (e) {}
-        const parts = content.split(":");
-        if (parts.length < 5) continue;
-        const port = parseInt(String(parts[2]).trim(), 10);
-        const password = String(parts[3]).trim();
-        const protocol = String(parts[4]).trim().toLowerCase();
-        return { host: "127.0.0.1", port, protocol, password };
-      } catch (e) {
-        // Continue to next candidate if reading fails
-        continue;
-      }
-    }
-  }
-
-  return null;
-}
 
 const electronAPI = {
   getVersion: () => process.versions?.electron || "unknown",
@@ -176,75 +108,8 @@ const electronAPI = {
   /** Qual Discord está aberto neste PC ({success, id, username}). */
   discordLocalUser: () => ipcRenderer.invoke("discord:local-user"),
   lcu: {
-    request: async (pathname, method, body) => {
-      const info = readLockfile();
-      if (!info) throw new Error("LCU lockfile not found");
-      const https = require("https");
-      const { URL } = require("url");
-      const base = `${info.protocol}://${info.host}:${info.port}`;
-      const url = new URL(
-        pathname.startsWith("/") ? pathname : `/${pathname}`,
-        base
-      );
-      const auth =
-        "Basic " + Buffer.from(`riot:${info.password}`).toString("base64");
-      method = method || "GET";
-      let payload;
-      if (body !== undefined && body !== null)
-        payload = typeof body === "string" ? body : JSON.stringify(body);
-      return new Promise((resolve, reject) => {
-        const opts = {
-          method,
-          headers: { Authorization: auth, "Content-Type": "application/json" },
-        };
-        // When connecting to the local LCU over HTTPS, Riot uses a self-signed
-        // certificate. Allow the preload helper to accept that for local dev by
-        // using an agent that does not reject unauthorized certificates.
-        try {
-          if (String(url.protocol || "").startsWith("https")) {
-            opts.agent = new https.Agent({ rejectUnauthorized: false });
-          }
-        } catch (e) {
-          /* ignore */
-        }
-
-        const req = https.request(url, opts, (res) => {
-          let data = "";
-          res.on("data", (c) => (data += c));
-          res.on("end", () => {
-            try {
-              const isJson = (res.headers["content-type"] || "").includes(
-                "application/json"
-              );
-              const parsed = isJson && data ? JSON.parse(data) : data;
-              try {
-                appendLogLinePre(
-                  "[preload] lcu request " +
-                    method +
-                    " " +
-                    pathname +
-                    " -> status=" +
-                    res.statusCode +
-                    " body=" +
-                    JSON.stringify(sanitizeBody(parsed))
-                );
-              } catch (e) {}
-              if (res.statusCode >= 200 && res.statusCode < 300)
-                resolve(parsed);
-              else reject(new Error(`LCU ${res.statusCode}`));
-            } catch (e) {
-              reject(e instanceof Error ? e : new Error(String(e)));
-            }
-          });
-        });
-        req.on("error", (err) =>
-          reject(err instanceof Error ? err : new Error(String(err)))
-        );
-        req.setTimeout(5000, () => req.destroy(new Error("LCU não respondeu")));
-        if (payload) req.write(payload);
-        req.end();
-      });
-    },
+    // o app (processo principal) lê o lockfile, confere a lista e fala com o LoL (E209)
+    request: (pathname, method) => ipcRenderer.invoke("lcu:request", pathname, method),
   },
 };
 
@@ -441,6 +306,7 @@ electronAPI.lcu.getCurrentSummoner = async () => {
 
 electronAPI.lcu.getGameflowPhase = async () =>
   electronAPI.lcu.request("/lol-gameflow/v1/gameflow-phase", "GET");
+// fora da lista, o app recusa; fica porque uma tela antiga ainda chama e trata o erro
 electronAPI.lcu.getSession = async () =>
   electronAPI.lcu.request("/lol-gameflow/v1/session", "GET");
 electronAPI.lcu.getMatchHistory = async () => {

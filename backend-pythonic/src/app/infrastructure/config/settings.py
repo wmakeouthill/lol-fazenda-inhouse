@@ -118,7 +118,6 @@ class Settings(BaseSettings):
     RIOT_API_BASE_URL: str = "https://americas.api.riotgames.com"
     
     # === Data Dragon ===
-    DATA_DRAGON_VERSION: str = "14.1.1"
     DATA_DRAGON_BASE_URL: str = "https://ddragon.leagueoflegends.com"
     
     # === Discord ===

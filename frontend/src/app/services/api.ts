@@ -633,18 +633,6 @@ export class ApiService {
       catchError(this.handleError)
     );
   }
-  // Método para buscar dados básicos do jogador (para modo Browser ou fallback)
-  // Endpoint alternativo para obter dados do LCU
-  getCurrentPlayerDebug(): Observable<any> {
-    return this.http.get(`${this.baseUrl}/lcu/current-summoner`, {
-      headers: this.getAuthenticatedHeaders()
-    })
-      .pipe(
-        retry(1), // Tentar novamente uma vez se falhar
-        catchError(this.handleError)
-      );
-  }
-
   // Queue endpoints
   getQueueStatus(currentPlayerDisplayName?: string): Observable<QueueStatus> {
     let url = `${this.baseUrl}/queue/status`;
@@ -876,12 +864,18 @@ export class ApiService {
 
   // LCU endpoints
   getLCUStatus(): Observable<LCUStatus> {
-    return this.http.get<LCUStatus>(`${this.baseUrl}/lcu/status`, {
+    return this.http.get<LCUStatus & { connected?: boolean }>(`${this.baseUrl}/lcu/status`, {
       headers: this.getAuthenticatedHeaders()
     })
       .pipe(
+        map(status => ({ ...status, isConnected: !!(status?.isConnected ?? status?.connected) })),
         catchError(this.handleError)
       );
+  }
+
+  /** O LoL do jogador só o app alcança: o servidor não tem rota para isto (E221). */
+  private onlyInApp(what: string): Observable<never> {
+    return throwError(() => new Error(`${what} só está disponível no app, com o LoL aberto.`));
   }
 
   // Get match history from LCU (single page)
@@ -908,11 +902,7 @@ export class ApiService {
       });
     }
 
-    console.log('🔍 [API] Using HTTP fallback');
-    // Fallback: Backend exposes /api/lcu/match-history which returns a CompletableFuture<ResponseEntity<Map>>
-    return this.http.get(`${this.baseUrl}/lcu/match-history`, {
-      headers: this.getAuthenticatedHeaders()
-    }).pipe(catchError(this.handleError));
+    return this.onlyInApp('O histórico do LoL');
   }
 
   // NEW: Get LCU game details by gameId (via Electron gateway when available)
@@ -927,10 +917,7 @@ export class ApiService {
       }).pipe(catchError(this.handleError));
     }
 
-    // HTTP fallback through backend proxy if exposed
-    return this.tryWithFallback(`/lcu/games/${gameId}`, 'GET').pipe(
-      catchError(this.handleError)
-    );
+    return this.onlyInApp('O detalhe da partida do LoL');
   }
 
   // Aggregate helper used by UI to request LCU history with pagination/flags
@@ -1177,47 +1164,7 @@ export class ApiService {
       );
     }
 
-    // Modo web: usar backend
-    return this.http.get(`${this.baseUrl}/lcu/current-summoner`, {
-      headers: this.getAuthenticatedHeaders()
-    })
-      .pipe(
-        map((resp: any) => {
-          if (resp && typeof resp === 'object') {
-            let summonerData = resp;
-            if (resp.summoner) summonerData = resp.summoner;
-            if (resp.data?.summoner) summonerData = resp.data.summoner;
-
-            // ✅ NOVO: Armazenar summonerName para headers HTTP
-            const name = fullName(summonerData);
-            if (name) this.setCurrentSummonerName(name);
-
-            return summonerData;
-          }
-          return resp;
-        }),
-        catchError(this.handleError)
-      );
-  }
-
-  createLobby(gameMode: string = 'CLASSIC'): Observable<any> {
-    return this.http.post(`${this.baseUrl}/lcu/create-lobby`, {
-      gameMode
-    }, {
-      headers: this.getAuthenticatedHeaders()
-    }).pipe(
-      catchError(this.handleError)
-    );
-  }
-
-  invitePlayers(summonerNames: string[]): Observable<any> {
-    return this.http.post(`${this.baseUrl}/lcu/invite-players`, {
-      summonerNames
-    }, {
-      headers: this.getAuthenticatedHeaders()
-    }).pipe(
-      catchError(this.handleError)
-    );
+    return this.onlyInApp('A conta do LoL');
   }
 
   // Settings endpoints
