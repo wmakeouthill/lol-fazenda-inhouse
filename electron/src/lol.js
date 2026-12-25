@@ -38,7 +38,8 @@ function pastasDoLol(configurada, env = process.env) {
   ].filter(Boolean);
 }
 
-// shortcut: um PID reaproveitado pelo Windows passa por LoL aberto; se acontecer, conferir o nome do processo
+// shortcut: um PID reaproveitado pelo Windows passa por LoL aberto; sozinha, a sobra dá conexão recusada.
+// Com o LoL aberto junto, ganha o lockfile mais novo (E371).
 function vivo(pid) {
   if (!(pid > 0)) return false;
   try {
@@ -51,18 +52,22 @@ function vivo(pid) {
 
 // E210: sobra de um LoL que já fechou não vale. Formato: nome:pid:porta:senha:protocolo
 function lerLockfile(pastas) {
+  let achado = null;
+  let data = -Infinity;
   for (const pasta of pastas) {
     const arquivo = path.join(pasta, "lockfile");
     try {
       const [, pid, port, password, protocol] = fs.readFileSync(arquivo, "utf8").trim().split(":");
-      if (protocol && vivo(Number(pid))) {
-        return { arquivo, host: "127.0.0.1", port: Number(port), password, protocol };
+      const gravado = fs.statSync(arquivo).mtimeMs;
+      if (protocol && gravado > data && vivo(Number(pid))) {
+        achado = { arquivo, host: "127.0.0.1", port: Number(port), password, protocol };
+        data = gravado;
       }
     } catch {
       // não existe ou não deu para ler: a próxima
     }
   }
-  return null;
+  return achado;
 }
 
 // E225: raiz pública da Riot (static.developer.riotgames.com/docs/lol/riotgames.pem). Fica aqui porque

@@ -995,54 +995,6 @@ async function postCriticalEventAckToBackend(
   return data;
 }
 
-async function postMatchVoteToBackend(matchId, summonerName, lcuGameId) {
-  if (!currentBackendBaseUrl) {
-    throw new Error("Backend URL atual nao disponivel no Electron");
-  }
-
-  const customSessionId = contaAceita()?.customSessionId || buildCustomSessionId(summonerName);
-  if (!customSessionId) {
-    throw new Error("customSessionId required for match vote");
-  }
-
-  const response = await fetch(
-    `${currentBackendBaseUrl}/api/match/${matchId}/vote`,
-    {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "User-Agent": "LoL-Matchmaking-Electron/1.0.0",
-        "X-Summoner-Name": encodeNameHeader(summonerName),
-        "X-Custom-Session-Id": customSessionId,
-        ...(process.env.BACKEND_GATEWAY_TOKEN
-          ? { Authorization: "Bearer " + process.env.BACKEND_GATEWAY_TOKEN }
-          : {}),
-      },
-      body: JSON.stringify({
-        summonerName,
-        lcuGameId,
-      }),
-    }
-  );
-
-  let data = null;
-  try {
-    data = await response.json();
-  } catch (_error) {
-    data = null;
-  }
-
-  if (!response.ok || data?.success === false) {
-    throw new Error(
-      data?.detail ||
-        data?.error ||
-        `Falha ao votar na vinculacao da partida (HTTP ${response.status})`
-    );
-  }
-
-  return data;
-}
-
 async function requestDraftStateFromBackend(matchId, reason = "manual") {
   const numericMatchId = Number(matchId);
   if (!Number.isFinite(numericMatchId) || numericMatchId <= 0) {
@@ -3367,79 +3319,6 @@ ipcMain.handle("game-action-confirm-draft", async (event, draftData) => {
 });
 
 // === GAME IN PROGRESS ACTIONS ===
-ipcMain.handle("game-action-vote-game-id", async (_event, voteData) => {
-  console.log("[electron] [IPC] game-action-vote-game-id", voteData);
-  try {
-    const lcuGameId = Number(voteData?.lcuGameId ?? voteData?.gameId);
-    if (!voteData?.matchId || !Number.isFinite(lcuGameId) || lcuGameId <= 0) {
-      throw new Error("Parametros invalidos para votar na vinculacao da partida");
-    }
-
-    const summonerName = await resolveValidatedSummonerName(
-      voteData?.summonerName || voteData?.playerId
-    );
-    return await postMatchVoteToBackend(
-      voteData.matchId,
-      summonerName,
-      lcuGameId
-    );
-  } catch (error) {
-    console.error("[electron] Erro ao votar gameId via backend:", error);
-    return {
-      success: false,
-      error: error?.message || String(error),
-    };
-  }
-});
-
-ipcMain.handle("game-action-vote-winner", async (event, voteData) => {
-  console.log("[electron] 🎮 [IPC] game-action-vote-winner (gRPC)", voteData);
-  try {
-    if (!GrpcManager.isConnected) throw new Error("Servidor gRPC não conectado");
-    // Normaliza winner: "team1" -> "blue", "team2" -> "red"
-    let winner = voteData.winner;
-    if (winner === "team1") winner = "blue";
-    if (winner === "team2") winner = "red";
-    
-    const summonerName = await resolveValidatedSummonerName(
-      voteData?.summonerName || voteData?.playerId
-    );
-    const response = await GrpcManager.voteWinner(
-      summonerName,
-      voteData.matchId,
-      winner
-    );
-    return { success: response.success };
-  } catch (error) {
-    console.error("[electron] ❌ Erro ao votar vencedor (gRPC):", error);
-    return { success: false, error: error.message };
-  }
-});
-
-ipcMain.handle("game-action-report-result", async (event, resultData) => {
-  console.log("[electron] 🎮 [IPC] game-action-report-result (gRPC)", resultData);
-  try {
-    if (!GrpcManager.isConnected) throw new Error("Servidor gRPC não conectado");
-    // Normaliza winner: "team1" -> "blue", "team2" -> "red"
-    let winner = resultData.winner;
-    if (winner === "team1") winner = "blue";
-    if (winner === "team2") winner = "red";
-    
-    const summonerName = await resolveValidatedSummonerName(
-      resultData?.summonerName || resultData?.playerId
-    );
-    const response = await GrpcManager.reportResult(
-      summonerName,
-      resultData.matchId,
-      winner
-    );
-    return { success: response.success };
-  } catch (error) {
-    console.error("[electron] ❌ Erro ao reportar resultado (gRPC):", error);
-    return { success: false, error: error.message };
-  }
-});
-
 // === SPECTATOR ACTIONS (OPCIONAL - só se tiver ações de moderação) ===
 ipcMain.handle("game-action-mute-spectator", async (event, muteData) => {
   return await validateAndSendGameAction("mute_spectator", muteData);

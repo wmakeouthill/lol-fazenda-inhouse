@@ -43,16 +43,6 @@ const GrpcManager = require('./src/grpc/grpc_manager');
         }
     }
 
-    // Call VoteGameId
-    try {
-        console.log(`Attempting to vote game ID for match ${dummyMatchId}...`);
-        const response = await GrpcManager.voteGameId(dummyMatchId, summonerName, 123456);
-        console.log('Vote Game ID Response:', response);
-    } catch (e) {
-        // Expected error: Session/Match not found
-        console.log('Vote Game ID Result (Expected Error):', e.message);
-    }
-
     console.log("Test execution finished.");
     process.exit(0);
 })().catch(err => {

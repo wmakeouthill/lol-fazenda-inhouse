@@ -203,3 +203,15 @@ test("LoL reaberto com outra porta e outra senha: o pedido seguinte usa as novas
   assert.match(usados[1].url, /:6000\//);
   assert.notStrictEqual(usados[0].senha, usados[1].senha);
 });
+
+test("E371: sobra com número de processo reaproveitado perde para o lockfile mais novo", (t) => {
+  const raiz = temporaria(t);
+  // o número da sobra agora é de outro programa vivo, e a pasta dela vem antes
+  const sobra = instalar(path.join(raiz, "C"), process.pid, "velha");
+  const aberto = instalar(path.join(raiz, "D"), process.pid, "nova");
+  const ontem = new Date(Date.now() - 86_400_000);
+  fs.utimesSync(path.join(sobra, "lockfile"), ontem, ontem);
+
+  assert.strictEqual(Lol.lerLockfile([sobra, aberto]).password, "nova");
+  assert.strictEqual(Lol.lerLockfile([aberto, sobra]).password, "nova");
+});

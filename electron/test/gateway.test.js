@@ -401,7 +401,7 @@ test("E71: a recusa do servidor chega à tela como o servidor escreveu", () => {
     assert.strictEqual(actionErrorMessage(erro(code, "boom")), "Sem conexão com o servidor. Tente de novo.");
   }
   assert.strictEqual(actionErrorMessage(erro(13, "RST_STREAM")), "Erro interno no servidor. Tente de novo.");
-  const handlers = main.slice(main.indexOf('ipcMain.handle("game-action-accept-match"'), main.indexOf('ipcMain.handle("game-action-vote-game-id"'));
+  const handlers = main.slice(main.indexOf('ipcMain.handle("game-action-accept-match"'), main.indexOf("// === SPECTATOR ACTIONS"));
   assert.doesNotMatch(handlers, /error: error\.message/);
 });
 
@@ -956,4 +956,62 @@ test("E314: o app não executa no LoL o que chegar pelo canal", async () => {
   );
 
   assert.deepStrictEqual(pedidosAoLol, []);
+});
+
+test("E351: o app não oferece mais encerrar a partida por um jogador só, nem votar por gRPC", () => {
+  const fontes = [main, lerFonte("preload.js"), lerFonte("src/grpc/grpc_manager.js")].join("\n");
+  assert.doesNotMatch(fontes, /game-action-(vote-winner|vote-game-id|report-result)/);
+  assert.doesNotMatch(fontes, /\b(VoteWinner|ReportResult|VoteGameId)\(/);
+});
+
+// E403: aviso repetido ou atrasado vindo do canal. A tela confere com o servidor; o app não pode
+// guardar o aviso morto para mostrar de novo depois.
+test("E403: match_found repetido e atrasado, depois do cancelamento, não fica guardado", async () => {
+  const { contexto, avisos } = comAviso([null]);
+  const times = { teams: equipes, recipients: destinatarios };
+  const achada = evento("match.found", times);
+  for (const um of [achada, achada, evento("match.cancelled", { recipients: destinatarios }), achada]) {
+    await contexto.dispatchGrpcGatewayEvent(um);
+  }
+
+  assert.strictEqual(avisos(), 3, "o app entrega o que chega, na ordem; quem filtra é a tela");
+  contexto.pendingCriticalRendererEvents.delete("9");
+  assert.strictEqual(contexto.pendingCriticalRendererEvents.size, 1, "repetido não duplica");
+  assert.strictEqual(await contexto.replayPendingCriticalRendererEvents(), 0);
+  assert.strictEqual(contexto.pendingCriticalRendererEvents.size, 0);
+});
+
+// E401: PC suspenso. O relógio salta, a batida em voo vence e o canal é refeito.
+test("E401: depois de o PC dormir, a batida tem prazo no relógio novo e o canal é reaberto", async () => {
+  const timers = [];
+  const manager = carregarCanal(timers);
+  const prazos = [];
+  const respostas = [];
+  let fechado = 0;
+  let reabertos = 0;
+  Object.assign(manager, {
+    client: {
+      Heartbeat: (_pedido, opcoes, responder) => {
+        prazos.push(opcoes.deadline - Date.now());
+        respostas.push(responder);
+      },
+      getChannel: () => ({ getConnectivityState: () => "caido" }),
+      waitForReady: (_prazo, avisar) => setImmediate(() => avisar()),
+    },
+    isConnected: true,
+    stream: { cancel: () => fechado++ },
+    streamState: { summonerName: "Eu#BR1", customSessionId: "a" },
+    restoreStream: async () => reabertos++,
+  });
+  manager.startHeartbeatLoop();
+
+  // dorme com a batida em voo; na volta o gRPC a encerra porque o prazo passou
+  respostas.shift()(new Error("4 DEADLINE_EXCEEDED"));
+  assert.deepStrictEqual([fechado, manager.isConnected], [1, false]);
+
+  await new Promise((resolver) => setImmediate(resolver));
+  respostas.shift()(null, { server_timestamp_ms: 0 });
+
+  assert.strictEqual(reabertos, 1);
+  assert.ok(prazos.every((prazo) => prazo > 0 && prazo <= 4000), `prazos: ${prazos}`);
 });

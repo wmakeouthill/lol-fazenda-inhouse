@@ -486,25 +486,6 @@ class GrpcManager {
     });
   }
 
-  voteGameId(matchId, summonerName, gameId) {
-    return new Promise((resolve, reject) => {
-      if (!this.matchClient) return reject(new Error("Match Client not initialized"));
-
-      const request = {
-        match_id: matchId,
-        summoner_name: summonerName,
-        game_id: gameId
-      };
-
-      this.matchClient.VoteGameId(request, this.buildSessionMetadata(null, true), (error, response) => {
-        if (error) return reject(error);
-        resolve(response);
-      });
-    });
-  }
-
-  // === Draft Service Methods ===
-
   pickChampion(summonerName, matchId, championId) {
     return new Promise((resolve, reject) => {
       if (!this.draftClient) return reject(new Error("Draft Client not initialized"));
@@ -556,40 +537,6 @@ class GrpcManager {
   }
 
   // === Game Service Methods ===
-
-  voteWinner(summonerName, matchId, winner) {
-    return new Promise((resolve, reject) => {
-      if (!this.gameClient) return reject(new Error("Game Client not initialized"));
-
-      const request = {
-        summoner_name: summonerName,
-        match_id: matchId,
-        winner: winner // "blue" ou "red"
-      };
-
-      this.gameClient.VoteWinner(request, this.buildSessionMetadata(null, true), (error, response) => {
-        if (error) return reject(error);
-        resolve(response);
-      });
-    });
-  }
-
-  reportResult(summonerName, matchId, winner) {
-    return new Promise((resolve, reject) => {
-      if (!this.gameClient) return reject(new Error("Game Client not initialized"));
-
-      const request = {
-        summoner_name: summonerName,
-        match_id: matchId,
-        winner: winner // "blue" ou "red"
-      };
-
-      this.gameClient.ReportResult(request, this.buildSessionMetadata(null, true), (error, response) => {
-        if (error) return reject(error);
-        resolve(response);
-      });
-    });
-  }
 
   // === Discord Service Methods ===
 

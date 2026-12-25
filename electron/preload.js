@@ -178,30 +178,6 @@ electronAPI.gameActionConfirmDraft = (draftData) => {
   }
 };
 
-electronAPI.gameActionVoteWinner = (voteData) => {
-  try {
-    return ipcRenderer.invoke("game-action-vote-winner", voteData);
-  } catch (e) {
-    return Promise.resolve(false);
-  }
-};
-
-electronAPI.gameActionVoteGameId = (voteData) => {
-  try {
-    return ipcRenderer.invoke("game-action-vote-game-id", voteData);
-  } catch (e) {
-    return Promise.resolve({ success: false });
-  }
-};
-
-electronAPI.gameActionReportResult = (resultData) => {
-  try {
-    return ipcRenderer.invoke("game-action-report-result", resultData);
-  } catch (e) {
-    return Promise.resolve(false);
-  }
-};
-
 electronAPI.gameActionMuteSpectator = (muteData) => {
   try {
     return ipcRenderer.invoke("game-action-mute-spectator", muteData);
