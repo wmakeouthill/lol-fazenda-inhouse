@@ -1,9 +1,10 @@
 import { Component, Input, Output, EventEmitter, OnInit, OnChanges, SimpleChanges } from '@angular/core';
 import { CommonModule } from '@angular/common';
-import { HttpClient } from '@angular/common/http';
+import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
 import { ApiService } from '../../services/api';
 import { ChampionService } from '../../services/champion.service';
+import { ModalKeysDirective } from '../../utils/modal-keys';
 
 interface ChampionDraftStats {
   championId: number;
@@ -42,7 +43,7 @@ interface PlayerChampionData {
 @Component({
   selector: 'app-draft-player-help-modal',
   standalone: true,
-  imports: [CommonModule],
+  imports: [CommonModule, ModalKeysDirective],
   templateUrl: './draft-player-help-modal.html',
   styleUrls: ['./draft-player-help-modal.scss']
 })
@@ -50,13 +51,16 @@ export class DraftPlayerHelpModalComponent implements OnInit, OnChanges {
   @Input() isVisible: boolean = false;
   @Input() playerName: string = '';
   @Input() playerSummonerName: string = '';
+  @Input() myTurn = false;
+  @Input() timeRemaining = 0;
   @Output() closed = new EventEmitter<void>();
+  @Output() backToPick = new EventEmitter<void>();
 
   playerData: PlayerChampionData | null = null;
   loading: boolean = false;
   errorMessage: string = '';
   activeTab: 'draft' | 'mastery' | 'ranked' = 'draft';
-  Math = Math;
+  private request = 0;
 
   constructor(
     private readonly http: HttpClient,
@@ -69,18 +73,15 @@ export class DraftPlayerHelpModalComponent implements OnInit, OnChanges {
   }
 
   ngOnChanges(changes: SimpleChanges): void {
-    if (changes['isVisible'] && this.isVisible && this.playerSummonerName) {
-      console.log('🔵 [PlayerHelpModal] Modal opened for:', this.playerSummonerName);
-      this.loadPlayerData();
-    }
-
-    if (changes['playerSummonerName'] && this.playerSummonerName && this.isVisible) {
-      console.log('🔵 [PlayerHelpModal] Player changed:', this.playerSummonerName);
+    const opened = changes['isVisible'] || changes['playerSummonerName'];
+    if (opened && this.isVisible && this.playerSummonerName) {
       this.loadPlayerData();
     }
   }
 
   async loadPlayerData(): Promise<void> {
+    // E235: só a resposta do último pedido entra na janela
+    const request = ++this.request;
     this.loading = true;
     this.errorMessage = '';
     this.playerData = null;
@@ -102,6 +103,8 @@ export class DraftPlayerHelpModalComponent implements OnInit, OnChanges {
 
       console.log('✅ [PlayerHelpModal] Stats loaded from database:', response);
 
+      if (request !== this.request) return;
+
       if (!response.success) {
         throw new Error(response.error || 'Erro ao buscar dados');
       }
@@ -120,9 +123,13 @@ export class DraftPlayerHelpModalComponent implements OnInit, OnChanges {
 
     } catch (error: any) {
       console.error('❌ [PlayerHelpModal] Error loading data:', error);
-      this.errorMessage = error.error?.error || error.message || 'Erro ao carregar dados do jogador';
+      if (request !== this.request) return;
+      // o texto do HttpClient é em inglês e traz o endereço do servidor (E247)
+      this.errorMessage = error instanceof HttpErrorResponse
+        ? error.error?.error || 'Não foi possível falar com o servidor. Tente de novo.'
+        : error.message || 'Erro ao carregar dados do jogador';
     } finally {
-      this.loading = false;
+      if (request === this.request) this.loading = false;
     }
   }
 
@@ -203,6 +210,10 @@ export class DraftPlayerHelpModalComponent implements OnInit, OnChanges {
     if (level >= 5) return '#a855f7'; // Roxo
     if (level >= 4) return '#3b82f6'; // Azul
     return '#6b7280'; // Cinza
+  }
+
+  queueName(tier: string): string {
+    return tier.includes('FLEX') ? 'Flex' : 'Solo/Duo';
   }
 
   getTierColor(tier: string): string {

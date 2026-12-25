@@ -652,7 +652,10 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
         this.isMyTurn.set(false);
         this.showChampionModal.set(false);
         // só na passagem: quem fechou para olhar o draft não a recebe de volta a cada estado novo
-        if (!this.wasCompleted) this.showConfirmationModal.set(true);
+        if (!this.wasCompleted) {
+          this.showPlayerHelpModal.set(false); // E236: a confirmação não fica atrás das estatísticas
+          this.showConfirmationModal.set(true);
+        }
         this.wasCompleted = true;
         // ✅ CRÍTICO: Forçar detecção de mudanças para OnPush
         this.cdr.markForCheck();
@@ -704,6 +707,8 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
 
       // ✅ MELHORADO: Verificar se é a vez do jogador atual
       const myTurn = this.checkIfMyTurn();
+      // E236: chegou a minha vez, a escolha vem para a frente; o mesmo turno não fecha de novo
+      if (myTurn && !this.isMyTurn()) this.showPlayerHelpModal.set(false);
       this.isMyTurn.set(myTurn);
 
       saveLogToRoot(`🔄 [updateDraftState] isMyTurn=${myTurn}`);

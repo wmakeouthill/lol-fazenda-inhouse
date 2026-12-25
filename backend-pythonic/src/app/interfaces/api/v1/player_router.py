@@ -304,7 +304,7 @@ async def get_player_stats(
     return await service.get_stats(summoner_name)
 
 
-@router.get("/player/stats/{summoner_name}")
+@router.get("/player/stats/{summoner_name:path}")  # o Riot ID pode trazer "/" (E245)
 async def get_player_stats_for_draft(
     summoner_name: str,
     service: PlayerService = Depends(get_player_service),
@@ -317,17 +317,10 @@ async def get_player_stats_for_draft(
     """
     try:
         # Usar sessão do service para buscar o player direto
+        # a regra de nome da fila; nome parecido nunca serve (E242)
         player = await service._player_repo.get_by_summoner_name(summoner_name)
         if not player:
-            # Tenta busca case-insensitive via search
-            results = await service.search(summoner_name, limit=1)
-            if not results:
-                return {"success": False, "error": f"Jogador '{summoner_name}' não encontrado"}
-            # Rebuscar via nome exato do resultado
-            player = await service._player_repo.get_by_summoner_name(results[0].summoner_name)
-
-        if not player:
-            return {"success": False, "error": f"Jogador '{summoner_name}' não encontrado"}
+            return {"success": False, "error": f"Sem dados para o jogador '{summoner_name}'"}
 
         # --- Enriquecer player_stats_draft com championId ---
         # Banco armazena {championName, gamesPlayed, wins, losses, winRate}

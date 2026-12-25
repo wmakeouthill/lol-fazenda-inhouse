@@ -30,7 +30,7 @@ DO_JOGADOR = {
     "GET /api/queue/status", "POST /api/queue/join", "POST /api/queue/leave",
     "POST /api/queue/refresh", "GET /api/queue/my-active-match",
     "POST /api/player/save-on-login", "GET /api/player/current-details",
-    "POST /api/player/refresh-by-display-name", "GET /api/player/stats/{summoner_name}",
+    "POST /api/player/refresh-by-display-name", "GET /api/player/stats/{summoner_name:path}",
     "GET /api/", "GET /api/{summoner_name}", "GET /api/{summoner_name}/stats",
     "GET /api/rankings/top",
     "GET /api/match/", "GET /api/match/active", "GET /api/match/{match_id}",

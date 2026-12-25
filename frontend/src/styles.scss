@@ -277,3 +277,11 @@ body {
 .shadow { box-shadow: var(--shadow-sm); }
 .shadow-md { box-shadow: var(--shadow-md); }
 .shadow-lg { box-shadow: var(--shadow-lg); }
+
+// A Press Start 2P desenha o "Í" como "±" (E251): só essa letra vem de uma fonte comum.
+@font-face {
+  font-family: 'Pixel I Agudo';
+  src: local('Arial Bold'), local('Arial'); // sem serifa: o "Í" com serifa também parece "±"
+  unicode-range: U+00CD;
+  size-adjust: 130%;
+}

@@ -1,12 +1,17 @@
 <div class="modal-overlay" *ngIf="isVisible" (click)="close()" role="dialog" aria-modal="true" [attr.aria-label]="'Estatísticas de ' + playerName">
-  <div class="modal-container" (click)="$event.stopPropagation()">
+  <div class="modal-container" appModal (appEscape)="close()" (click)="$event.stopPropagation()">
     <!-- Header -->
     <div class="modal-header">
       <div class="modal-title">
         <span class="icon">📊</span>
         <h2>Estatísticas de {{ playerName || playerSummonerName }}</h2>
       </div>
-      <button class="close-btn" (click)="close()">✕</button>
+      <button class="close-btn" aria-label="Fechar" (click)="close()">✕</button>
+    </div>
+
+    <div class="turn-bar" *ngIf="myTurn">
+      <span><span role="status">⏰ Sua vez</span>: {{ timeRemaining }}s</span>
+      <button type="button" (click)="backToPick.emit()">Voltar para a escolha</button>
     </div>
 
     <!-- Tabs -->
@@ -60,7 +65,6 @@
                 <img [src]="getChampionImageUrl(champ.championId)" [alt]="champ.championName" class="champion-icon-img" />
                 <div class="champion-info">
                   <h4>{{ champ.championName }}</h4>
-                  <span class="champion-id">ID: {{ champ.championId }}</span>
                 </div>
               </div>
               <div class="champion-stats">
@@ -77,7 +81,7 @@
                   <span class="stat-value losses">{{ champ.losses }}</span>
                 </div>
                 <div class="stat-row highlight">
-                  <span class="stat-label">Win Rate:</span>
+                  <span class="stat-label">Taxa de vitória:</span>
                   <span class="stat-value" [class.high-wr]="champ.winRate >= 55" [class.low-wr]="champ.winRate < 45">
                     {{ formatWinRate(champ.winRate) }}
                   </span>
@@ -101,7 +105,6 @@
                 </div>
                 <div class="champion-info">
                   <h4>{{ champ.championName }}</h4>
-                  <span class="champion-id">ID: {{ champ.championId }}</span>
                 </div>
               </div>
               <div class="champion-stats">
@@ -109,13 +112,13 @@
                   <span class="stat-label">Pontos:</span>
                   <span class="stat-value points">{{ formatNumber(champ.championPoints) }}</span>
                 </div>
-                <div class="stat-row">
-                  <span class="stat-label">Desde Último:</span>
+                <div class="stat-row" *ngIf="champ.championPointsSinceLastLevel > 0">
+                  <span class="stat-label">No nível atual:</span>
                   <span class="stat-value">{{ formatNumber(champ.championPointsSinceLastLevel) }}</span>
                 </div>
-                <div class="stat-row" *ngIf="champ.championLevel < 7">
-                  <span class="stat-label">Até Próximo:</span>
-                  <span class="stat-value">{{ formatNumber(Math.abs(champ.championPointsUntilNextLevel)) }}</span>
+                <div class="stat-row" *ngIf="champ.championLevel < 7 && champ.championPointsUntilNextLevel > 0">
+                  <span class="stat-label">Falta para o próximo:</span>
+                  <span class="stat-value">{{ formatNumber(champ.championPointsUntilNextLevel) }}</span>
                 </div>
                 <div class="stat-row" *ngIf="champ.championLevel >= 7">
                   <span class="stat-badge max-level">Maestria Máxima</span>
@@ -137,7 +140,7 @@
                 <div class="champion-info">
                   <h4>{{ champ.championName }}</h4>
                   <span class="tier-badge" [style.background-color]="getTierColor(champ.tier)">
-                    {{ champ.tier.replace('RANKED_', '') }}
+                    {{ queueName(champ.tier) }}
                   </span>
                 </div>
               </div>
@@ -155,7 +158,7 @@
                   <span class="stat-value losses">{{ champ.losses }}</span>
                 </div>
                 <div class="stat-row highlight">
-                  <span class="stat-label">Win Rate:</span>
+                  <span class="stat-label">Taxa de vitória:</span>
                   <span class="stat-value" [class.high-wr]="champ.winRate >= 55" [class.low-wr]="champ.winRate < 45">
                     {{ formatWinRate(champ.winRate) }}
                   </span>

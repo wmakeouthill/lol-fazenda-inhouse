@@ -37,6 +37,8 @@ export class ModalKeysDirective implements AfterViewInit, OnDestroy {
 
   ngOnDestroy(): void {
     document.removeEventListener('keydown', this.onKey, true);
-    this.previous?.focus?.();
+    // só devolve o foco se ninguém o levou: a janela que abriu atrás desta fica com o teclado
+    const active = document.activeElement;
+    if (active === document.body || this.host.contains(active)) this.previous?.focus?.();
   }
 }

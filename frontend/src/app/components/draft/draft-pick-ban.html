@@ -248,7 +248,8 @@
 
   <!-- ✅ NOVO: Modal de Ajuda do Jogador -->
   <app-draft-player-help-modal [isVisible]="showPlayerHelpModal()" [playerName]="selectedPlayerNameForHelp()"
-    [playerSummonerName]="selectedPlayerForHelp()" (closed)="closePlayerHelpModal()">
+    [playerSummonerName]="selectedPlayerForHelp()" [myTurn]="isMyTurn()" [timeRemaining]="timeRemaining()"
+    (closed)="closePlayerHelpModal()" (backToPick)="closePlayerHelpModal(); openChampionModal()">
   </app-draft-player-help-modal>
 
   <!-- ✅ NOVO: Modal de Espectadores -->
