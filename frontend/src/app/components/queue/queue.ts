@@ -67,6 +67,8 @@ export class QueueComponent implements OnInit, OnDestroy {
   discordUsersOnline = signal<any[]>([]);
   /** O Discord aberto neste PC: só a linha dele pode ser vinculada (E234). */
   localDiscord = signal<{ id: string; username: string } | null>(null);
+  /** Quem está agora no canal de voz; a lista traz também os vinculados que saíram (E238). */
+  inChannelCount = computed(() => this.discordUsersOnline().filter(user => user.inChannel !== false).length);
 
   // ✅ Indicador de dados stale
   isDataStale = signal<boolean>(false);
@@ -77,6 +79,7 @@ export class QueueComponent implements OnInit, OnDestroy {
 
   // Cleanup
   private readonly destroy$ = new Subject<void>();
+  private lobbyInterval?: ReturnType<typeof setInterval>;
 
   // ✅ Timer para atualizar tempos dos jogadores na fila
   private playersTimeInterval?: number;
@@ -201,6 +204,7 @@ export class QueueComponent implements OnInit, OnDestroy {
 
     // ✅ Parar verificação de partida ativa
     this.stopActiveMatchCheck();
+    clearInterval(this.lobbyInterval);
 
     console.log('✅ [Queue] Cleanup completo');
   }
@@ -255,7 +259,7 @@ export class QueueComponent implements OnInit, OnDestroy {
           // Detecta mudança em linkedNickname (ex: vínculo recém-criado)
           const curLinked = cur.linkedNickname ? JSON.stringify(cur.linkedNickname) : null;
           const newLinked = u.linkedNickname ? JSON.stringify(u.linkedNickname) : null;
-          return curLinked !== newLinked || cur.hasAppOpen !== u.hasAppOpen;
+          return curLinked !== newLinked || cur.hasAppOpen !== u.hasAppOpen || cur.inChannel !== u.inChannel;
         });
 
       if (hasChanged) {
@@ -265,7 +269,9 @@ export class QueueComponent implements OnInit, OnDestroy {
     });
 
     // ✅ Verificar dados stale periodicamente
-    setInterval(() => {
+    this.lobbyInterval = setInterval(() => {
+      // quem entrou ou saiu do canal de voz; o servidor guarda a resposta por 5 s (E238)
+      this.discordService.requestDiscordUsers();
       this.isDataStale.set(this.discordService.isDataStaleIndicator());
 
       // ✅ CRÍTICO: Criar nova referência ao obter dados com fallback

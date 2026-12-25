@@ -32,6 +32,7 @@ from app.infrastructure.repositories.queue_player_repository_impl import (
 from app.interfaces.grpc.generated.lol_fazenda.gateway.v1 import queue_pb2
 from app.interfaces.grpc.generated.lol_fazenda.gateway.v1 import queue_pb2_grpc
 from app.interfaces.grpc.session_metadata import get_custom_session_id
+from app.interfaces.discord import runtime
 
 logger = logging.getLogger(__name__)
 
@@ -58,6 +59,7 @@ class QueueServicer(queue_pb2_grpc.QueueServiceServicer):
                     SQLAlchemyQueuePlayerRepository(session),
                     SQLAlchemyDiscordLolLinkRepository(session),
                     partial(discord_is_configured, session),
+                    runtime.in_queue_channel,
                 )
                 await service.join_queue(
                     DomainJoinQueueRequest(
@@ -102,11 +104,9 @@ class QueueServicer(queue_pb2_grpc.QueueServiceServicer):
             context.set_code(grpc.StatusCode.FAILED_PRECONDITION)
             context.set_details(f"Invocador {summoner_name} está em partida")
             return queue_pb2.JoinQueueResponse(success=False)
-        except DiscordLinkRequiredError:
+        except DiscordLinkRequiredError as exc:
             context.set_code(grpc.StatusCode.PERMISSION_DENIED)
-            context.set_details(
-                f"Invocador {summoner_name} precisa vincular conta Discord"
-            )
+            context.set_details(str(exc))  # o app mostra: sem vínculo, fora do canal ou bot fora
             return queue_pb2.JoinQueueResponse(success=False)
         except Exception as exc:
             logger.error("Erro ao entrar na fila: %s", exc, exc_info=True)

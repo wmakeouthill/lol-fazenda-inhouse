@@ -494,6 +494,26 @@ class DiscordService:
         
         return await self.get_voice_channel_members(guild_id, config.lobby_voice_channel_id)
     
+    def in_queue_channel(self, discord_id: str) -> bool | None:
+        """Está agora no canal de voz da fila? None: não dá para saber (bot fora, sem canal)."""
+        if not self._bot or self._status != BotStatus.CONNECTED:
+            return None
+        lobbies = []
+        for guild_id, config in self._guild_configs.items():
+            if not config.lobby_voice_channel_id:
+                continue
+            guild = self._bot.get_guild(int(guild_id)) if guild_id.isdecimal() else None
+            loaded = guild is not None and not getattr(guild, "unavailable", False)
+            channel = loaded and self._resolve_lobby_channel(guild, config.lobby_voice_channel_id)
+            lobbies.append(channel or None)
+        user = int(discord_id) if discord_id.isdecimal() else 0
+        # voice_states não depende da lista de membros já ter sido carregada
+        if any(channel is not None and user in channel.voice_states for channel in lobbies):
+            return True
+        if not lobbies or any(channel is None for channel in lobbies):
+            return None
+        return False
+
     def _resolve_lobby_channel(self, guild: Any, lobby_id: str) -> Any | None:
         """Resolve canal de lobby por ID numérico ou por nome."""
         try:
@@ -501,7 +521,7 @@ class DiscordService:
         except (ValueError, TypeError):
             ch = next((c for c in guild.voice_channels if c.name == lobby_id), None)
             if ch:
-                logger.info("[DiscordService] Canal de lobby encontrado pelo nome '%s'", lobby_id)
+                logger.debug("[DiscordService] Canal de lobby encontrado pelo nome '%s'", lobby_id)
             else:
                 logger.warning("[DiscordService] Canal de lobby '%s' não encontrado por ID nem por nome", lobby_id)
         return ch if isinstance(ch, discord.VoiceChannel) else None
@@ -985,6 +1005,9 @@ class NullDiscordService:
     async def get_voice_channel_members(self, _guild_id: str, _channel_id: str) -> list[DiscordUser]:
         return await self._noop_list()
     
+    def in_queue_channel(self, _discord_id: str) -> None:
+        return None
+
     async def get_lobby_members(self, _guild_id: str) -> list[DiscordUser]:
         return await self._noop_list()
     

@@ -61,6 +61,8 @@ export class LaneSelectorComponent implements OnInit, OnChanges, OnDestroy {
   selectedPrimary = '';
   selectedSecondary = '';
   isPlayerOnDiscord = false;
+  /** Há gente na lista e nenhuma com esta conta: o que falta é o vínculo (E237). */
+  missingLink = false;
   private discordSubscription: any;
 
   constructor(
@@ -130,15 +132,19 @@ export class LaneSelectorComponent implements OnInit, OnChanges, OnDestroy {
 
     if (!currentName) {
       this.isPlayerOnDiscord = false;
+      this.missingLink = false;
       console.log('🎯 [LaneSelector] Sem summoner name disponível');
       return;
     }
 
-    this.isPlayerOnDiscord = discordUsers.some(user =>
+    const mine = discordUsers.find(user =>
       // o nome pode vir em qualquer um destes campos
       [this.getLinkedNickname(user), user.summonerName, user.linkedDisplayName]
         .some(name => sameName(name, currentName))
     );
+    // a lista traz também quem está vinculado fora do canal: a fila exige estar nele (D3)
+    this.isPlayerOnDiscord = !!mine && mine.inChannel !== false;
+    this.missingLink = !mine && discordUsers.length > 0;
 
     console.log('🎯 [LaneSelector] Verificação Discord:', {
       currentName,

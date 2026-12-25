@@ -18,6 +18,14 @@ ANA, BIA, CHEFE = "Ana#BR1", "Bia#BR1", "Chefe#BR1"
 D_ANA, D_BIA, D_NOVO = "111111111111111111", "222222222222222222", "333333333333333333"
 
 
+@pytest.fixture(autouse=True)
+def todos_no_canal(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A fila passou a exigir presença no canal (D3): aqui todos estão nele, só o vínculo varia."""
+    from app.interfaces.discord import runtime
+
+    monkeypatch.setattr(runtime, "in_queue_channel", lambda _: True)
+
+
 async def _exigir_vinculo() -> None:
     await consultar(
         "insert into settings (settings_key, value) values ('discord_token', 'token-ficticio') "

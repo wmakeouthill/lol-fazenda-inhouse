@@ -38,6 +38,7 @@ from app.infrastructure.database.session import get_session
 from app.infrastructure.external.champion_service import get_champion_service
 from app.infrastructure.external.discord_setup import discord_is_configured
 from app.infrastructure.external.lcu_service import get_lcu_service
+from app.interfaces.discord import runtime
 from app.infrastructure.repositories import (
     SQLAlchemyDiscordConfigRepository,
     SQLAlchemyDiscordLolLinkRepository,
@@ -128,7 +129,11 @@ def get_queue_service(
 ) -> QueueService:
     """Retorna QueueService."""
     return QueueService(
-        player_repo, queue_repo, discord_link_repo, partial(discord_is_configured, session)
+        player_repo,
+        queue_repo,
+        discord_link_repo,
+        partial(discord_is_configured, session),
+        runtime.in_queue_channel,
     )
 
 

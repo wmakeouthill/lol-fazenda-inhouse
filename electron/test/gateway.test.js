@@ -832,3 +832,12 @@ test("E302: o espectador com acento decomposto é reconhecido", async () => {
     true
   );
 });
+
+test("D3: o aviso de quem foi tirado da fila chega à tela", () => {
+  const { contexto, tela } = carregar();
+  const removed = [{ summonerName: "Eu#BR1", reason: "left_channel" }];
+
+  contexto.handleQueueUpdateMessage({ type: "queue_update", data: { playersList: [], removed } });
+
+  assert.deepStrictEqual(tela.at(-1).dados.removed, removed);
+});

@@ -43,6 +43,10 @@ def current() -> ds.DiscordService | ds.NullDiscordService:
     return _service or ds.get_null_discord_service()
 
 
+def in_queue_channel(discord_id: str) -> bool | None:
+    return current().in_queue_channel(discord_id)
+
+
 async def connected(timeout: float) -> ds.DiscordService | ds.NullDiscordService:
     """Como `current()`, esperando a tentativa em andamento por até `timeout` segundos."""
     if _settled and not current().is_connected:

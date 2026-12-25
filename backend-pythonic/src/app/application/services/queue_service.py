@@ -5,10 +5,11 @@ Serviço de gerenciamento da fila de jogadores.
 Equivalente simplificado do QueueManagementService do Java.
 """
 
+import time
 from datetime import datetime, timedelta, timezone
 from typing import Awaitable, Callable, Optional
 
-from app.domain.bots import BOT_NAME_PREFIX
+from app.domain.bots import BOT_NAME_PREFIX, is_system_bot
 from app.domain.entities.player import Player
 from app.domain.entities.queue_player import QueuePlayer
 from app.domain.enums.lane import Lane
@@ -18,6 +19,7 @@ from app.domain.exceptions import (
     PlayerAlreadyInQueueError,
     PlayerBusyError,
     DiscordLinkRequiredError,
+    DiscordVoiceRequiredError,
     PlayerNotFoundError,
     PlayerNotInQueueError,
 )
@@ -33,6 +35,12 @@ from app.domain.schemas.queue_schema import (
 from app.infrastructure.cache.concurrency import DistributedLock, event_bus
 from app.infrastructure.cache.memory_store import memory_store
 from sqlalchemy.exc import IntegrityError
+
+
+ABSENCE_LIMIT = 60.0  # quem sai do canal de voz tem este tempo para voltar (D3)
+_now = time.monotonic
+# fora do canal desde quando, por pessoa. Só em memória: religou, a conta recomeça
+_absent_since: dict[str, float] = {}
 
 
 class QueueService:
@@ -57,11 +65,13 @@ class QueueService:
         queue_repo: QueuePlayerRepository,
         discord_link_repo: DiscordLolLinkRepository | None = None,
         link_required: Callable[[], Awaitable[bool]] | None = None,
+        in_channel: Callable[[str], bool | None] | None = None,
     ):
         self._player_repo = player_repo
         self._queue_repo = queue_repo
         self._discord_link_repo = discord_link_repo
         self._link_required = link_required  # sem ela, o vínculo é sempre exigido
+        self._in_channel = in_channel  # sem ela, a presença nunca se confirma
     
     async def join_queue(
         self,
@@ -107,8 +117,8 @@ class QueueService:
             await self._ensure_not_in_queue(request.summoner_name)
 
             # a regra do vínculo mora aqui: nenhum caminho de entrada decide por conta própria
-            if require_discord and (not self._link_required or await self._link_required()):
-                await self._validate_discord_link(request.summoner_name)
+            if require_discord and await self._discord_rule():
+                self._require_channel(await self._validate_discord_link(request.summoner_name))
 
             custom_lp, custom_mmr = self._build_queue_rating_snapshot(player)
             
@@ -225,7 +235,21 @@ class QueueService:
         if await self._queue_repo.is_in_queue(summoner_name):
             raise PlayerAlreadyInQueueError(summoner_name)
 
-    async def _validate_discord_link(self, summoner_name: str) -> None:
+    async def _discord_rule(self) -> bool:
+        return not self._link_required or await self._link_required()
+
+    def _require_channel(self, discord_id: str) -> None:
+        present = self._in_channel(discord_id) if self._in_channel else None
+        if present is None:
+            raise DiscordVoiceRequiredError(
+                "O Discord está fora do ar. A entrada volta quando o Discord voltar."
+            )
+        if not present:
+            raise DiscordVoiceRequiredError(
+                "Você não está no canal de voz da fila. Entre no canal para entrar na fila."
+            )
+
+    async def _validate_discord_link(self, summoner_name: str) -> str:
         """
         Valida se jogador tem vínculo Discord ativo.
         """
@@ -235,6 +259,42 @@ class QueueService:
         link = await self._discord_link_repo.get_by_summoner_name(summoner_name)
         if not link or not link.active:
             raise DiscordLinkRequiredError(summoner_name)
+        return str(link.discord_id)
+
+    async def sweep_presence(self) -> tuple[list[dict[str, str]], set[str]]:
+        """
+        Quem saiu do canal ou desvinculou tem 60 s para voltar; depois sai da fila (D3, D6).
+
+        Devolve quem saiu, com o motivo, e quem está nos 60 s, que não entra em partida (D5).
+        Bot fora do ar: ninguém sai e a conta recomeça. Quem chama segura a trava da fila e
+        confirma a transação.
+        """
+        removed: list[dict[str, str]] = []
+        absent: dict[str, float] = {}
+        away: set[str] = set()
+        if await self._discord_rule() and self._in_channel:
+            now = _now()
+            for entry in await self._queue_repo.get_all_in_queue():
+                name = entry.summoner_name
+                if is_system_bot(name):  # só o sistema põe bot na fila
+                    continue
+                link = await self._discord_link_repo.get_by_summoner_name(name)
+                # sem vínculo não há quem procurar: a resposta só diz se o Discord está no ar
+                if self._in_channel(str(link.discord_id) if link else "") is not False:
+                    continue
+                key = normalize_identity(name)
+                since = _absent_since.get(key, now)
+                if now - since < ABSENCE_LIMIT:
+                    absent[key] = since
+                    away.add(name)
+                    continue
+                await self._queue_repo.remove_by_summoner_name(name)
+                await self._player_repo.update_state(name, PlayerState.IDLE)
+                reason = "left_channel" if link else "unlinked"
+                removed.append({"summonerName": name, "reason": reason})
+        _absent_since.clear()
+        _absent_since.update(absent)
+        return removed, away
     
     async def leave_queue(
         self,
@@ -340,7 +400,9 @@ class QueueService:
         else:
             return QueueStatus.WAITING
     
-    async def check_ready_for_match(self) -> Optional[list[QueuePlayer]]:
+    async def check_ready_for_match(
+        self, away: set[str] = frozenset()
+    ) -> Optional[list[QueuePlayer]]:
         """
         Verifica se há jogadores suficientes para iniciar partida.
         
@@ -355,7 +417,8 @@ class QueueService:
         - custom_mmr
         - custom_lp
         """
-        players = await self._queue_repo.get_ready_players(self.PLAYERS_FOR_MATCH)
+        players = await self._queue_repo.get_ready_players(self.PLAYERS_FOR_MATCH + len(away))
+        players = [player for player in players if player.summoner_name not in away]
         
         if len(players) >= self.PLAYERS_FOR_MATCH:
             return list(players[:self.PLAYERS_FOR_MATCH])
@@ -503,7 +566,9 @@ class QueueService:
             return count
 
 
-async def publish_queue_update(state: QueueStateResponse, recipients: list[str]) -> None:
+async def publish_queue_update(
+    state: QueueStateResponse, recipients: list[str], removed: list[dict[str, str]] | None = None
+) -> None:
     """Manda a fila atual para as telas de quem está nela (e dos `recipients`)."""
     players = [
         {
@@ -529,6 +594,7 @@ async def publish_queue_update(state: QueueStateResponse, recipients: list[str])
             "playersInQueueList": players,
             "data": players,
             "isActive": True,
+            "removed": removed or [],
             "recipients": recipients,
             "customSessionIds": [
                 player.custom_session_id for player in state.players if player.custom_session_id

@@ -5,10 +5,15 @@ Task que monitora a fila e cria partidas automaticamente.
 """
 
 import logging
+from functools import partial
 from typing import Optional
 
 from app.infrastructure.cache.concurrency import DistributedLock
 from app.infrastructure.database.session import AsyncSessionLocal
+from app.infrastructure.external.discord_setup import discord_is_configured
+from app.infrastructure.repositories.discord_lol_link_repository_impl import (
+    SQLAlchemyDiscordLolLinkRepository,
+)
 from app.infrastructure.repositories.queue_player_repository_impl import (
     SQLAlchemyQueuePlayerRepository,
 )
@@ -57,6 +62,8 @@ class MatchmakingOrchestratorTask(BackgroundTask):
             logger.debug("[Matchmaking] Já criando match, pulando iteração")
             return
         
+        from app.interfaces.discord import runtime
+
         try:
             self._creating_match = True
             
@@ -68,9 +75,20 @@ class MatchmakingOrchestratorTask(BackgroundTask):
                     queue_service = QueueService(
                         SQLAlchemyPlayerRepository(session),
                         SQLAlchemyQueuePlayerRepository(session),
+                        SQLAlchemyDiscordLolLinkRepository(session),
+                        partial(discord_is_configured, session),
+                        runtime.in_queue_channel,
                     )
-                
-                    ready_players = await queue_service.check_ready_for_match()
+
+                    removed, away = await queue_service.sweep_presence()
+                    if removed:
+                        await session.commit()
+                        state = await queue_service.get_queue_state()
+                        names = {player.summoner_name for player in state.players}
+                        names.update(gone["summonerName"] for gone in removed)
+                        await publish_queue_update(state, sorted(names), removed)
+
+                    ready_players = await queue_service.check_ready_for_match(away)
                 
                     if not ready_players or len(ready_players) < self.PLAYERS_NEEDED:
                         # Não há jogadores suficientes

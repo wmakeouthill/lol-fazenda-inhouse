@@ -1612,6 +1612,7 @@ function handleQueueUpdateMessage(json) {
       data: playersList,
       playersList,
       playersInQueueList: playersList,
+      removed: payload?.removed, // quem o servidor tirou da fila, com o motivo (D3)
       totalPlayers:
         payload?.totalPlayers ??
         payload?.playersInQueue ??

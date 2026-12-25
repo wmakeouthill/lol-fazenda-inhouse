@@ -149,7 +149,7 @@
         (click)="setActiveTab('lobby')"
       >
         <i class="fab fa-discord"></i>
-        <span>Lobby Discord ({{ discordUsersOnline().length }})</span>
+        <span>Lobby Discord ({{ inChannelCount() }})</span>
         <span
           *ngIf="isDataStale()"
           class="stale-indicator"
@@ -265,10 +265,10 @@
           <div class="col-status">
             <span
               class="status-badge"
-              [class.online]="user.hasAppOpen"
-              [class.offline]="!user.hasAppOpen"
+              [class.online]="user.inChannel !== false && user.hasAppOpen"
+              [class.offline]="user.inChannel === false || !user.hasAppOpen"
             >
-              {{ user.hasAppOpen ? 'Online' : 'Offline' }}
+              {{ !isDiscordConnected() ? 'Sem Discord' : user.inChannel === false ? 'Fora do canal' : user.hasAppOpen ? 'Online' : 'Offline' }}
             </span>
           </div>
           <div class="col-queue">
@@ -354,6 +354,10 @@
         <p class="join-blocked" style="margin: 0.5rem 0 0; font-size: 0.85rem; color: #f0b232">
           Indisponível: esta conta está aberta em outro computador.
         </p>
+        } @else if (!isDiscordConnected()) {
+        <p class="join-blocked" style="margin: 0.5rem 0 0; font-size: 0.85rem; color: #f0b232">
+          O Discord está fora do ar. A entrada volta quando o Discord voltar.
+        </p>
         }
       </div>
 
@@ -369,10 +373,10 @@
           </div>
           <div
             class="status-item"
-            [class.connected]="discordUsersOnline().length > 0"
+            [class.connected]="inChannelCount() > 0"
           >
             <div class="status-indicator"></div>
-            <span>Usuários Online: {{ discordUsersOnline().length }}</span>
+            <span>Usuários Online: {{ inChannelCount() }}</span>
           </div>
         </div>
       </div>

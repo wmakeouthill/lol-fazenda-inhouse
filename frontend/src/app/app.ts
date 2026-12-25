@@ -329,6 +329,7 @@ export class App implements OnInit, OnDestroy {
           playersInQueueList: updateData.data,
           isActive: true
         };
+        this.noticeQueueRemoval(updateData.removed);
         this.cdr.markForCheck();
       }
     });
@@ -656,6 +657,17 @@ export class App implements OnInit, OnDestroy {
   /**
    * ✅ NOVO: Atualizar timer do draft
    */
+  /** O servidor tira da fila quem passa 60 s fora do canal ou sem vínculo, e diz quem (D3, D6). */
+  private noticeQueueRemoval(removed: unknown): void {
+    if (!Array.isArray(removed)) return;
+    const me = fullName(this.currentPlayer);
+    const gone = removed.find(player => sameName(player?.summonerName, me));
+    if (!gone) return;
+    this.addNotification('warning', 'Você saiu da fila', gone.reason === 'unlinked'
+      ? 'Sua conta ficou 60 segundos sem vínculo com o Discord.'
+      : 'Você ficou 60 segundos fora do canal de voz do Discord.');
+  }
+
   private includesMe(names: unknown): boolean {
     const me = fullName(this.currentPlayer);
     return Array.isArray(names) && names.some(name => sameName(name, me));

@@ -104,6 +104,13 @@ class DiscordLinkRequiredError(DomainError):
         )
 
 
+class DiscordVoiceRequiredError(DiscordLinkRequiredError):
+    """A presença no canal de voz da fila não foi confirmada (D3); a mensagem diz o motivo."""
+
+    def __init__(self, message: str):
+        DomainError.__init__(self, message, code="DISCORD_VOICE_REQUIRED")
+
+
 class DiscordLinkRefused(DomainError):
     """O vínculo pedido não pode ser gravado; a mensagem diz por quê, para a pessoa."""
 

@@ -23,6 +23,7 @@ from app.infrastructure.repositories.queue_player_repository_impl import (
     SQLAlchemyQueuePlayerRepository,
 )
 from app.infrastructure.external.discord_setup import discord_is_configured
+from app.interfaces.discord import runtime
 
 from app.interfaces.websocket.handlers.base import BaseHandler, IncomingMessage
 
@@ -63,6 +64,7 @@ class QueueHandler(BaseHandler):
                 SQLAlchemyQueuePlayerRepository(session),
                 SQLAlchemyDiscordLolLinkRepository(session),
                 partial(discord_is_configured, session),
+                runtime.in_queue_channel,
             )
             try:
                 result = await action(service)
