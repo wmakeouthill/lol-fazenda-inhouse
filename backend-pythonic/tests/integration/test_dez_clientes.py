@@ -28,6 +28,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from tests.integration.cliente_simulado import Cliente, esperar
+from tests.integration.conftest import indices_das_migracoes
 
 import app.application.services.draft_confirmation_service as modulo_da_confirmacao
 import app.application.services.draft_service as modulo_do_draft
@@ -53,15 +54,6 @@ T_DRAFT = 8
 LIMITE_DE_SUBIDA = 120  # já levou 72 s para subir com a máquina carregada
 EVENTOS_DE_ESTADO = ("draft_draft_started", "draft_draft_action", "draft_draft_completed")
 
-# Índices únicos que só existem nas migrações 20260128_001 a 004.
-INDICES_DAS_MIGRACOES = (
-    "create unique index uq_idempotency_scope_key on idempotency_requests (scope, key)",
-    "create unique index uq_queue_players_active_summoner on queue_players (summoner_name)"
-    " where is_active = true",
-    "create unique index uq_match_acceptances_match_player"
-    " on match_acceptances (match_id, summoner_name)",
-    "create unique index uq_draft_actions_match_action on draft_actions (match_id, action_index)",
-)
 
 for _modulo in pkgutil.iter_modules(app.domain.entities.__path__):
     importlib.import_module(f"app.domain.entities.{_modulo.name}")
@@ -102,7 +94,7 @@ async def banco(postgres: None) -> None:
         await conexao.execute(text("drop schema public cascade"))
         await conexao.execute(text("create schema public"))
         await conexao.run_sync(Base.metadata.create_all)
-        for indice in INDICES_DAS_MIGRACOES:
+        for indice in indices_das_migracoes():
             await conexao.execute(text(indice))
     await motor.dispose()
 
@@ -596,8 +588,14 @@ async def test_ca13_reinicio_no_meio_do_draft(servidor: Servidor, novos) -> None
     match_id = await ate_o_draft(clientes)
     await jogar(clientes, match_id, fim=7)
 
-    await servidor.reiniciar()
+    servidor.parar()
+    await asyncio.sleep(T_DRAFT)  # fora do ar por uma vez inteira
+    await servidor.iniciar()
+    subiu = time.monotonic()
     await asyncio.gather(*[c.conectar() for c in clientes])
+    # o tempo fora do ar não é da vez de quem joga: a primeira automática vem com o prazo cheio
+    await no_indice(match_id, 8)
+    assert time.monotonic() - subiu >= T_DRAFT - 2, "o tempo fora do ar foi descontado da vez"
     # duas ações vencem sozinhas depois do reinício; o resto é clicado
     dados = await no_indice(match_id, 9, limite=2 * T_DRAFT + 8)
     assert dados["currentIndex"] == 9
@@ -653,6 +651,68 @@ async def test_data_dragon_fora_do_ar_nao_trava_o_draft(banco: None, tmp_path: P
     finally:
         await asyncio.gather(*[c.fechar() for c in clientes], return_exceptions=True)
         servidor.parar()
+
+
+NOMES_DIFICEIS = (
+    "Łukasz#BR1", "홍길동#KR1", "İlker#TR1", "Ana🔥#BR1", "João Ção#BR1",
+    "Zé  Duplo#BR1", "100% Raiz#BR1", "Jog_x#BR1", "A B#BR1", "AB#BR1",
+)
+
+
+async def test_nomes_dificeis_vao_da_fila_ate_o_jogo(novos) -> None:
+    clientes = await novos(*NOMES_DIFICEIS)
+    match_id = await ate_o_draft(clientes)
+    escolhas = await jogar(clientes, match_id)
+    assert {nome for nome, _ in escolhas.values()} == set(NOMES_DIFICEIS)
+    assert await esperar(
+        lambda: all(c.recebidos("draft_draft_completed", match_id) for c in clientes), 8
+    )
+    for c in clientes:
+        assert (await c.partida_ativa())["status"] == "draft", c.nome
+        resposta = await c.confirmar(match_id)
+        assert resposta.status_code == 200, f"{c.nome}: {resposta.text[:150]}"
+
+    situacao, dados = await partida_no_banco(match_id)
+    assert situacao == "in_progress"
+    assert sorted(dados["confirmations"]) == sorted(NOMES_DIFICEIS)
+    assert await esperar(
+        lambda: all(c.recebidos("game_started", match_id) for c in clientes), 8
+    )
+
+
+async def test_reabrir_no_instante_da_formacao(novos) -> None:
+    clientes = await novos(*_nomes())
+    await entrar_na_fila(clientes)
+
+    async def reabrir_como_o_app(cliente: Cliente) -> None:
+        await cliente.reabrir()
+        assert await cliente.confirmar_identidade() is True
+
+    # um reabre assim que o 10º entra, outro assim que o primeiro aviso de partida chega
+    await reabrir_como_o_app(clientes[0])
+    assert await esperar(lambda: any(c.recebidos("match_found") for c in clientes), 20)
+    await reabrir_como_o_app(clientes[1])
+
+    match_id = (await consultar("select max(id) from custom_matches"))[0][0]
+    await aceitar_todos(clientes, match_id)
+
+    assert await esperar(
+        lambda: all(c.recebidos("draft_draft_started", match_id) for c in clientes), 15
+    ), [c.nome for c in clientes if not c.recebidos("draft_draft_started", match_id)]
+
+
+async def test_reabrir_na_passagem_para_o_jogo(novos) -> None:
+    clientes = await novos(*_nomes())
+    match_id = await ate_o_draft(clientes)
+    await jogar(clientes, match_id)
+    respostas = await asyncio.gather(*[c.confirmar(match_id) for c in clientes[:9]])
+    assert [r.status_code for r in respostas] == [200] * 9
+
+    ultima, _ = await asyncio.gather(clientes[9].confirmar(match_id), clientes[0].reabrir())
+
+    assert ultima.status_code == 200, ultima.text
+    assert (await clientes[0].partida_ativa())["status"] == "in_progress"
+    assert (await partida_no_banco(match_id))[0] == "in_progress"
 
 
 # --- o serviço do draft direto no banco (corridas que o teste de fora não força) ------
@@ -772,7 +832,7 @@ async def test_editar_o_pick_nao_apaga_confirmacao(servico, monkeypatch) -> None
         return None
 
     confirmacao = modulo_da_confirmacao.DraftConfirmationService()
-    monkeypatch.setattr(confirmacao, "_ensure_confirmation_session_owner", lambda *_: None)
+    monkeypatch.setattr(confirmacao, "_ensure_confirmation_session_owner", lambda *_, **__: None)
     monkeypatch.setattr(draft, "_ensure_player_session_owner", sem_checar)
     gravar = DraftPersistenceService._update_pick_ban_data
 

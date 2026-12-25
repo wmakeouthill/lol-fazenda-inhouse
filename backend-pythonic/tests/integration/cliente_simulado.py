@@ -14,6 +14,7 @@ from typing import Any
 
 import grpc
 import httpx
+from tests.integration.conftest import nome_no_cabecalho
 
 import app.interfaces.grpc.server  # noqa: F401  # ajusta o sys.path dos pb2
 from app.interfaces.grpc.generated.lol_fazenda.gateway.v1 import (
@@ -136,7 +137,7 @@ class Cliente:
         return {
             "Idempotency-Key": uuid.uuid4().hex,
             "X-Custom-Session-Id": self.sid,
-            "X-Summoner-Name": self.nome.encode("latin-1"),  # como o navegador
+            "X-Summoner-Name": nome_no_cabecalho(self.nome),
         }
 
     async def post(self, caminho: str, corpo: dict[str, Any]) -> httpx.Response:

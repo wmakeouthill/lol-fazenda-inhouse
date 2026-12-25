@@ -60,95 +60,97 @@ class MatchmakingOrchestratorTask(BackgroundTask):
         try:
             self._creating_match = True
             
-            # a trava vale até o commit da partida: ninguém entra nem sai da fila no meio
-            async with DistributedLock("queue").acquire(), AsyncSessionLocal() as session:
-                # 1. Verifica se há jogadores suficientes
-                queue_service = QueueService(
-                    SQLAlchemyPlayerRepository(session),
-                    SQLAlchemyQueuePlayerRepository(session),
-                )
-                
-                ready_players = await queue_service.check_ready_for_match()
-                
-                if not ready_players or len(ready_players) < self.PLAYERS_NEEDED:
-                    # Não há jogadores suficientes
-                    return
-                
-                logger.info(
-                    f"[Matchmaking] 🎮 {len(ready_players)} jogadores prontos! "
-                    f"Criando partida..."
-                )
-                
-                # 2. Extrai nomes dos jogadores (primeiros 10)
-                summoner_names = [
-                    p.summoner_name 
-                    for p in ready_players[:self.PLAYERS_NEEDED]
-                ]
-                player_session_ids = {
-                    p.summoner_name: p.custom_session_id
-                    for p in ready_players[:self.PLAYERS_NEEDED]
-                    if p.custom_session_id
-                }
-                
-                # 3. Remove da fila (IMPORTANTE!)
-                removed_count = await queue_service.remove_players_for_match(
-                    summoner_names
-                )
-                if removed_count != len(summoner_names):
-                    # alguém saiu entre a leitura e a remoção: tenta no próximo ciclo
-                    await session.rollback()
-                    logger.warning(
-                        "[Matchmaking] Fila mudou (%s de %s); partida não criada",
-                        removed_count,
-                        len(summoner_names),
+            # até o aceite existir, quem reabre o app espera: a sessão nova não se perde
+            async with DistributedLock("formation").acquire():
+                # a trava vale até o commit da partida: ninguém entra nem sai da fila no meio
+                async with DistributedLock("queue").acquire(), AsyncSessionLocal() as session:
+                    # 1. Verifica se há jogadores suficientes
+                    queue_service = QueueService(
+                        SQLAlchemyPlayerRepository(session),
+                        SQLAlchemyQueuePlayerRepository(session),
                     )
-                    return
                 
-                # 4. Cria a partida (balanceamento)
-                matchmaking_service = MatchmakingService(
-                    SQLAlchemyPlayerRepository(session),
-                    SQLAlchemyMatchRepository(session),
-                )
+                    ready_players = await queue_service.check_ready_for_match()
                 
-                match = await matchmaking_service.create_match(
-                    summoner_names,
-                    queue_players=ready_players,
-                )
+                    if not ready_players or len(ready_players) < self.PLAYERS_NEEDED:
+                        # Não há jogadores suficientes
+                        return
                 
-                # Commit antes de sair da sessão
-                await session.commit()
+                    logger.info(
+                        f"[Matchmaking] 🎮 {len(ready_players)} jogadores prontos! "
+                        f"Criando partida..."
+                    )
+                
+                    # 2. Extrai nomes dos jogadores (primeiros 10)
+                    summoner_names = [
+                        p.summoner_name 
+                        for p in ready_players[:self.PLAYERS_NEEDED]
+                    ]
+                    player_session_ids = {
+                        p.summoner_name: p.custom_session_id
+                        for p in ready_players[:self.PLAYERS_NEEDED]
+                        if p.custom_session_id
+                    }
+                
+                    # 3. Remove da fila (IMPORTANTE!)
+                    removed_count = await queue_service.remove_players_for_match(
+                        summoner_names
+                    )
+                    if removed_count != len(summoner_names):
+                        # alguém saiu entre a leitura e a remoção: tenta no próximo ciclo
+                        await session.rollback()
+                        logger.warning(
+                            "[Matchmaking] Fila mudou (%s de %s); partida não criada",
+                            removed_count,
+                            len(summoner_names),
+                        )
+                        return
+                
+                    # 4. Cria a partida (balanceamento)
+                    matchmaking_service = MatchmakingService(
+                        SQLAlchemyPlayerRepository(session),
+                        SQLAlchemyMatchRepository(session),
+                    )
+                
+                    match = await matchmaking_service.create_match(
+                        summoner_names,
+                        queue_players=ready_players,
+                    )
+                
+                    # Commit antes de sair da sessão
+                    await session.commit()
 
-                # quem ficou na fila precisa ver que os 10 saíram
-                remaining = await queue_service.get_queue_state()
-                await publish_queue_update(remaining, [p.summoner_name for p in remaining.players])
+                    # quem ficou na fila precisa ver que os 10 saíram
+                    remaining = await queue_service.get_queue_state()
+                    await publish_queue_update(remaining, [p.summoner_name for p in remaining.players])
 
-            logger.info(
-                f"[Matchmaking] ✅ Match #{match.id} criada! "
-                f"Blue: {match.team1_players[:5]} | "
-                f"Red: {match.team2_players[:5]}"
-            )
+                logger.info(
+                    f"[Matchmaking] ✅ Match #{match.id} criada! "
+                    f"Blue: {match.team1_players[:5]} | "
+                    f"Red: {match.team2_players[:5]}"
+                )
             
-            # 5. Inicia processo de aceitação (fora da transação e da trava)
-            acceptance_service = get_match_acceptance_service()
-            await acceptance_service.create_acceptance(
-                match_id=match.id,
-                player_names=summoner_names,
-                player_session_ids=player_session_ids,
-            )
+                # 5. Inicia processo de aceitação (fora da transação e da trava)
+                acceptance_service = get_match_acceptance_service()
+                await acceptance_service.create_acceptance(
+                    match_id=match.id,
+                    player_names=summoner_names,
+                    player_session_ids=player_session_ids,
+                )
             
-            logger.info(
-                f"[Matchmaking] 🎯 Sessão de aceitação iniciada para match #{match.id}"
-            )
+                logger.info(
+                    f"[Matchmaking] 🎯 Sessão de aceitação iniciada para match #{match.id}"
+                )
             
-            # 6. Publica evento de match criada
-            await event_bus.publish("matchmaking.match_created", {
-                "match_id": match.id,
-                "players": summoner_names,
-                "team1": match.team1_players,
-                "team2": match.team2_players,
-                "customSessionIds": list(player_session_ids.values()),
-            })
-                
+                # 6. Publica evento de match criada
+                await event_bus.publish("matchmaking.match_created", {
+                    "match_id": match.id,
+                    "players": summoner_names,
+                    "team1": match.team1_players,
+                    "team2": match.team2_players,
+                    "customSessionIds": list(player_session_ids.values()),
+                })
+
         except Exception as e:
             logger.error(f"[Matchmaking] ❌ Erro ao criar match: {e}", exc_info=True)
             # Não propaga exceção para não parar a task

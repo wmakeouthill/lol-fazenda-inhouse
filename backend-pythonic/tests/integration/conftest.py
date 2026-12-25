@@ -8,18 +8,22 @@ from __future__ import annotations
 
 import asyncio
 import importlib
+import importlib.util
 import json
 import os
 import pkgutil
 import time
 import uuid
 from datetime import UTC, datetime
+from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from urllib.parse import quote
 
 import asyncpg
 import httpx
 import pytest
+import sqlalchemy as sa
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 
@@ -36,15 +40,39 @@ for _modulo in pkgutil.iter_modules(app.domain.entities.__path__):
 PG = {"host": "127.0.0.1", "port": 55439, "user": "postgres", "password": "teste"}
 BANCO = os.environ.get("PG_TEST_DATABASE", "lol_teste") + "_r2"
 
-# Índices únicos que só existem nas migrações 20260128_001 a 004.
-INDICES_DAS_MIGRACOES = (
-    "create unique index uq_idempotency_scope_key on idempotency_requests (scope, key)",
-    "create unique index uq_queue_players_active_summoner on queue_players (summoner_name)"
-    " where is_active = true",
-    "create unique index uq_match_acceptances_match_player"
-    " on match_acceptances (match_id, summoner_name)",
-    "create unique index uq_draft_actions_match_action on draft_actions (match_id, action_index)",
-)
+
+
+def indices_das_migracoes() -> list[str]:
+    """Índices únicos lidos das próprias migrações: o `create_all` não os conhece."""
+    achados: list[str] = []
+
+    def criar_tabela(tabela: str, *partes: Any, **_: Any) -> None:
+        for regra in sa.Table(tabela, sa.MetaData(), *partes).constraints:
+            if isinstance(regra, sa.UniqueConstraint):
+                colunas = ", ".join(c.name for c in regra.columns)
+                achados.append(f"create unique index {regra.name} on {tabela} ({colunas})")
+
+    def criar_indice(
+        nome: str, tabela: str, colunas: list[str], unique: bool = False,
+        postgresql_where: Any = None,
+    ) -> None:
+        if unique:
+            filtro = f" where {postgresql_where.text}" if postgresql_where is not None else ""
+            achados.append(
+                f"create unique index {nome} on {tabela} ({', '.join(colunas)}){filtro}"
+            )
+
+    pasta = Path(__file__).resolve().parents[2] / "migrations" / "versions"
+    for arquivo in sorted(pasta.glob("20260128_00*.py")):
+        spec = importlib.util.spec_from_file_location(f"migracao_{arquivo.stem}", arquivo)
+        migracao = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(migracao)
+        migracao.op = SimpleNamespace(
+            create_table=criar_tabela, create_index=criar_indice, add_column=lambda *_: None
+        )
+        migracao.upgrade()
+    assert len(achados) == 4, achados
+    return achados
 
 
 def sessao_de(nome: str) -> str:
@@ -205,7 +233,7 @@ async def api(monkeypatch: pytest.MonkeyPatch):
         await conexao.execute(text("drop schema public cascade"))
         await conexao.execute(text("create schema public"))
         await conexao.run_sync(Base.metadata.create_all)
-        for indice in INDICES_DAS_MIGRACOES:
+        for indice in indices_das_migracoes():
             await conexao.execute(text(indice))
 
     # estado global do processo: cada teste começa como um servidor recém-ligado
