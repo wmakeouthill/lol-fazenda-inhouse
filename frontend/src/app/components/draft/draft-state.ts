@@ -1,3 +1,4 @@
+import { sameName } from '../../utils/names';
 /**
  * Junta um estado do draft vindo do servidor (evento, retrato ou entrada) à sessão da tela.
  * Devolve null quando o estado é velho ou repetido (RF4): a tela não muda.
@@ -31,8 +32,4 @@ export function mergeDraftState(session: any, state: any): any | null {
   };
 }
 
-/** Mesma regra de nome do servidor (`normalize_identity`). */
-export function sameName(a: unknown, b: unknown): boolean {
-  const normalize = (value: unknown) => String(value ?? '').trim().toLowerCase().replaceAll(' ', '');
-  return !!normalize(a) && normalize(a) === normalize(b);
-}
+export { sameName };

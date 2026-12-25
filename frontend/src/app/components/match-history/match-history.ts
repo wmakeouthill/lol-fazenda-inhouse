@@ -135,10 +135,8 @@ export class MatchHistoryComponent implements OnInit, OnDestroy {
         this.riotMatches = [];
 
         // Mensagem mais específica baseada no tipo de erro
-        if (error.message && error.message.includes('404')) {
+        if (error.status === 404) {
           this.error = 'League of Legends não está aberto ou não há partidas ativas. Abra o cliente do LoL para ver o histórico.';
-        } else if (error.message && error.message.includes('current-match-details')) {
-          this.error = 'Nenhuma partida ativa encontrada. Para ver o histórico, certifique-se de que o LoL está aberto.';
         } else {
           this.error = 'Não foi possível conectar ao League of Legends. Verifique se o cliente está aberto e funcionando.';
         }

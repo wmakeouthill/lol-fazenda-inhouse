@@ -1,5 +1,6 @@
+import { fullName, sameName } from '../../utils/names';
 import { timeout } from 'rxjs/operators';
-import { mergeDraftState, sameName } from './draft-state';
+import { mergeDraftState } from './draft-state';
 import { Component, OnInit, OnDestroy, ChangeDetectorRef, ChangeDetectionStrategy, OnChanges, SimpleChanges, input, output, viewChild, signal, computed, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
@@ -1170,7 +1171,7 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
     }
 
     // Prioridade 2: summonerName (bots e jogadores)
-    if (searchPlayer.summonerName && teamPlayer.summonerName && teamPlayer.summonerName === searchPlayer.summonerName) {
+    if (searchPlayer.summonerName && teamPlayer.summonerName && sameName(teamPlayer.summonerName, searchPlayer.summonerName)) {
       saveLogToRoot(`🎯 [checkPlayerMatch] Match por summonerName: ${searchPlayer.summonerName}`);
       return true;
     }
@@ -1210,9 +1211,7 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
     // ✅ PRIORIDADE 1: Buscar em teams.blue/red.players[].actions (estrutura hierárquica MySQL)
     if (currentSession.teams?.[team]?.players) {
       const player = currentSession.teams[team].players.find((p: any) =>
-        p.summonerName === foundPlayer.summonerName ||
-        p.summonerName === foundPlayer.name ||
-        p.summonerName === `${foundPlayer.gameName}#${foundPlayer.tagLine}`
+        sameName(fullName(p), fullName(foundPlayer))
       );
 
       if (player?.actions) {
@@ -1812,9 +1811,8 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
         };
 
         if (!headers['Idempotency-Key']) {
-          const keyBase = playerIdentifier || 'anonymous';
           const uniqueSuffix = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-          headers['Idempotency-Key'] = `draft-action:${effectiveMatchId}:${actionType}:${championIdNumber}:${keyBase}:${uniqueSuffix}`;
+          headers['Idempotency-Key'] = `draft-action:${effectiveMatchId}:${actionType}:${championIdNumber}:${uniqueSuffix}`;
         }
 
         await firstValueFrom(this.http.post(url, requestData, { headers }).pipe(timeout(REQUEST_TIMEOUT_MS)));

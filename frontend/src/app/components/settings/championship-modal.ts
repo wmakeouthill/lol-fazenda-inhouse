@@ -1,3 +1,4 @@
+import { plainName } from '../../utils/names';
 import { Component, Input, Output, EventEmitter, OnInit, OnChanges, SimpleChanges } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
@@ -121,7 +122,7 @@ export class ChampionshipModalComponent implements OnInit, OnChanges {
         summonerName: this.selectedPlayer,
         championshipTitle: this.selectedChampionship.name,
         lpBonus: this.customLpBonus,
-        requestingPlayer: headers['X-Summoner-Name']
+        requestingPlayer: plainName(headers['X-Summoner-Name'])
       });
 
       const response: any = await firstValueFrom(

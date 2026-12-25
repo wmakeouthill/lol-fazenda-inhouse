@@ -1,3 +1,4 @@
+import { sameName } from '../utils/names';
 import { Injectable } from '@angular/core';
 import { BehaviorSubject, Observable, firstValueFrom } from 'rxjs';
 import { ApiService } from './api';
@@ -315,35 +316,8 @@ export class QueueStateService {
    * Verificar se um jogador da fila corresponde aos identificadores do usuário atual
    */
   private matchPlayerIdentifiers(queuePlayer: any, identifiers: string[]): boolean {
-    if (!queuePlayer || !identifiers.length) return false;
-
-    // Nome completo do jogador na fila
-    const queuePlayerName = queuePlayer.summonerName;
-
-    // Verificar correspondência exata
-    for (const identifier of identifiers) {
-      if (queuePlayerName === identifier) {
-        // ✅ REDUZIR SPAM: Só logar se não estava na fila antes
-        if (!this.queueStateSubject.value.isInQueue) {
-          console.log(`✅ [QueueState] Correspondência exata encontrada: ${queuePlayerName} === ${identifier}`);
-        }
-        return true;
-      }
-
-      // Verificar correspondência por base name (ignorando tag)
-      const queueBaseName = queuePlayerName.split('#')[0];
-      const identifierBaseName = identifier.split('#')[0];
-
-      if (queueBaseName === identifierBaseName) {
-        // ✅ REDUZIR SPAM: Só logar se não estava na fila antes
-        if (!this.queueStateSubject.value.isInQueue) {
-          console.log(`✅ [QueueState] Correspondência por base name: ${queueBaseName} === ${identifierBaseName}`);
-        }
-        return true;
-      }
-    }
-
-    return false;
+    const name = queuePlayer?.summonerName;
+    return identifiers.some((identifier) => sameName(name, identifier));
   }
 
   updateCurrentPlayer(playerData: any): void {

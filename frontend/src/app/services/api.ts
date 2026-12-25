@@ -1,3 +1,4 @@
+import { headerName } from '../utils/names';
 import { Injectable, Inject } from '@angular/core';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Observable, throwError, Subject, firstValueFrom, of, forkJoin, from } from 'rxjs';
@@ -263,10 +264,10 @@ export class ApiService {
     // ✅ PRIORIDADE 1: Tentar obter do CurrentSummonerService (fonte mais confiável)
     const summonerName = this.currentSummonerService.getSummonerNameForHeader();
     if (summonerName) {
-      headers['X-Summoner-Name'] = summonerName;
+      headers['X-Summoner-Name'] = headerName(summonerName);
     } else if (this._currentSummonerName) {
       // ✅ PRIORIDADE 2: Fallback para _currentSummonerName (legado)
-      headers['X-Summoner-Name'] = this._currentSummonerName;
+      headers['X-Summoner-Name'] = headerName(this._currentSummonerName);
     }
 
     const customSessionId = this.getCurrentCustomSessionId();
@@ -562,7 +563,15 @@ export class ApiService {
       } else if (error.status === 404 && error.error?.error?.includes('não encontrado')) {
         errorMessage = error.error.error;
       } else {
-        errorMessage = error.error?.error || error.message || `Erro ${error.status}`;
+        // o motivo vem em `detail`; o texto do Angular é inglês e leva o endereço do servidor
+        const reason = error.error?.detail ?? error.error?.error;
+        if (typeof reason === 'string' && reason) {
+          errorMessage = reason;
+        } else if ([0, 502, 503, 504].includes(error.status)) {
+          errorMessage = 'Sem conexão com o servidor. Tente de novo.';
+        } else {
+          errorMessage = 'Não foi possível concluir. Tente de novo.';
+        }
 
         // Only log unexpected errors
         const errorKey = `${error.status}-${error.url}`;
@@ -574,7 +583,7 @@ export class ApiService {
       }
     }
 
-    return throwError(() => new Error(errorMessage));
+    return throwError(() => Object.assign(new Error(errorMessage), { status: error.status }));
   }
 
   // Health check
@@ -799,9 +808,8 @@ export class ApiService {
 
     // Garantir header de idempotência exigido pelo backend
     if (!headers['Idempotency-Key']) {
-      const keyBase = summonerName || 'anonymous';
       const uniqueSuffix = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-      headers['Idempotency-Key'] = `queue-join:${keyBase}:${uniqueSuffix}`;
+      headers['Idempotency-Key'] = `queue-join:${uniqueSuffix}`;
     }
 
     return this.http.post(`${this.baseUrl}/queue/join`, payload, {
@@ -862,9 +870,8 @@ export class ApiService {
 
     // Garantir header de idempotência exigido pelo backend
     if (!headers['Idempotency-Key']) {
-      const keyBase = playerName || 'anonymous';
       const uniqueSuffix = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-      headers['Idempotency-Key'] = `match-accept:${matchId}:${keyBase}:${uniqueSuffix}`;
+      headers['Idempotency-Key'] = `match-accept:${matchId}:${uniqueSuffix}`;
     }
 
     return this.http.post(`${this.baseUrl}/match/accept`, payload, {
@@ -878,9 +885,8 @@ export class ApiService {
 
     // Garantir header de idempotência exigido pelo backend
     if (!headers['Idempotency-Key']) {
-      const keyBase = playerName || 'anonymous';
       const uniqueSuffix = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-      headers['Idempotency-Key'] = `match-decline:${matchId}:${keyBase}:${uniqueSuffix}`;
+      headers['Idempotency-Key'] = `match-decline:${matchId}:${uniqueSuffix}`;
     }
 
     return this.http.post(`${this.baseUrl}/match/decline`, payload, {
@@ -1221,7 +1227,7 @@ export class ApiService {
   checkSyncStatus(identifier: string): Observable<any> {
     if (this.isElectron() && !this.getCurrentCustomSessionId()) {
       console.log('ℹ️ [ApiService] sync/check ignorado até customSessionId estar disponível');
-      return of({ status: 'none' });
+      return of({ status: 'unknown' });
     }
 
     const url = `${this.baseUrl}/sync/check?identifier=${encodeURIComponent(identifier)}`;

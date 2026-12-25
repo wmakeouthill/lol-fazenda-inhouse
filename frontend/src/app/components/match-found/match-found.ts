@@ -1,3 +1,4 @@
+import { fullName, sameName } from '../../utils/names';
 import { Component, OnInit, OnDestroy, computed, effect, inject, input, output, ChangeDetectionStrategy, signal, ChangeDetectorRef } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { ProfileIconService } from '../../services/profile-icon.service';
@@ -102,6 +103,7 @@ export class MatchFoundComponent implements OnInit, OnDestroy {
   private lastPlayedMatchId: number | null = null;
 
   // ✅ MODERNIZADO: Injeção de dependências com inject()
+  private readonly noIcon$ = of(null);
   private readonly profileIconService = inject(ProfileIconService);
   public readonly botService = inject(BotService);
   private readonly audioService = inject(AudioService);
@@ -284,7 +286,7 @@ export class MatchFoundComponent implements OnInit, OnDestroy {
   getPlayerProfileIconUrlIfHuman(player: PlayerInfo): Observable<string | null> {
     // Checa se é bot pelo nome
     if (this.botService.isBot(player)) {
-      return of(null);
+      return this.noIcon$;
     }
     const identifier = (player.riotIdGameName && player.riotIdTagline)
       ? `${player.riotIdGameName}#${player.riotIdTagline}`
@@ -732,36 +734,8 @@ export class MatchFoundComponent implements OnInit, OnDestroy {
   /**
    * Verifica se um jogador é o usuário atual baseado nos dados do LCU
    */
-  private isPlayerCurrentUser(player: PlayerInfo, currentUser: any): boolean {
-    if (!player || !currentUser) return false;
-
-    // Comparar por displayName (formato completo com #)
-    if (currentUser.displayName && player.summonerName === currentUser.displayName) {
-      return true;
-    }
-
-    // Comparar por summonerName
-    if (currentUser.summonerName && player.summonerName === currentUser.summonerName) {
-      return true;
-    }
-
-    // Comparar por gameName#tagLine
-    if (currentUser.gameName && currentUser.tagLine) {
-      const currentUserRiotId = `${currentUser.gameName}#${currentUser.tagLine}`;
-      if (player.summonerName === currentUserRiotId) {
-        return true;
-      }
-    }
-
-    // Comparar apenas gameName (sem tag)
-    if (currentUser.gameName && player.summonerName.includes('#')) {
-      const playerGameName = player.summonerName.split('#')[0];
-      if (playerGameName === currentUser.gameName) {
-        return true;
-      }
-    }
-
-    return false;
+  private isPlayerCurrentUser(player: any, currentUser: any): boolean {
+    return sameName(fullName(player), fullName(currentUser));
   }
 
   /**

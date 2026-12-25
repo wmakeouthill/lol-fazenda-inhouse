@@ -26,10 +26,24 @@ export class ProfileIconService {
         this.loadProfileIconsCache();
     }
 
+    // o `| async` do template pede a cada desenho: tem de receber sempre o mesmo Observable,
+    // senão assina de novo, busca de novo e a tela congela
+    private iconUrls = new Map<string, Observable<string>>();
+
     getProfileIconUrl(summonerIdentifier: string): Observable<string> {
-        return this.getOrFetchProfileIcon(summonerIdentifier).pipe(
-            map(iconId => `https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/profile-icons/${iconId || 29}.jpg`)
-        );
+        let url = this.iconUrls.get(summonerIdentifier);
+        if (!url) {
+            url = this.getOrFetchProfileIcon(summonerIdentifier).pipe(
+                tap(iconId => {
+                    // sem ícone: tenta de novo daqui a um minuto, não a cada desenho
+                    if (!iconId) setTimeout(() => this.iconUrls.delete(summonerIdentifier), 60_000);
+                }),
+                map(iconId => `https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/profile-icons/${iconId || 29}.jpg`),
+                shareReplay(1)
+            );
+            this.iconUrls.set(summonerIdentifier, url);
+        }
+        return url;
     }
 
     getOrFetchProfileIcon(summonerIdentifier: string): Observable<number | null> {

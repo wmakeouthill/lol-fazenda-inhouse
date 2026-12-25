@@ -1,3 +1,4 @@
+import { fullName, sameName } from '../../utils/names';
 import { Component, input, output, OnInit, OnDestroy, OnChanges, SimpleChanges, ChangeDetectionStrategy, ChangeDetectorRef, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { ApiService } from '../../services/api';
@@ -721,8 +722,7 @@ export class GameInProgressComponent implements OnInit, OnDestroy, OnChanges {
     // Check player participation (if current player is in the game)
     if (this.currentPlayer && liveGame.participants) {
       const currentPlayerInGame = liveGame.participants.some((p: any) =>
-        p.summonerName === this.currentPlayer?.summonerName ||
-        p.gameName === this.currentPlayer?.summonerName
+        sameName(fullName(p), fullName(this.currentPlayer))
       );
 
       if (currentPlayerInGame) {
@@ -2376,32 +2376,7 @@ export class GameInProgressComponent implements OnInit, OnDestroy, OnChanges {
    * Verifica se um jogador é o usuário atual baseado nos dados do LCU
    */
   private isPlayerCurrentUser(player: any, currentUser: any): boolean {
-    if (!player || !currentUser) return false;
-
-    // Comparar por displayName (formato completo com #)
-    if (currentUser.displayName && player.summonerName === currentUser.displayName) {
-      return true;
-    }
-
-    // Comparar por summonerName
-    if (currentUser.summonerName && player.summonerName === currentUser.summonerName) {
-      return true;
-    }
-
-    // Comparar por gameName#tagLine
-    if (currentUser.gameName && currentUser.tagLine) {
-      const fullName = `${currentUser.gameName}#${currentUser.tagLine}`;
-      if (player.summonerName === fullName) {
-        return true;
-      }
-    }
-
-    // Comparar por gameName (sem tag)
-    if (currentUser.gameName && player.summonerName === currentUser.gameName) {
-      return true;
-    }
-
-    return false;
+    return sameName(fullName(player), fullName(currentUser));
   }
 
   /**

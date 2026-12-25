@@ -1,3 +1,4 @@
+import { fullName, sameName } from '../../utils/names';
 import { BotService } from '../../services/bot.service';
 import { Component, OnInit, OnDestroy, ChangeDetectionStrategy, ChangeDetectorRef, input, output, signal, effect, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
@@ -350,7 +351,7 @@ export class DraftConfirmationModalComponent implements OnInit, OnDestroy {
 
     // ✅ Verificar se o jogador está no array de confirmados (comparação case-insensitive)
     return confirmationsArray.some((confirmedPlayer: string) =>
-      confirmedPlayer?.toLowerCase().trim() === playerId.toLowerCase().trim()
+      sameName(confirmedPlayer, playerId)
     );
   }
 
@@ -387,101 +388,14 @@ export class DraftConfirmationModalComponent implements OnInit, OnDestroy {
 
   // MÉTODOS PARA COMPARAÇÃO DE JOGADORES
   private comparePlayerWithId(player: any, targetId: string): boolean {
-    if (!player || !targetId) return false;
-
-    // ✅ CORREÇÃO: Normalizar nome do player
-    const getNormalizedName = (player: any): string => {
-      if (player.gameName && player.tagLine) {
-        return `${player.gameName}#${player.tagLine}`;
-      }
-      return player.summonerName || player.name || '';
-    };
-
-    const playerId = player.id?.toString();
-    const playerName = getNormalizedName(player);
-
-    console.log('🔍 [comparePlayerWithId] Comparando:', {
-      playerId: playerId,
-      playerName: playerName,
-      targetId: targetId,
-      idMatch: playerId === targetId,
-      nameMatch: playerName === targetId
-    });
-
-    // Comparar por ID
-    if (playerId === targetId) {
-      console.log('✅ [comparePlayerWithId] Match por ID');
-      return true;
-    }
-
-    // Comparar por nome completo
-    if (playerName === targetId) {
-      console.log('✅ [comparePlayerWithId] Match por nome completo');
-      return true;
-    }
-
-    // Comparar apenas gameName (sem tagLine)
-    if (playerName.includes('#')) {
-      const gameName = playerName.split('#')[0];
-      if (gameName === targetId) {
-        console.log('✅ [comparePlayerWithId] Match por gameName');
-        return true;
-      }
-    }
-
-    console.log('❌ [comparePlayerWithId] Nenhum match encontrado');
-    return false;
+    return !!player && (player.id?.toString() === targetId || sameName(fullName(player), targetId));
   }
 
   private comparePlayers(player1: any, player2: any): boolean {
     if (!player1 || !player2) return false;
-
-    // ✅ CORREÇÃO: Normalizar nomes para formato gameName#tagLine
-    const getNormalizedName = (player: any): string => {
-      if (player.gameName && player.tagLine) {
-        return `${player.gameName}#${player.tagLine}`;
-      }
-      return player.summonerName || player.name || '';
-    };
-
-    const name1 = getNormalizedName(player1);
-    const name2 = getNormalizedName(player2);
     const id1 = player1.id?.toString();
-    const id2 = player2.id?.toString();
-
-    logConfirmationModal('🔍 [comparePlayers] === COMPARANDO JOGADORES ===');
-    logConfirmationModal('🔍 [comparePlayers] Comparando:', {
-      player1: { id: id1, name: name1, original: player1.summonerName || player1.name },
-      player2: { id: id2, name: name2, original: player2.summonerName || player2.name },
-      idsMatch: id1 && id2 && id1 === id2,
-      namesMatch: name1 && name2 && name1 === name2
-    });
-
-    // Comparar por ID primeiro
-    if (id1 && id2 && id1 === id2) {
-      logConfirmationModal('✅ [comparePlayers] Match por ID');
-      return true;
-    }
-
-    // Comparar por nome normalizado
-    if (name1 && name2 && name1 === name2) {
-      logConfirmationModal('✅ [comparePlayers] Match por nome normalizado');
-      return true;
-    }
-
-    // Comparar apenas parte do gameName (sem tagLine)
-    if (name1 && name2) {
-      const gameName1 = name1.includes('#') ? name1.split('#')[0] : name1;
-      const gameName2 = name2.includes('#') ? name2.split('#')[0] : name2;
-
-      if (gameName1 === gameName2) {
-        logConfirmationModal('✅ [comparePlayers] Match por gameName');
-        return true;
-      }
-    }
-
-    logConfirmationModal('❌ [comparePlayers] Nenhum match encontrado');
-    return false;
+    if (id1 && id1 === player2.id?.toString()) return true;
+    return sameName(fullName(player1), fullName(player2));
   }
 
   // MÉTODOS PARA VERIFICAR ESTADO DOS CAMPEÕES
@@ -1330,7 +1244,7 @@ export class DraftConfirmationModalComponent implements OnInit, OnDestroy {
             console.log(`     phasePlayer (byPlayer): "${phasePlayer}"`);
 
             // ✅ FIX: Comparação case-insensitive
-            const isMatch = phasePlayer?.toLowerCase() === playerIdentifier.toLowerCase();
+            const isMatch = sameName(phasePlayer, playerIdentifier);
             console.log(`     Igualdade (case-insensitive): ${isMatch}`);
 
             // ✅ Comparar byPlayer com o identificador construído (case-insensitive)
@@ -1498,41 +1412,7 @@ export class DraftConfirmationModalComponent implements OnInit, OnDestroy {
    * ✅ FIX: Comparação case-insensitive para evitar problemas com capitalização
    */
   private isPlayerCurrentUser(player: any, currentUser: any): boolean {
-    if (!player || !currentUser) return false;
-
-    // ✅ Normalizar para lowercase para comparação
-    const playerNameLower = player.summonerName?.toLowerCase();
-
-    // Comparar por displayName (formato completo com #)
-    if (currentUser.displayName) {
-      if (playerNameLower === currentUser.displayName.toLowerCase()) {
-        return true;
-      }
-    }
-
-    // Comparar por summonerName
-    if (currentUser.summonerName) {
-      if (playerNameLower === currentUser.summonerName.toLowerCase()) {
-        return true;
-      }
-    }
-
-    // Comparar por gameName#tagLine
-    if (currentUser.gameName && currentUser.tagLine) {
-      const fullName = `${currentUser.gameName}#${currentUser.tagLine}`.toLowerCase();
-      if (playerNameLower === fullName) {
-        return true;
-      }
-    }
-
-    // Comparar por gameName (sem tag)
-    if (currentUser.gameName) {
-      if (playerNameLower === currentUser.gameName.toLowerCase()) {
-        return true;
-      }
-    }
-
-    return false;
+    return sameName(fullName(player), fullName(currentUser));
   }
 
   /**
@@ -1553,9 +1433,8 @@ export class DraftConfirmationModalComponent implements OnInit, OnDestroy {
 
     // ✅ PRIORIDADE 1: Verificar em confirmationData.confirmations (fonte mais atualizada)
     if (currentConfirmationData?.confirmations && Array.isArray(currentConfirmationData.confirmations)) {
-      const normalizedSummonerName = summonerName?.toLowerCase().trim();
       const isConfirmed = currentConfirmationData.confirmations.some((confirmedPlayer: string) =>
-        confirmedPlayer?.toLowerCase().trim() === normalizedSummonerName
+        sameName(confirmedPlayer, summonerName)
       );
 
       if (isConfirmed) {
@@ -1570,8 +1449,7 @@ export class DraftConfirmationModalComponent implements OnInit, OnDestroy {
     ];
 
     const player = allPlayers.find(p => {
-      const pName = p.summonerName || p.gameName || p.name || '';
-      return pName.toLowerCase().trim() === summonerName.toLowerCase().trim();
+      return sameName(fullName(p), summonerName);
     });
 
     if (player?.acceptanceStatus) {

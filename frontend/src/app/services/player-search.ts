@@ -20,7 +20,7 @@ export class PlayerSearchService {
     if (error.error instanceof ErrorEvent) {
       errorMessage = `Erro: ${error.error.message}`;
     } else {
-      errorMessage = error.error?.error || error.message || `Erro ${error.status}`;
+      errorMessage = error.error?.detail || error.error?.error || 'Não foi possível buscar o jogador. Tente de novo.';
     }
     console.error('Erro na API:', errorMessage);
     return throwError(() => new Error(errorMessage));

@@ -1,3 +1,4 @@
+import { fullName, sameName } from './utils/names';
 import { Component, OnInit, OnDestroy, ChangeDetectorRef, ViewChild, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
@@ -365,9 +366,11 @@ export class App implements OnInit, OnDestroy {
       const current = this.currentPlayer?.gameName && this.currentPlayer?.tagLine
         ? `${this.currentPlayer.gameName}#${this.currentPlayer.tagLine}`
         : this.currentPlayer?.summonerName;
-      if (current?.toLowerCase() !== account.summonerName.toLowerCase()) {
+      if (!sameName(current, account.summonerName)) {
         this.loadPlayerData();
       }
+      // identificado: a fila já pode responder "sou eu" (botão e rotas)
+      this.refreshQueueStatus();
     });
 
     this.electronEvents.lolAccountConflict$.subscribe(conflict => {
@@ -662,10 +665,7 @@ export class App implements OnInit, OnDestroy {
 
         // Marcar jogadores que aceitaram como 'accepted'
         data.acceptedPlayers.forEach((acceptedPlayerName: string) => {
-          const player = allPlayers.find(p =>
-            p.summonerName === acceptedPlayerName ||
-            (p.riotIdGameName && p.riotIdTagline && `${p.riotIdGameName}#${p.riotIdTagline}` === acceptedPlayerName)
-          );
+          const player = allPlayers.find(p => sameName(fullName(p), acceptedPlayerName));
 
           if (player) {
             player.acceptanceStatus = 'accepted';
@@ -1106,24 +1106,18 @@ export class App implements OnInit, OnDestroy {
     }
   }
 
-  // ✅ NOVO: Garantir que backend está pronto antes de prosseguir
+  // Espera o servidor o tempo que for (um deploy passa de 20 s), com intervalo crescente
   private async ensureBackendIsReady(): Promise<void> {
-    const maxAttempts = 10;
-    const delayBetweenAttempts = 2000; // 2 segundos
-
-    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    for (let attempt = 1; !this.destroy$.isStopped; attempt++) {
       try {
         await firstValueFrom(this.apiService.checkHealth());
-        console.log(`✅ [App] Backend está pronto (tentativa ${attempt}/${maxAttempts})`);
         return;
       } catch (error) {
-        console.log(`⏳ [App] Backend não está pronto (tentativa ${attempt}/${maxAttempts}):`, error);
-
-        if (attempt === maxAttempts) {
-          throw new Error('Backend não ficou pronto após múltiplas tentativas');
+        console.log(`⏳ [App] Backend não está pronto (tentativa ${attempt}):`, error);
+        if (attempt === 3) {
+          this.addNotification('warning', 'Sem servidor', 'Reconectando ao servidor...');
         }
-
-        await new Promise(resolve => setTimeout(resolve, delayBetweenAttempts));
+        await this.sleep(Math.min(2000 * attempt, 15000));
       }
     }
   }
@@ -1348,6 +1342,10 @@ export class App implements OnInit, OnDestroy {
     this.apiService.sendWebSocketMessage(data);
   }
 
+
+  private sleep(ms: number): Promise<void> {
+    return new Promise(resolve => setTimeout(resolve, ms));
+  }
 
   private handleInitializationError(error: any): void {
     console.error('❌ [App] Erro na inicialização:', error);
@@ -2580,6 +2578,7 @@ export class App implements OnInit, OnDestroy {
   private identifyCurrentPlayerOnConnect(): void {
     console.log('🔍 [App] identifyCurrentPlayerOnConnect() chamado');
     this.identifyPlayerSafely().catch(() => { });
+    this.refreshQueueStatus();
 
     // ✅ NOVO: Após identificar player, aguardar 5 segundos e verificar partida ativa
     // MAS APENAS se não estamos em draft/game (para evitar "flicker" desnecessário)
@@ -2611,16 +2610,6 @@ export class App implements OnInit, OnDestroy {
     const iconId = this.currentPlayer?.profileIconId || 29;
     // Prefer Community Dragon (stable)
     return `https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/profile-icons/${iconId}.jpg`;
-  }
-
-  private namesMatch(a: string, b: string): boolean {
-    if (!a || !b) return false;
-    const norm = (s: string) => s.trim().toLowerCase();
-    if (norm(a) === norm(b)) return true;
-    // comparar apenas gameName se houver tag
-    const ga = a.includes('#') ? a.split('#')[0] : a;
-    const gb = b.includes('#') ? b.split('#')[0] : b;
-    return norm(ga) === norm(gb);
   }
 
   private convertBasicPlayersToPlayerInfo(names: string[]): any[] {
@@ -2663,6 +2652,7 @@ export class App implements OnInit, OnDestroy {
   // ✅ MANTIDO: Métodos de interface
   setCurrentView(view: 'dashboard' | 'queue' | 'history' | 'leaderboard' | 'settings'): void {
     this.currentView = view;
+    if (view === 'queue') this.refreshQueueStatus();
     // Ao entrar em Configurações, sempre sincronizar os dados via gateway Electron (como no dashboard)
     if (view === 'settings') {
       // ✅ CORREÇÃO: NÃO sobrescrever currentPlayer ao entrar em configurações
@@ -2824,6 +2814,8 @@ export class App implements OnInit, OnDestroy {
   }
 
   // ✅ SIMPLIFICADO: Apenas comunicar com backend
+  private joiningQueue = false;
+
   async joinQueue(preferences?: QueuePreferences): Promise<void> {
     console.log('📞 [App] Solicitando entrada na fila ao backend...');
 
@@ -2847,6 +2839,8 @@ export class App implements OnInit, OnDestroy {
 
     // ✅ REMOVIDO: Backend agora comunica diretamente com Electron via WebSocket
 
+    if (this.joiningQueue) return;
+    this.joiningQueue = true;
     try {
       await firstValueFrom(this.apiService.joinQueue(this.currentPlayer, preferences));
       console.log('✅ [App] Solicitação de entrada na fila enviada');
@@ -2874,7 +2868,9 @@ export class App implements OnInit, OnDestroy {
       }, 2000);
     } catch (error) {
       console.error('❌ [App] Erro ao entrar na fila:', error);
-      this.addNotification('error', 'Erro', 'Falha ao entrar na fila');
+      this.addNotification('error', 'Erro', (error as Error).message || 'Falha ao entrar na fila');
+    } finally {
+      this.joiningQueue = false;
     }
   }
 
@@ -2888,6 +2884,8 @@ export class App implements OnInit, OnDestroy {
     }
 
     // Usar o novo sistema de fila centralizado
+    if (this.joiningQueue) return;
+    this.joiningQueue = true;
     try {
       await firstValueFrom(this.apiService.joinQueue(data.player, data.preferences));
       console.log('✅ [App] Solicitação de entrada na fila enviada via novo sistema');
@@ -2907,7 +2905,9 @@ export class App implements OnInit, OnDestroy {
       }, 3000);
     } catch (error) {
       console.error('❌ [App] Erro ao entrar na fila:', error);
-      this.addNotification('error', 'Erro', 'Falha ao entrar na fila');
+      this.addNotification('error', 'Erro', (error as Error).message || 'Falha ao entrar na fila');
+    } finally {
+      this.joiningQueue = false;
     }
   }
 
@@ -3376,53 +3376,24 @@ export class App implements OnInit, OnDestroy {
     });
   }
 
+  // O LoL pode abrir depois do app: tenta até ter o jogador
   private async tryGetCurrentPlayerDetails(): Promise<void> {
-    console.log('🔄 [App] Tentando carregar dados via getCurrentPlayerDetails...');
-
-    // ✅ CRÍTICO: Fazer retry até conseguir dados válidos
-    const maxRetries = 3; // ✅ REDUZIDO: 3 tentativas são suficientes
-    const retryDelay = 500; // ✅ REDUZIDO: 500ms entre tentativas
-
-    for (let attempt = 1; attempt <= maxRetries; attempt++) {
+    for (let attempt = 1; !this.destroy$.isStopped && !this.currentPlayer; attempt++) {
       try {
-        console.log(`🔄 [App] Tentativa ${attempt}/${maxRetries} de carregar getCurrentPlayerDetails...`);
-
         const response = await firstValueFrom(this.apiService.getCurrentPlayerDetails().pipe(timeout(5000)));
-
-        console.log('✅ [App] Resposta getCurrentPlayerDetails:', response);
-        console.log('📊 [DEBUG] response.data:', JSON.stringify(response.data, null, 2));
-
-        // ✅ CORRIGIDO: Verificar response.data.lcu (Electron) OU response.player (backend)
-        const lcuData = response.data?.lcu;
-        const playerData = response.player;
-
-        if (lcuData && lcuData.summonerId) {
-          console.log('✅ [App] Dados LCU VÁLIDOS! Processando...');
+        // response.data.lcu (Electron) ou response.player (backend)
+        if (response.data?.lcu?.summonerId || (response.player as any)?.summonerId) {
           await this.processPlayerData(response);
-          return; // Sucesso!
-        } else if (playerData && Object.keys(playerData).length > 0 && playerData.summonerId) {
-          console.log('✅ [App] response.player VÁLIDO! Processando...');
-          await this.processPlayerData(response);
-          return; // Sucesso!
-        }
-
-        console.log(`⚠️ [App] Tentativa ${attempt}: dados inválidos ou vazios, tentando novamente...`);
-
-        // Aguardar antes da próxima tentativa
-        if (attempt < maxRetries) {
-          await new Promise(resolve => setTimeout(resolve, retryDelay));
+          return;
         }
       } catch (error) {
-        console.log(`⚠️ [App] Tentativa ${attempt}: Erro:`, error);
-        if (attempt < maxRetries) {
-          await new Promise(resolve => setTimeout(resolve, retryDelay));
-        }
+        console.log(`⚠️ [App] Jogador ainda indisponível (tentativa ${attempt}):`, error);
       }
+      if (attempt === 3) {
+        this.addNotification('error', 'League of Legends fechado', 'Abra o League of Legends e entre na sua conta.');
+      }
+      await this.sleep(Math.min(500 * attempt, 5000));
     }
-
-    // Se chegou aqui sem dados, mostrar erro
-    console.error('❌ [App] Esgotadas as tentativas de getCurrentPlayerDetails');
-    this.addNotification('error', 'LCU Desconectado', 'Conecte-se ao League of Legends para usar o app');
   }
 
   /**
@@ -3748,6 +3719,7 @@ export class App implements OnInit, OnDestroy {
 
         // ✅ CORREÇÃO: Marcar que temos uma resposta recente do backend
         this.hasRecentBackendQueueStatus = true;
+        this.isConnected = true;
 
         // ✅ NOVO: Verificar se o backend retornou informação específica sobre o jogador
         const statusWithPlayerInfo = status as any;
@@ -3804,6 +3776,9 @@ export class App implements OnInit, OnDestroy {
       error: (error) => {
         console.warn('⚠️ [App] Erro ao atualizar status da fila:', error);
         this.hasRecentBackendQueueStatus = false;
+        this.isConnected = false;
+        this.queueStatus = { ...this.queueStatus, isActive: false };
+        this.cdr.markForCheck();
 
         // Marcar como finalizado mesmo em caso de erro
         this.refreshInProgress = false;
@@ -4581,7 +4556,8 @@ export class App implements OnInit, OnDestroy {
       console.log(`🔄 [App] Polling status: ${currentStatus} (anterior: ${this.lastPollingStatus})`);
 
       // ✅ VERIFICAR: Se o status mudou desde a última verificação
-      if (currentStatus !== this.lastPollingStatus) {
+      // 'none' vale sempre que a tela ainda se acha na fila
+      if (currentStatus !== this.lastPollingStatus || (currentStatus === 'none' && this._isInQueueSignal())) {
         console.log(`🔄 [App] Mudança de status detectada: ${this.lastPollingStatus} → ${currentStatus}`);
         await this.handleStatusChange(currentStatus, response);
         this.lastPollingStatus = currentStatus;
@@ -4891,7 +4867,7 @@ export class App implements OnInit, OnDestroy {
     // ✅ IDENTIFICAR: Time do jogador atual
     const currentPlayerIdentifiers = this.getCurrentPlayerIdentifiers();
     const isInTeam1 = team1Players.some((name: string) =>
-      currentPlayerIdentifiers.some(id => this.namesMatch(id, name))
+      currentPlayerIdentifiers.some(id => sameName(id, name))
     );
 
     // ✅ CONSTRUIR: Dados estruturados do draft
@@ -5104,8 +5080,9 @@ export class App implements OnInit, OnDestroy {
       }
 
       this.clearActiveStates();
-      this.ensureInQueue();
     }
+    // o servidor diz que não há fila nem partida
+    this._isInQueueSignal.set(false);
   }
 
   // ✅ NOVO: Verificar se há estados ativos que precisam ser limpos

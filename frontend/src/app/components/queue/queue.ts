@@ -1,3 +1,4 @@
+import { fullName, headerName, sameName } from '../../utils/names';
 import { Component, OnInit, OnDestroy, ChangeDetectionStrategy, ChangeDetectorRef, NgZone, signal, computed, effect, input, output, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
@@ -156,6 +157,14 @@ export class QueueComponent implements OnInit, OnDestroy {
       this.handleQueueStatusChange(status);
     });
 
+    // recarregado ou de volta à fila: as rotas vêm da vaga que o servidor diz ser a sua
+    effect(() => {
+      const mine: any = this.queueStatus()?.playersInQueueList?.find((p: any) => p.isCurrentPlayer);
+      if (mine?.primaryLane) {
+        this.queuePreferences.set({ primaryLane: mine.primaryLane, secondaryLane: mine.secondaryLane });
+      }
+    });
+
     // Effect 3: Reagir a mudanças em isInQueue
     effect(() => {
       const inQueue = this.isInQueue();
@@ -251,11 +260,7 @@ export class QueueComponent implements OnInit, OnDestroy {
     // ✅ Verificar se o jogador atual está na lista da fila
     if (player?.displayName && status?.playersInQueueList) {
       const playerInQueue = status.playersInQueueList.find((p: any) =>
-        p.summonerName === player?.displayName ||
-        p.summonerName === player?.summonerName ||
-        p.isCurrentPlayer === true ||
-        (p.summonerName && player?.displayName &&
-          p.summonerName.replaceAll(/\s+/g, '').toLowerCase() === player.displayName.replaceAll(/\s+/g, '').toLowerCase())
+        p.isCurrentPlayer === true || sameName(fullName(p), fullName(player))
       );
 
       const currentInQueue = this.isInQueue();
@@ -728,10 +733,7 @@ export class QueueComponent implements OnInit, OnDestroy {
     const currentDisplayName = currentPlayerValue.displayName;
     const playerFullName = player.tagLine ? `${player.summonerName}#${player.tagLine}` : player.summonerName;
 
-    return playerFullName === currentDisplayName ||
-      player.summonerName === currentDisplayName ||
-      playerFullName.toLowerCase() === currentDisplayName.toLowerCase() ||
-      player.summonerName.toLowerCase() === currentDisplayName.toLowerCase();
+    return sameName(playerFullName, currentDisplayName);
   }
 
   // ✅ NOVO: Método auxiliar para calcular tempo na fila (usado tanto pelo timer quanto pela tabela)
@@ -782,8 +784,7 @@ export class QueueComponent implements OnInit, OnDestroy {
     // ✅ PRIORIDADE 1: Se o usuário atual é o mesmo que está sendo checado e tem isCurrentPlayer=true
     const currentPlayerValue = this.currentPlayer();
     if (currentPlayerValue?.displayName &&
-      (linkedNickname === currentPlayerValue.displayName ||
-        linkedNickname.toLowerCase() === currentPlayerValue.displayName.toLowerCase())) {
+      sameName(linkedNickname, currentPlayerValue.displayName)) {
       const currentPlayerInQueue = queueStatusValue.playersInQueueList.find((player: any) =>
         player.isCurrentPlayer === true
       );
@@ -796,14 +797,7 @@ export class QueueComponent implements OnInit, OnDestroy {
     const playerInQueue = queueStatusValue.playersInQueueList.find((player: any) => {
       const playerFullName = player.tagLine ? `${player.summonerName}#${player.tagLine}` : player.summonerName;
 
-      // Comparar diferentes formatos
-      return playerFullName === linkedNickname ||
-        player.summonerName === linkedNickname ||
-        playerFullName.toLowerCase() === linkedNickname.toLowerCase() ||
-        player.summonerName.toLowerCase() === linkedNickname.toLowerCase() ||
-        (playerFullName.includes('#') && linkedNickname.includes('#') && playerFullName === linkedNickname) ||
-        (playerFullName.includes('#') && !linkedNickname.includes('#') && playerFullName.startsWith(linkedNickname + '#')) ||
-        (!playerFullName.includes('#') && linkedNickname.includes('#') && linkedNickname.startsWith(playerFullName + '#'));
+      return sameName(playerFullName, linkedNickname);
     });
 
     const inQueue = !!playerInQueue;
@@ -1024,8 +1018,8 @@ export class QueueComponent implements OnInit, OnDestroy {
         {
           method: 'GET',
           headers: {
+            'X-Summoner-Name': headerName(summonerName),
             ...this.apiService.getAuthenticatedHeaders(),
-            'X-Summoner-Name': summonerName,
           }
         }
       );
