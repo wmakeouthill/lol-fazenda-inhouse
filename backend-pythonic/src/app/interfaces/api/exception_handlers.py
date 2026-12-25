@@ -17,6 +17,7 @@ from app.domain.exceptions import (
     ConflictError,
     UnauthorizedError,
     PlayerNotInMatchError,
+    RiotApiError,
 )
 from app.infrastructure.config.settings import settings
 
@@ -161,6 +162,17 @@ def setup_exception_handlers(app: FastAPI) -> None:
         )
         return _add_cors_headers(response, origin)
     
+    @app.exception_handler(RiotApiError)
+    async def riot_error_handler(request: Request, exc: RiotApiError) -> JSONResponse:
+        """Falha da Riot: status que a tela distingue e texto em português (E217)."""
+        # 401/403 da chave viram 502: não é a sessão de quem pediu
+        codigo = exc.status_code if exc.status_code in (404, 429, 504) else 502
+        response = JSONResponse(status_code=codigo, content={"detail": exc.message, "code": exc.code})
+        retry_after = getattr(exc, "retry_after", None)
+        if retry_after:
+            response.headers["Retry-After"] = str(retry_after)
+        return _add_cors_headers(response, request.headers.get("origin"))
+
     @app.exception_handler(DomainError)
     async def domain_error_handler(request: Request, exc: DomainError) -> JSONResponse:
         """Handler genérico para erros de domínio."""

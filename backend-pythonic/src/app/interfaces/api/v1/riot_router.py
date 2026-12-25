@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from app.infrastructure.external.riot_api_service import Region, RiotApiService, get_riot_api_service
 
-router = APIRouter()
+router = APIRouter(prefix="/api/riot")  # o que a tela e o proxy /api alcançam (E216)
 
 
 def _parse_region(region: str) -> Region:
@@ -21,20 +21,6 @@ def _parse_region(region: str) -> Region:
         ) from exc
 
 
-@router.get("/summoner/{summoner_name}")
-async def get_summoner_by_name(
-    summoner_name: str,
-    region: str = "br1",
-    service: RiotApiService = Depends(get_riot_api_service),
-):
-    """Busca dados de um invocador na API da Riot."""
-    service.set_region(_parse_region(region))
-    summoner = await service.get_summoner_by_name(summoner_name)
-    if not summoner:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Summoner não encontrado")
-    return summoner.__dict__
-
-
 @router.get("/summoner/puuid/{puuid}")
 async def get_summoner_by_puuid(
     puuid: str,
@@ -42,8 +28,7 @@ async def get_summoner_by_puuid(
     service: RiotApiService = Depends(get_riot_api_service),
 ):
     """Busca dados de um invocador pelo PUUID."""
-    service.set_region(_parse_region(region))
-    summoner = await service.get_summoner_by_puuid(puuid)
+    summoner = await service.get_summoner_by_puuid(puuid, _parse_region(region))
     if not summoner:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Summoner não encontrado")
     return summoner.__dict__
@@ -62,15 +47,14 @@ async def get_account_by_riot_id(
     return account.__dict__
 
 
-@router.get("/ranked/{summoner_id}")
+@router.get("/ranked/{puuid}")
 async def get_ranked_stats(
-    summoner_id: str,
+    puuid: str,
     region: str = "br1",
     service: RiotApiService = Depends(get_riot_api_service),
 ):
-    """Busca estatísticas ranqueadas do invocador."""
-    service.set_region(_parse_region(region))
-    ranked = await service.get_ranked_info(summoner_id)
+    """Busca estatísticas ranqueadas do jogador."""
+    ranked = await service.get_ranked_info(puuid, _parse_region(region))
     return [r.__dict__ for r in ranked]
 
 
@@ -120,4 +104,4 @@ async def get_api_status():
 @router.get("/rate-limits")
 async def get_rate_limits():
     """Retorna informações sobre rate limits da API."""
-    return {"requests": 20, "window_seconds": 1}
+    return {"limits": [{"requests": n, "window_seconds": s} for n, s in RiotApiService.RATE_LIMITS]}

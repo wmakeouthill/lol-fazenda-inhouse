@@ -19,7 +19,10 @@ from app.application.services.player_stats_service import PlayerStatsService
 from app.domain.schemas.custom_rank import resolve_custom_rank_camel_case_fields
 from app.interfaces.api.v1.dependencies.services import get_match_history_service
 from app.infrastructure.database.session import get_session, AsyncSessionLocal
-from app.infrastructure.external.riot_api_service import get_riot_api_service
+from app.infrastructure.external.riot_api_service import (
+    get_riot_api_service,
+    waits_on_rate_limit,
+)
 from app.domain.entities.player import Player
 from app.domain.exceptions import RiotApiError
 
@@ -145,6 +148,7 @@ async def update_leaderboard(
 # Background task: busca mastery da Riot API com retry e rate limiting
 # ---------------------------------------------------------------------------
 
+@waits_on_rate_limit
 async def _fetch_riot_stats_background(force_update: bool) -> None:
     """
     Roda em background após update-champion-stats ser chamado.
@@ -252,6 +256,7 @@ async def _fetch_riot_stats_background(force_update: bool) -> None:
     )
 
 
+@waits_on_rate_limit
 async def _resolve_puuids_background() -> None:
     """
     Percorre todos os jogadores com PUUID inválido (< 50 chars ou nulo) e

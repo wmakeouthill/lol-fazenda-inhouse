@@ -874,23 +874,6 @@ export class ApiService {
     );
   }
 
-  // Riot API endpoints
-  getSummonerData(region: string, summonerName: string): Observable<any> {
-    return this.http.get(`${this.baseUrl}/riot/summoner/${region}/${summonerName}`, {
-      headers: this.getAuthenticatedHeaders()
-    })
-      .pipe(
-        catchError(this.handleError)
-      );
-  }
-  getRankedData(region: string, summonerId: string): Observable<any> {
-    return this.http.get(`${this.baseUrl}/riot/ranked/${region}/${summonerId}`, {
-      headers: this.getAuthenticatedHeaders()
-    })
-      .pipe(
-        catchError(this.handleError)
-      );
-  }
   // LCU endpoints
   getLCUStatus(): Observable<LCUStatus> {
     return this.http.get<LCUStatus>(`${this.baseUrl}/lcu/status`, {
@@ -1178,14 +1161,6 @@ export class ApiService {
     return this.http.get<any>(url, {
       headers: this.getAuthenticatedHeaders()
     }).pipe(catchError(this.handleError));
-  }
-
-  // Riot match history retrieval wrapper
-  getPlayerMatchHistoryFromRiot(puuid: string, region: string = 'br1', limit: number = 20): Observable<any> {
-    return this.http.get(`${this.baseUrl}/riot/matches/${encodeURIComponent(puuid)}?region=${encodeURIComponent(region)}&count=${limit}`, {
-      headers: this.getAuthenticatedHeaders()
-    })
-      .pipe(catchError(this.handleError));
   }
 
   getCurrentSummonerFromLCU(): Observable<any> {

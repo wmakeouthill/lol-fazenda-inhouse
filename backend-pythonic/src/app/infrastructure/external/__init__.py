@@ -14,7 +14,6 @@ from app.infrastructure.external.lcu_service import (
     GameflowPhase,
     LcuCredentials,
     LcuService,
-    LobbyMember,
     get_lcu_service,
 )
 from app.infrastructure.external.riot_api_service import (
@@ -47,7 +46,6 @@ __all__ = [
     "GameflowPhase",
     "LcuCredentials",
     "LcuService",
-    "LobbyMember",
     "get_lcu_service",
     # Riot API
     "Account",

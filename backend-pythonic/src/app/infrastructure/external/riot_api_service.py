@@ -5,15 +5,52 @@ Serviço de integração com a API oficial da Riot Games.
 """
 
 import asyncio
+import logging
+import math
+import time
+from collections import deque
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
-from datetime import datetime, timedelta, UTC
 from enum import Enum
-from typing import Any, Optional, cast
+from functools import wraps
+from typing import Any, Iterator, Optional, cast
 
 import httpx
 
 from app.domain.exceptions import RiotApiError
 from app.infrastructure.cache.memory_store import memory_store
+from app.infrastructure.database import session as database
+from app.infrastructure.repositories.setting_repository_impl import SQLAlchemySettingRepository
+
+logger = logging.getLogger(__name__)
+
+# pedido de usuário recebe o 429 na hora; só tarefa de fundo espera o limite passar (E214)
+_WAIT_ON_429: ContextVar[bool] = ContextVar("riot_wait_on_429", default=False)
+
+
+@contextmanager
+def waiting_on_rate_limit() -> Iterator[None]:
+    token = _WAIT_ON_429.set(True)
+    try:
+        yield
+    finally:
+        _WAIT_ON_429.reset(token)
+
+
+def waits_on_rate_limit(task):
+    """Tarefa de fundo que espera o limite da Riot em vez de desistir."""
+    @wraps(task)
+    async def run(*args: Any, **kwargs: Any) -> Any:
+        with waiting_on_rate_limit():
+            return await task(*args, **kwargs)
+    return run
+
+
+class RiotRateLimitError(RiotApiError):
+    def __init__(self, retry_after: int):
+        super().__init__(f"A Riot pediu para esperar. Tente de novo em {retry_after} s.", status_code=429)
+        self.retry_after = retry_after
 
 
 class Region(str, Enum):
@@ -69,12 +106,9 @@ REGION_TO_ROUTE = {
 
 @dataclass
 class Summoner:
-    """Dados de um summoner."""
-    
-    id: str
-    account_id: str
+    """Dados de um summoner, no formato atual da Riot: sem id, conta ou nome (E215)."""
+
     puuid: str
-    name: str
     profile_icon_id: int
     revision_date: int
     summoner_level: int
@@ -88,8 +122,7 @@ class RankedInfo:
     queue_type: str
     tier: str
     rank: str
-    summoner_id: str
-    summoner_name: str
+    puuid: str
     league_points: int
     wins: int
     losses: int
@@ -126,7 +159,7 @@ class RiotApiService:
     Serviço de integração com API da Riot.
     
     Funcionalidades:
-    - Buscar summoner por nome, PUUID, ID
+    - Buscar summoner por PUUID
     - Buscar dados ranked
     - Buscar account por Riot ID
     - Buscar histórico de partidas
@@ -141,9 +174,8 @@ class RiotApiService:
     CACHE_TTL_RANKED = 60  # 1 minuto
     CACHE_TTL_MATCHES = 300  # 5 minutos
     
-    # Rate limits (aproximados - Riot varia)
-    RATE_LIMIT_REQUESTS = 20
-    RATE_LIMIT_WINDOW = 1  # segundo
+    # limites da chave pessoal e de desenvolvimento: (pedidos, segundos)
+    RATE_LIMITS = ((20, 1), (100, 120))
     
     def __init__(
         self,
@@ -152,60 +184,24 @@ class RiotApiService:
     ):
         self._api_key = api_key
         self._region = region
-        self._route = REGION_TO_ROUTE.get(region, RegionalRoute.AMERICAS)
-        self._request_count = 0
-        self._last_reset = datetime.now(UTC)
+        self._sent: deque[float] = deque(maxlen=max(limit for limit, _ in self.RATE_LIMITS))
         self._lock = asyncio.Lock()
     
-    def set_region(self, region: Region) -> None:
-        """Altera região."""
-        self._region = region
-        self._route = REGION_TO_ROUTE.get(region, RegionalRoute.AMERICAS)
-    
-    async def get_summoner_by_name(self, summoner_name: str) -> Optional[Summoner]:
-        """
-        Busca summoner por nome.
-        
-        Args:
-            summoner_name: Nome do invocador
-        
-        Returns:
-            Dados do summoner ou None se não encontrado
-        """
-        cache_key = f"riot:summoner:name:{summoner_name.lower()}"
-        
-        # Tenta cache
-        cached = await memory_store.get(cache_key)
-        if cached:
-            return Summoner(**cached)
-        
-        url = f"/lol/summoner/v4/summoners/by-name/{summoner_name}"
-        
-        try:
-            data = await self._request(url)
-            summoner = self._parse_summoner(data)
-            
-            # Cache
-            await memory_store.set(cache_key, data, ttl=self.CACHE_TTL_SUMMONER)
-            
-            return summoner
-        except RiotApiError as e:
-            if e.status_code == 404:
-                return None
-            raise
-    
-    async def get_summoner_by_puuid(self, puuid: str) -> Optional[Summoner]:
+    async def get_summoner_by_puuid(
+        self, puuid: str, region: Optional[Region] = None,
+    ) -> Optional[Summoner]:
         """Busca summoner por PUUID."""
-        cache_key = f"riot:summoner:puuid:{puuid}"
+        region = region or self._region
+        cache_key = f"riot:summoner:puuid:{region.value}:{puuid}"
         
         cached = await memory_store.get(cache_key)
         if cached:
-            return Summoner(**cached)
+            return self._parse_summoner(cached)
         
         url = f"/lol/summoner/v4/summoners/by-puuid/{puuid}"
         
         try:
-            data = await self._request(url)
+            data = await self._request(url, region=region)
             summoner = self._parse_summoner(data)
             await memory_store.set(cache_key, data, ttl=self.CACHE_TTL_SUMMONER)
             return summoner
@@ -214,37 +210,28 @@ class RiotApiService:
                 return None
             raise
     
-    async def get_summoner_by_id(self, summoner_id: str) -> Optional[Summoner]:
-        """Busca summoner por ID."""
-        url = f"/lol/summoner/v4/summoners/{summoner_id}"
-        
-        try:
-            data = await self._request(url)
-            return self._parse_summoner(data)
-        except RiotApiError as e:
-            if e.status_code == 404:
-                return None
-            raise
-    
-    async def get_ranked_info(self, summoner_id: str) -> list[RankedInfo]:
+    async def get_ranked_info(
+        self, puuid: str, region: Optional[Region] = None,
+    ) -> list[RankedInfo]:
         """
         Busca informações de ranked de um jogador.
         
         Args:
-            summoner_id: ID do summoner
+            puuid: PUUID do jogador
         
         Returns:
             Lista com info de cada fila ranked (SOLO, FLEX)
         """
-        cache_key = f"riot:ranked:{summoner_id}"
+        region = region or self._region
+        cache_key = f"riot:ranked:{region.value}:{puuid}"
         
         cached = cast(Optional[list[dict[str, Any]]], await memory_store.get(cache_key))
         if cached:
-            return [RankedInfo(**r) for r in cached]
+            return [self._parse_ranked(r) for r in cached]
         
-        url = f"/lol/league/v4/entries/by-summoner/{summoner_id}"
+        url = f"/lol/league/v4/entries/by-puuid/{puuid}"
         
-        data = await self._request(url)
+        data = await self._request(url, region=region)
         ranked_list = [self._parse_ranked(r) for r in data]
         
         await memory_store.set(cache_key, data, ttl=self.CACHE_TTL_RANKED)
@@ -270,7 +257,7 @@ class RiotApiService:
         url = f"/riot/account/v1/accounts/by-riot-id/{game_name}/{tag_line}"
         
         try:
-            data = await self._request(url, regional=True)
+            data = await self._request(url, regional=True, account=True)
             account = Account(
                 puuid=data["puuid"],
                 game_name=data["gameName"],
@@ -447,78 +434,95 @@ class RiotApiService:
         endpoint: str,
         regional: bool = False,
         params: Optional[dict] = None,
+        region: Optional[Region] = None,
+        account: bool = False,
         _max_retries: int = 8,
     ) -> Any:
         """
-        Faz requisição à API com retry iterativo em 429.
+        Faz requisição à API.
 
-        Nunca usa recursão — usa loop com backoff determinado pelo
-        header Retry-After (ou mínimo de 1s). Tenta até _max_retries vezes.
+        No 429, só a tarefa de fundo (waiting_on_rate_limit) espera o Retry-After e repete.
         """
+        region = region or self._region
         if regional:
-            base_url = self.REGIONAL_URL_TEMPLATE.format(route=self._route.value)
+            route = REGION_TO_ROUTE.get(region, RegionalRoute.AMERICAS)
+            if account and route is RegionalRoute.SEA:
+                route = RegionalRoute.ASIA  # account-v1 não tem "sea"; qualquer rota acha a conta
+            base_url = self.REGIONAL_URL_TEMPLATE.format(route=route.value)
         else:
-            base_url = self.BASE_URL_TEMPLATE.format(region=self._region.value)
+            base_url = self.BASE_URL_TEMPLATE.format(region=region.value)
 
         url = f"{base_url}{endpoint}"
-        headers = {"X-Riot-Token": self._api_key}
+        headers = {"X-Riot-Token": await self._current_key()}
 
-        for attempt in range(_max_retries):
+        for attempt in range(1, _max_retries + 1):
             await self._check_rate_limit()
 
-            async with httpx.AsyncClient(timeout=30.0) as client:
-                response = await client.get(url, headers=headers, params=params)
+            try:
+                async with httpx.AsyncClient(timeout=30.0) as client:
+                    response = await client.get(url, headers=headers, params=params)
+            except httpx.HTTPError as e:
+                logger.warning("Riot API sem resposta em %s: %s", endpoint, type(e).__name__)
+                raise RiotApiError("A Riot não respondeu. Tente de novo.", status_code=504) from e
 
             if response.status_code == 200:
                 return response.json()
 
             if response.status_code == 429:
-                retry_after = int(response.headers.get("Retry-After", 60))
-                retry_after = max(retry_after, 1)
-                import logging as _log
-                _log.getLogger(__name__).warning(
-                    "Riot API 429 em %s — aguardando %ds (tentativa %d/%d)",
-                    endpoint, retry_after, attempt + 1, _max_retries,
-                )
+                retry_after = max(int(response.headers.get("Retry-After", 60)), 1)
+                logger.warning("Riot API 429 em %s: %ds (tentativa %d/%d)",
+                               endpoint, retry_after, attempt, _max_retries)
+                if not _WAIT_ON_429.get() or attempt == _max_retries:
+                    raise RiotRateLimitError(retry_after)
                 await asyncio.sleep(retry_after)
-                continue  # tenta novamente
+                continue
 
+            logger.warning("Riot API %s em %s", response.status_code, endpoint)
             raise RiotApiError(
-                f"Riot API error: {response.status_code} - {response.text}",
-                status_code=response.status_code,
+                self._error_message(response.status_code), status_code=response.status_code
             )
 
-        raise RiotApiError(
-            f"Riot API: limite de retries ({_max_retries}) atingido para {endpoint}",
-            status_code=429,
-        )
-    
+    async def _current_key(self) -> str:
+        """A chave salva na tela vale na hora; sem ela, a do ambiente (E213)."""
+        try:
+            async with database.AsyncSessionLocal() as db:
+                saved = await SQLAlchemySettingRepository(db).get_value("riot_api_key")
+        except Exception:
+            logger.warning("Chave da Riot salva ilegível; usando a do ambiente", exc_info=True)
+            saved = None
+        return (saved or "").strip() or self._api_key
+
+    @staticmethod
+    def _error_message(status_code: int) -> str:
+        if status_code in (401, 403):
+            return "A chave da Riot está inválida ou vencida. Peça ao administrador para trocar."
+        if status_code == 404:
+            return "Informação não encontrada na Riot."
+        if status_code >= 500:
+            return "A Riot está com problema agora. Tente mais tarde."
+        return f"A Riot recusou o pedido ({status_code})."
+
     async def _check_rate_limit(self) -> None:
-        """Verifica e aplica rate limiting."""
-        async with self._lock:
-            now = datetime.now(UTC)
-            elapsed = (now - self._last_reset).total_seconds()
-            
-            if elapsed >= self.RATE_LIMIT_WINDOW:
-                self._request_count = 0
-                self._last_reset = now
-            
-            if self._request_count >= self.RATE_LIMIT_REQUESTS:
-                wait_time = self.RATE_LIMIT_WINDOW - elapsed
-                if wait_time > 0:
-                    await asyncio.sleep(wait_time)
-                self._request_count = 0
-                self._last_reset = datetime.now(UTC)
-            
-            self._request_count += 1
-    
+        """Os dois limites da Riot, contados antes de pedir (E218)."""
+        while True:
+            async with self._lock:
+                now = time.monotonic()
+                wait = 0.0
+                for limit, window in self.RATE_LIMITS:
+                    if len(self._sent) >= limit:
+                        wait = max(wait, self._sent[-limit] + window - now)
+                if wait <= 0:
+                    self._sent.append(now)
+                    return
+            # espera curta, qualquer um faz; a longa devolve o 429 ao usuário (E214)
+            if wait > 1 and not _WAIT_ON_429.get():
+                raise RiotRateLimitError(math.ceil(wait))
+            await asyncio.sleep(wait)
+
     def _parse_summoner(self, data: dict) -> Summoner:
         """Converte dados da API para Summoner."""
         return Summoner(
-            id=data["id"],
-            account_id=data["accountId"],
             puuid=data["puuid"],
-            name=data.get("name", ""),
             profile_icon_id=data["profileIconId"],
             revision_date=data["revisionDate"],
             summoner_level=data["summonerLevel"],
@@ -531,8 +535,7 @@ class RiotApiService:
             queue_type=data["queueType"],
             tier=data.get("tier", "UNRANKED"),
             rank=data.get("rank", ""),
-            summoner_id=data["summonerId"],
-            summoner_name=data.get("summonerName", ""),
+            puuid=data.get("puuid", ""),
             league_points=data.get("leaguePoints", 0),
             wins=data.get("wins", 0),
             losses=data.get("losses", 0),

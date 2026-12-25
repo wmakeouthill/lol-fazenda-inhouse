@@ -3746,6 +3746,23 @@ export class App implements OnInit, OnDestroy {
     });
   }
 
+  updateRiotApiKey(): void {
+    const key = this.settingsForm.riotApiKey?.trim();
+    if (!key) {
+      this.addNotification('warning', 'Chave Vazia', 'Cole a chave da API da Riot');
+      return;
+    }
+
+    this.apiService.setRiotApiKey(key).subscribe({
+      next: (response) => {
+        this.addNotification('success', 'Chave Configurada', response.message);
+        this.settingsForm.riotApiKey = '';
+        this.loadConfigFromDatabase();
+      },
+      error: (error) => this.addNotification('error', 'Erro na Configuração', error.message),
+    });
+  }
+
   // Métodos para configuração do Discord Bot
   updateDiscordBotToken(): void {
     if (!this.settingsForm.discordBotToken?.trim()) {

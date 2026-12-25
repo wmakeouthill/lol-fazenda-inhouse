@@ -89,12 +89,12 @@ async def save_player_on_login(
         # PUUID inválido ou ausente — tentar Riot Account API
         try:
             name = data.summoner_name
-            if "#" in name:
-                game_name, tag_line = name.split("#", 1)
-            else:
-                game_name, tag_line = name, data.region or "br1"
-            riot_svc = get_riot_api_service()
-            account = await riot_svc.get_account_by_riot_id(game_name, tag_line)
+            game_name, _, tag_line = name.partition("#")
+            # sem a tag não há conta certa: a região no lugar dela acharia a de outra pessoa (E227)
+            account = (
+                await get_riot_api_service().get_account_by_riot_id(game_name, tag_line)
+                if tag_line else None
+            )
             if account and account.puuid:
                 puuid = account.puuid
                 puuid_source = "riot_api"

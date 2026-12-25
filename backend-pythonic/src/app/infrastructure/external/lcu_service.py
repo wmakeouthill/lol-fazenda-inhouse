@@ -34,6 +34,8 @@ class GameflowPhase(str, Enum):
     END_OF_GAME = "EndOfGame"
     RECONNECT = "Reconnect"
     TERMINATED_IN_ERROR = "TerminatedInError"
+    CHECKED_INTO_TOURNAMENT = "CheckedIntoTournament"
+    FAILED_TO_LAUNCH = "FailedToLaunch"
 
 
 @dataclass
@@ -73,18 +75,6 @@ class CurrentSummoner:
         return self.display_name or self.internal_name
 
 
-@dataclass
-class LobbyMember:
-    """Membro de um lobby."""
-    
-    summoner_id: int
-    summoner_name: str
-    puuid: str
-    is_leader: bool
-    is_ready: bool
-    team_id: int
-
-
 class LcuService:
     """
     Serviço de integração com o League Client Update.
@@ -92,13 +82,10 @@ class LcuService:
     Funcionalidades:
     - Detectar e conectar ao cliente
     - Buscar summoner atual
-    - Criar/gerenciar lobby
     - Monitorar estado do jogo
-    - Enviar convites
     """
     
     LOCKFILE_NAME = "lockfile"
-    LOBBY_ENDPOINT = "/lol-lobby/v2/lobby"
     DEFAULT_INSTALL_PATHS = [
         "C:/Riot Games/League of Legends",
         "D:/Riot Games/League of Legends",
@@ -241,150 +228,6 @@ class LcuService:
         except ValueError:
             return GameflowPhase.NONE
     
-    async def get_lobby(self) -> Optional[dict]:
-        """Busca informações do lobby atual."""
-        return await self._request("GET", self.LOBBY_ENDPOINT)
-    
-    async def create_lobby(self, queue_id: int = 430) -> Optional[dict]:
-        """
-        Cria um lobby.
-        
-        Args:
-            queue_id: ID da fila (430 = Normal Blind, 400 = Normal Draft, 
-                      420 = Ranked Solo, 440 = Ranked Flex, etc.)
-        
-        Returns:
-            Dados do lobby criado
-        """
-        return await self._request(
-            "POST",
-            self.LOBBY_ENDPOINT,
-            json={"queueId": queue_id},
-        )
-    
-    async def create_custom_lobby(
-        self,
-        name: str = "Inhouse Custom",
-        team_size: int = 5,
-        spectator_policy: str = "AllAllowed",
-        map_id: int = 11,  # Summoner's Rift
-        mode: str = "CLASSIC",
-    ) -> Optional[dict]:
-        """
-        Cria lobby customizado.
-        
-        Args:
-            name: Nome do lobby
-            team_size: Tamanho do time (1-5)
-            spectator_policy: Política de espectadores
-            map_id: ID do mapa (11 = Summoner's Rift, 12 = Howling Abyss)
-            mode: Modo de jogo
-        
-        Returns:
-            Dados do lobby
-        """
-        config = {
-            "customGameLobby": {
-                "configuration": {
-                    "gameMode": mode,
-                    "mapId": map_id,
-                    "spectatorPolicy": spectator_policy,
-                    "teamSize": team_size,
-                    "mutators": {"id": 1},
-                },
-                "lobbyName": name,
-                "lobbyPassword": "",
-            },
-            "isCustom": True,
-        }
-        
-        return await self._request("POST", self.LOBBY_ENDPOINT, json=config)
-    
-    async def leave_lobby(self) -> bool:
-        """Sai do lobby atual."""
-        result = await self._request("DELETE", self.LOBBY_ENDPOINT)
-        return result is not None
-    
-    async def invite_to_lobby(self, summoner_ids: list[int]) -> bool:
-        """
-        Envia convites para o lobby.
-        
-        Args:
-            summoner_ids: Lista de IDs de summoners para convidar
-        
-        Returns:
-            True se enviou convites
-        """
-        invitations = [
-            {"toSummonerId": sid} for sid in summoner_ids
-        ]
-        
-        result = await self._request(
-            "POST",
-            "/lol-lobby/v2/lobby/invitations",
-            json=invitations,
-        )
-        
-        return result is not None
-    
-    async def get_lobby_members(self) -> list[LobbyMember]:
-        """Busca membros do lobby atual."""
-        lobby = await self.get_lobby()
-        if not lobby:
-            return []
-        
-        members = []
-        for member in lobby.get("members", []):
-            members.append(LobbyMember(
-                summoner_id=member.get("summonerId", 0),
-                summoner_name=member.get("summonerName", ""),
-                puuid=member.get("puuid", ""),
-                is_leader=member.get("isLeader", False),
-                is_ready=member.get("ready", False),
-                team_id=member.get("teamId", 0),
-            ))
-        
-        return members
-    
-    async def start_champ_select(self) -> bool:
-        """Inicia seleção de campeões (se líder e todos prontos)."""
-        result = await self._request(
-            "POST",
-            "/lol-lobby/v2/lobby/matchmaking/search",
-        )
-        return result is not None
-    
-    async def get_match_history(
-        self,
-        puuid: str,
-        begin_index: int = 0,
-        end_index: int = 20,
-    ) -> list[dict]:
-        """
-        Busca histórico de partidas via LCU.
-        
-        Args:
-            puuid: PUUID do jogador
-            begin_index: Índice inicial
-            end_index: Índice final
-        
-        Returns:
-            Lista de partidas
-        """
-        data = await self._request(
-            "GET",
-            f"/lol-match-history/v1/products/lol/{puuid}/matches",
-            params={
-                "begIndex": begin_index,
-                "endIndex": end_index,
-            },
-        )
-        
-        if data and "games" in data:
-            return data["games"].get("games", [])
-        
-        return []
-
     async def get_game_details(self, game_id: int) -> Optional[dict]:
         """Busca detalhes completos de um jogo especifico do historico do LCU."""
         return await self._request(
@@ -395,16 +238,6 @@ class LcuService:
     async def get_live_game(self) -> Optional[dict]:
         """Busca informações do jogo ao vivo."""
         return await self._request("GET", "/lol-gameflow/v1/session")
-    
-    async def accept_ready_check(self) -> bool:
-        """Aceita ready check."""
-        result = await self._request("POST", "/lol-matchmaking/v1/ready-check/accept")
-        return result is not None
-    
-    async def decline_ready_check(self) -> bool:
-        """Recusa ready check."""
-        result = await self._request("POST", "/lol-matchmaking/v1/ready-check/decline")
-        return result is not None
     
     # === Private Methods ===
     
