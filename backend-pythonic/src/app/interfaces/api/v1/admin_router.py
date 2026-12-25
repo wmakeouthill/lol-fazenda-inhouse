@@ -433,8 +433,7 @@ async def _grant_lp(
     if not player:
         raise HTTPException(status_code=404, detail=f"Jogador {summoner_name} não encontrado")
     previous = player.custom_lp or 0
-    # o ajuste não leva abaixo de zero; quem já estava abaixo não desce mais
-    new = max(min(previous, 0), previous + delta)
+    new = previous + delta  # o LP pode ficar negativo (E413)
     player.custom_lp = new
     player.add_championship_title(
         {**record, "lp": new - previous, "at": datetime.now(UTC).isoformat()}

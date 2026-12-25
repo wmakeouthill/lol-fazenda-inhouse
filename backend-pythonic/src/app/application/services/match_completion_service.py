@@ -18,6 +18,7 @@ from typing import Any, Optional
 
 from app.domain.names import normalize_identity
 from app.application.services.game_monitoring_service import GameMonitoringService
+from app.application.services.player_stats_service import kda_line
 from app.application.services.lp_calculation_service import (
     LpCalculationService,
     get_lp_calculation_service,
@@ -181,7 +182,9 @@ class MatchCompletionService:
         match: Match,
         winner_side: TeamSide,
     ) -> list[dict[str, Any]]:
-        stats_index = self._index_participant_stats(match.participants_data)
+        # as médias saem do histórico, como no REFRESH TOTAL (E435)
+        history = await self._match_repository.get_kda_history(match.all_players, match.id)
+        history.append(match.participants_data or [])
         blue_players = await self._load_players(match.team1_players)
         red_players = await self._load_players(match.team2_players)
 
@@ -198,7 +201,7 @@ class MatchCompletionService:
                 blue_players=blue_players,
                 red_players=red_players,
                 winner_side=winner_side,
-                stats_index=stats_index,
+                history=history,
             )
             match.lp_changes = {}
             match.mmr_changes = {}
@@ -238,7 +241,7 @@ class MatchCompletionService:
 
                 player.recalculate_custom_mmr()
                 mmr_change = int(player.custom_mmr) - old_mmr
-                self._apply_player_kda(player, stats_index.get(normalize_identity(player.summoner_name)))
+                self._apply_player_kda(player, history)
                 await self._player_repository.update(player)
 
                 lp_changes[player.summoner_name] = player_result.lp_change
@@ -271,14 +274,14 @@ class MatchCompletionService:
         blue_players: list[Player],
         red_players: list[Player],
         winner_side: TeamSide,
-        stats_index: dict[str, dict[str, Any]],
+        history: list[list[dict[str, Any]]],
     ) -> None:
         for player in blue_players:
             if winner_side == TeamSide.BLUE:
                 player.add_win(0)
             else:
                 player.add_loss(0)
-            self._apply_player_kda(player, stats_index.get(normalize_identity(player.summoner_name)))
+            self._apply_player_kda(player, history)
             await self._player_repository.update(player)
 
         for player in red_players:
@@ -286,7 +289,7 @@ class MatchCompletionService:
                 player.add_win(0)
             else:
                 player.add_loss(0)
-            self._apply_player_kda(player, stats_index.get(normalize_identity(player.summoner_name)))
+            self._apply_player_kda(player, history)
             await self._player_repository.update(player)
 
     async def _load_players(self, summoner_names: list[str]) -> list[Player]:
@@ -550,29 +553,11 @@ class MatchCompletionService:
         return "blue" if winner_side == TeamSide.BLUE else "red"
 
     @staticmethod
-    def _index_participant_stats(
-        participants_data: Optional[list[dict[str, Any]]],
-    ) -> dict[str, dict[str, Any]]:
-        indexed: dict[str, dict[str, Any]] = {}
-        for participant in participants_data or []:
-            summoner_name = participant.get("summonerName")
-            if not summoner_name:
-                continue
-            indexed[normalize_identity(str(summoner_name))] = participant
-        return indexed
-
-    @staticmethod
-    def _apply_player_kda(
-        player: Player,
-        participant_stats: Optional[dict[str, Any]],
-    ) -> None:
-        if not participant_stats:
+    def _apply_player_kda(player: Player, history: list[list[dict[str, Any]]]) -> None:
+        name = player.summoner_name
+        if kda_line(history[-1], name) is None:  # sem dados nesta partida, a média fica
             return
-
-        kills = float(participant_stats.get("kills", 0) or 0)
-        deaths = float(participant_stats.get("deaths", 0) or 0)
-        assists = float(participant_stats.get("assists", 0) or 0)
-        player.update_kda(kills, deaths, assists)
+        player.set_kda([line for participants in history if (line := kda_line(participants, name))])
 
     @staticmethod
     def _merge_participant_rating_updates(

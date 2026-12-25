@@ -5,6 +5,7 @@ Entidade rica que representa um jogador no sistema.
 Contém tanto dados quanto comportamento de negócio.
 """
 
+from collections.abc import Sequence
 from datetime import datetime
 from typing import Any, Optional
 
@@ -218,31 +219,23 @@ class Player(Base):
         """
         self.custom_losses += 1
         self.custom_games_played += 1
-        self.custom_lp = max(0, self.custom_lp - lp_lost)
+        self.custom_lp -= lp_lost  # pode ficar negativo (E413)
         self.custom_win_streak = 0
     
-    def update_kda(self, kills: float, deaths: float, assists: float) -> None:
+    def set_kda(self, lines: Sequence[tuple[float, float, float]]) -> None:
         """
-        Atualiza média de KDA.
-        
+        A única conta das médias de KDA (E435).
+
         Args:
-            kills: Kills da partida
-            deaths: Deaths da partida
-            assists: Assists da partida
+            lines: (kills, deaths, assists) de cada partida COM dados do LoL
         """
-        games = self.custom_games_played
-        if games == 0:
-            games = 1
-        
-        # Média móvel
-        self.avg_kills = ((self.avg_kills * (games - 1)) + kills) / games
-        self.avg_deaths = ((self.avg_deaths * (games - 1)) + deaths) / games
-        self.avg_assists = ((self.avg_assists * (games - 1)) + assists) / games
-        
-        # Calcula KDA ratio (kills + assists) / max(deaths, 1)
-        deaths_safe = max(self.avg_deaths, 1)
+        games = len(lines) or 1
+        self.avg_kills = round(sum(kills for kills, _, _ in lines) / games, 2)
+        self.avg_deaths = round(sum(deaths for _, deaths, _ in lines) / games, 2)
+        self.avg_assists = round(sum(assists for _, _, assists in lines) / games, 2)
+        deaths_safe = max(self.avg_deaths, 1.0)
         self.kda_ratio = round((self.avg_kills + self.avg_assists) / deaths_safe, 2)
-    
+
     def update_mmr(self, new_mmr: int) -> None:
         """
         Atualiza MMR e peak se necessário.

@@ -25,6 +25,9 @@ class FakeMatchRepository:
     async def commit(self) -> None:
         pass
 
+    async def get_kda_history(self, summoner_names, exclude_id) -> list:
+        return []  # sem partidas anteriores
+
     async def update(self, entity: Match) -> Match:
         self.updated = True
         self.match = entity

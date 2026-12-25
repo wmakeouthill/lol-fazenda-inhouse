@@ -6,7 +6,7 @@ Contrato para acesso a dados de partidas.
 
 from abc import abstractmethod
 from datetime import datetime
-from typing import Optional, Sequence
+from typing import Any, Optional, Sequence
 
 from app.domain.entities.match import Match
 from app.domain.enums.match_status import MatchStatus
@@ -100,6 +100,15 @@ class MatchRepository(BaseRepository[Match]):
         """
         (lane dada, 1ª pedida, 2ª pedida) das últimas partidas que começaram de cada jogador,
         a mais recente primeiro. Canceladas não contam.
+        """
+        ...
+
+    @abstractmethod
+    async def get_kda_history(
+        self, summoner_names: Sequence[str], exclude_id: int
+    ) -> list[list[dict[str, Any]]]:
+        """
+        Nome e KDA dos participantes de cada partida encerrada de quem está em `summoner_names`.
         """
         ...
 

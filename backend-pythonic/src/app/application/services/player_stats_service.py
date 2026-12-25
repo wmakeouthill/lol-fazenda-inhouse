@@ -194,14 +194,12 @@ class PlayerStatsService:
             acc.total_lp += int(lp_change) if lp_change is not None else 0
 
             # KDA e campeão de participants_data
+            if line := kda_line(match.participants_data, summoner):
+                acc.kda_lines.append(line)
             for participant in match.participants_data or []:
                 p_name = normalize_identity(str(participant.get("summonerName", "")))
                 if p_name != lower:
                     continue
-
-                acc.total_kills += float(participant.get("kills", 0) or 0)
-                acc.total_deaths += float(participant.get("deaths", 0) or 0)
-                acc.total_assists += float(participant.get("assists", 0) or 0)
 
                 champ = champions.name_of(
                     participant.get("championId"), participant.get("championName")
@@ -233,16 +231,7 @@ class PlayerStatsService:
         player.custom_loss_streak = acc.current_loss_streak
         player.recalculate_custom_mmr()
 
-        if acc.games_played > 0:
-            player.avg_kills = round(acc.total_kills / acc.games_played, 2)
-            player.avg_deaths = round(acc.total_deaths / acc.games_played, 2)
-            player.avg_assists = round(acc.total_assists / acc.games_played, 2)
-            deaths_safe = max(player.avg_deaths, 1.0)
-            player.kda_ratio = round(
-                (player.avg_kills + player.avg_assists) / deaths_safe, 2
-            )
-        else:
-            _zero_kda(player)
+        player.set_kda(acc.kda_lines)
 
         # Campeão favorito = mais jogado; player_stats_draft = top 5
         if acc.champion_stats:
@@ -265,7 +254,7 @@ class PlayerStatsService:
         player.recalculate_custom_mmr()
         player.favorite_champion = None
         player.player_stats_draft = None
-        _zero_kda(player)
+        player.set_kda([])
 
 
 # ------------------------------------------------------------------
@@ -300,11 +289,22 @@ def _ranked_cards(cards: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
     ]
 
 
-def _zero_kda(player: Player) -> None:
-    player.avg_kills = 0.0
-    player.avg_deaths = 0.0
-    player.avg_assists = 0.0
-    player.kda_ratio = 0.0
+def kda_line(
+    participants: list[dict[str, Any]] | None, summoner: str
+) -> tuple[float, float, float] | None:
+    """KDA da pessoa na partida; None quando o LoL não entregou os dados dela (E435)."""
+    lower = normalize_identity(summoner)
+    for participant in participants or []:
+        if normalize_identity(str(participant.get("summonerName", ""))) != lower:
+            continue
+        if participant.get("kills") is None:
+            return None
+        return (
+            float(participant.get("kills") or 0),
+            float(participant.get("deaths") or 0),
+            float(participant.get("assists") or 0),
+        )
+    return None
 
 
 def _find_ci(d: dict[str, Any], key: str) -> Any:
@@ -355,7 +355,7 @@ class _StatsAccumulator:
     __slots__ = (
         "total_lp", "games_played", "wins", "losses",
         "current_win_streak", "current_loss_streak",
-        "total_kills", "total_deaths", "total_assists",
+        "kda_lines",
         "champion_stats",
     )
 
@@ -366,9 +366,7 @@ class _StatsAccumulator:
         self.losses = 0
         self.current_win_streak = 0
         self.current_loss_streak = 0
-        self.total_kills = 0.0
-        self.total_deaths = 0.0
-        self.total_assists = 0.0
+        self.kda_lines: list[tuple[float, float, float]] = []
         # champion_stats: { championName -> {championName, gamesPlayed, wins, losses} }
         self.champion_stats: dict[str, dict[str, Any]] = {}
 

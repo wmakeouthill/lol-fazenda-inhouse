@@ -5,10 +5,10 @@ Implementação concreta do MatchRepository usando SQLAlchemy async.
 """
 
 from datetime import datetime, timedelta, timezone
-from typing import Optional, Sequence
+from typing import Any, Optional, Sequence
 
-from sqlalchemy import cast, ColumnElement, func, or_, select, String, text, update
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy import cast, ColumnElement, func, literal_column, or_, select, String, text, update
+from sqlalchemy.dialects.postgresql import JSON, JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domain.entities.match import Match
@@ -24,6 +24,15 @@ def player_name_filter(summoner_name: str) -> ColumnElement[bool]:
         cast(cast(Match.team1_players_json, JSONB), String).ilike(pattern),
         cast(cast(Match.team2_players_json, JSONB), String).ilike(pattern),
     )
+
+
+# o participants_data de uma partida tem dezenas de KB: só estes quatro campos saem do banco
+_PARTICIPANTS_KDA = literal_column("""(
+    select json_agg(row_to_json(p))
+    from json_to_recordset(case when json_typeof(custom_matches.participants_data) = 'array'
+                                then custom_matches.participants_data else '[]'::json end)
+         as p("summonerName" text, kills text, deaths text, assists text)
+)""", JSON)
 
 
 class SQLAlchemyMatchRepository(MatchRepository):
@@ -116,6 +125,21 @@ class SQLAlchemyMatchRepository(MatchRepository):
         )
         return result.scalars().all()
     
+    async def get_kda_history(
+        self, summoner_names: Sequence[str], exclude_id: int
+    ) -> list[list[dict[str, Any]]]:
+        result = await self._session.execute(
+            select(_PARTICIPANTS_KDA)
+            .select_from(Match)
+            .where(
+                Match.status == MatchStatus.COMPLETED.value,
+                Match.winner_team.isnot(None),
+                Match.id != exclude_id,
+                or_(*map(player_name_filter, summoner_names)),
+            )
+        )
+        return [participants or [] for participants in result.scalars()]
+
     async def get_by_player(
         self,
         summoner_name: str,

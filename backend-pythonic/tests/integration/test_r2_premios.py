@@ -55,13 +55,14 @@ async def test_e260_ajuste_de_lp(api: Api) -> None:
     assert (subiu.json()["previousLp"], subiu.json()["newLp"]) == (0, 50)
     assert await _lp() == (50, mmr_base + 50)
 
-    desceu = await _ajustar(api, -80)
-    assert desceu.json()["newLp"] == 0, desceu.text
+    desceu = await _ajustar(api, -80)  # o LP pode ficar negativo (E413)
+    assert desceu.json()["newLp"] == -30, desceu.text
+    assert await _lp() == (-30, mmr_base - 30)
 
     assert (await _ajustar(api, 0)).status_code == 400
     assert (await _ajustar(api, 10, alvo="Ninguem#BR1")).status_code == 404
     assert (await _ajustar(api, 10, quem=COMUM)).status_code == 403
-    assert (await _lp())[0] == 0
+    assert (await _lp())[0] == -30
 
 
 async def test_e260_o_recalculo_das_estatisticas_mantem_ajuste_e_titulo(api: Api) -> None:
