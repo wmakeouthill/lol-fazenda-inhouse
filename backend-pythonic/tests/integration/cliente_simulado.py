@@ -18,6 +18,8 @@ from tests.integration.conftest import nome_no_cabecalho
 
 import app.interfaces.grpc.server  # noqa: F401  # ajusta o sys.path dos pb2
 from app.interfaces.grpc.generated.lol_fazenda.gateway.v1 import (
+    match_pb2,
+    match_pb2_grpc,
     queue_pb2,
     queue_pb2_grpc,
     session_pb2,
@@ -179,6 +181,22 @@ class Cliente:
                 "actionIndex": indice,
             },
         )
+
+    async def escolher(self, match_id: int, escolha: str | None) -> httpx.Response:
+        """O voto à mão da tela nova: "blue", "red", "cancel" ou None para retirar (P24h)."""
+        return await self.post(f"match/{match_id}/vote", {"summonerName": self.nome, "choice": escolha})
+
+    async def cancelar_como_app_antigo(self, match_id: int) -> tuple[bool, str]:
+        """O botão "Cancelar Partida" de d4603a0: gRPC CancelMatch. (deu certo, texto do erro)"""
+        stub = match_pb2_grpc.MatchServiceStub(self._canal)
+        pedido = match_pb2.CancelMatchRequest(
+            match_id=match_id, summoner_name=self.nome, reason="cancelled_in_progress"
+        )
+        try:
+            resposta = await stub.CancelMatch(pedido, metadata=self._metadados, timeout=20)
+        except grpc.aio.AioRpcError as erro:
+            return False, erro.details() or ""
+        return resposta.success, ""
 
     async def recusar(self, match_id: int) -> httpx.Response:
         return await self.post("match/decline", {"matchId": match_id, "summonerName": self.nome})

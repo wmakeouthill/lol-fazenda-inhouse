@@ -5,9 +5,10 @@ DTOs para operações com partidas.
 """
 
 from datetime import datetime
-from typing import Any, Optional
+from typing import Any, Literal, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
+from pydantic_core import PydanticCustomError
 
 from app.domain.enums import MatchStatus
 
@@ -186,12 +187,20 @@ class MatchHistory(BaseModel):
 
 
 class MatchVoteCreate(BaseModel):
-    """Schema para criar voto de partida."""
+    """Voto de partida: um jogo do LoL (`lcuGameId`) ou uma escolha à mão (`choice`)."""
     
-    lcu_game_id: int = Field(..., alias="lcuGameId", description="ID do jogo no LCU para votar")
+    lcu_game_id: Optional[int] = Field(None, alias="lcuGameId", description="ID do jogo no LCU para votar")
+    choice: Optional[Literal["blue", "red", "cancel"]] = Field(None, description="null retira o voto")
     summoner_name: str = Field(..., alias="summonerName", description="Nome do votante")
     vote_weight: Optional[int] = Field(None, alias="voteWeight", description="Peso informado pelo cliente")
     result: Optional[dict[str, Any]] = Field(None, description="Jogo lido do histórico do LoL")
     automatic: bool = Field(False, description="Mandado pelo app sem ninguém clicar")
 
     model_config = {"populate_by_name": True}
+
+    @model_validator(mode="after")
+    def _jogo_ou_escolha(self) -> "MatchVoteCreate":
+        if "choice" not in self.model_fields_set and self.lcu_game_id is None:
+            # sem ValueError: o tratador de 422 do projeto não serializa a exceção e vira 500
+            raise PydanticCustomError("vote_missing", "Informe o jogo do LoL ou a sua escolha")
+        return self

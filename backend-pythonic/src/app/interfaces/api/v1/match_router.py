@@ -43,6 +43,7 @@ from app.domain.exceptions import (
     PlayerNotInMatchError,
     AcceptanceExpiredError,
     AcceptanceAlreadyProcessedError,
+    CancelByVoteRequiredError,
     InvalidMatchStatusError,
     ValidationError,
 )
@@ -167,8 +168,8 @@ async def _authorize_cancel_caller(
     custom_session_id: Optional[str],
     service: MatchService,
     session: AsyncSession,
-) -> None:
-    """Cancela um dos 10 jogadores, pela própria sessão, ou quem está na lista."""
+) -> bool:
+    """Deixa passar um dos 10, pela própria sessão, ou quem está na lista; True = lista."""
     normalized_name = (summoner_name or "").strip()
     normalized_session = (custom_session_id or "").strip()
 
@@ -179,20 +180,42 @@ async def _authorize_cancel_caller(
             status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
         ) from exc
 
-    if (
+    playing = bool(
         normalized_name
         and normalized_session
         and is_custom_session_owner(match, normalized_name, normalized_session)
-    ):
-        return
+    )
     await session.commit()  # solta a conexão da leitura antes de abrir a da lista (E268)
     try:
         await require_special_user(normalized_session, normalized_name)
     except AccessDenied as exc:
+        if playing:
+            return False
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Só um jogador da partida ou da lista de special users pode cancelá-la.",
         ) from exc
+    return True
+
+
+async def _cancel_or_vote(
+    match_id: int,
+    reason: Optional[str],
+    summoner_name: Optional[str],
+    custom_session_id: Optional[str],
+    service: MatchService,
+    vote_flow_service: MatchVoteFlowService,
+    session: AsyncSession,
+) -> MatchResponse:
+    by_admin = await _authorize_cancel_caller(
+        match_id, summoner_name, custom_session_id, service, session
+    )
+    try:
+        return await service.cancel(match_id, reason=reason, by_admin=by_admin)
+    except CancelByVoteRequiredError:
+        # em andamento o clique é um voto: app antigo e clique atrasado do draft
+        await vote_flow_service.vote_to_cancel(match_id, summoner_name or "", custom_session_id)
+        return await service.get_by_id(match_id)
 
 
 @router.post("/{match_id}/cancel")
@@ -202,13 +225,14 @@ async def cancel_match(
     x_summoner_name: Optional[str] = Depends(summoner_name_header),
     x_custom_session_id: Optional[str] = Header(None, alias="X-Custom-Session-Id"),
     service: MatchService = Depends(get_match_service),
+    vote_flow_service: MatchVoteFlowService = Depends(get_match_vote_flow_service),
     session: AsyncSession = Depends(get_session),
 ):
     """Cancela uma partida."""
-    await _authorize_cancel_caller(
-        match_id, x_summoner_name, x_custom_session_id, service, session
+    return await _cancel_or_vote(
+        match_id, reason, x_summoner_name, x_custom_session_id,
+        service, vote_flow_service, session,
     )
-    return await service.cancel(match_id, reason=reason)
 
 
 @router.delete("/{match_id}/cancel")
@@ -218,13 +242,14 @@ async def cancel_match_delete(
     x_summoner_name: Optional[str] = Depends(summoner_name_header),
     x_custom_session_id: Optional[str] = Header(None, alias="X-Custom-Session-Id"),
     service: MatchService = Depends(get_match_service),
+    vote_flow_service: MatchVoteFlowService = Depends(get_match_vote_flow_service),
     session: AsyncSession = Depends(get_session),
 ):
     """Cancela uma partida (compatibilidade com DELETE)."""
-    await _authorize_cancel_caller(
-        match_id, x_summoner_name, x_custom_session_id, service, session
+    return await _cancel_or_vote(
+        match_id, reason, x_summoner_name, x_custom_session_id,
+        service, vote_flow_service, session,
     )
-    return await service.cancel(match_id, reason=reason)
 
 
 @router.post("/{match_id}/vote")
@@ -234,8 +259,10 @@ async def vote_match_result_v2(
     x_custom_session_id: Optional[str] = Header(None, alias="X-Custom-Session-Id"),
     vote_flow_service: MatchVoteFlowService = Depends(get_match_vote_flow_service),
 ):
-    """Registra voto de vinculacao com partida do LCU."""
+    """Voto de vinculacao com partida do LCU ou, com `choice`, voto à mão (P24h)."""
     try:
+        if "choice" in vote.model_fields_set:
+            return await _vote_by_hand(match_id, vote, x_custom_session_id, vote_flow_service)
         flow_result = await vote_flow_service.submit_vote(
             match_id=match_id,
             summoner_name=vote.summoner_name,
@@ -266,6 +293,45 @@ async def vote_match_result_v2(
         "linked": flow_result.linked,
         "linkReason": flow_result.link_reason,
         "matchStatus": flow_result.match.status,
+        "closed": flow_result.match.match_status == MatchStatus.COMPLETED,
+        "decisionVotes": flow_result.decision_votes,
+    }
+
+
+async def _vote_by_hand(
+    match_id: int,
+    vote: MatchVoteCreate,
+    custom_session_id: Optional[str],
+    vote_flow_service: MatchVoteFlowService,
+) -> dict[str, Any]:
+    try:
+        await require_special_user(custom_session_id, vote.summoner_name)
+        verified_admin = True
+    except AccessDenied:
+        verified_admin = False
+    result = await vote_flow_service.submit_choice(
+        match_id,
+        vote.summoner_name,
+        vote.choice,
+        custom_session_id,
+        verified_admin=verified_admin,
+    )
+    return {
+        "success": True,
+        "matchId": match_id,
+        "lcuGameId": None,
+        "voteCount": result.board[result.choice]["votes"] if result.choice else 0,
+        "requiredVotes": result.board["required"],
+        "voteWeight": result.weight,
+        "voterName": result.voter_name,
+        "specialUserVote": result.weight > 1,
+        "hasConsensus": result.closed,
+        "shouldLink": False,
+        "linked": False,
+        "linkReason": None,
+        "matchStatus": result.match.status,
+        "closed": result.closed,
+        "decisionVotes": result.board,
     }
 
 

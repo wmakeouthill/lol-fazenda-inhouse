@@ -164,7 +164,7 @@ async def test_cancel_in_progress_stops_monitoring_and_publishes_game_cancelled(
     )
 
     service = MatchService(match_repo, player_repo)
-    response = await service.cancel(55, "cancelled_in_progress")
+    response = await service.cancel(55, "cancelled_in_progress", by_admin=True)
 
     assert response.status.value == "cancelled"
     assert match.status == "cancelled"

@@ -15,9 +15,11 @@ from app.domain.entities.match import Match
 from app.domain.enums.match_status import MatchStatus
 from app.domain.enums.player_state import PlayerState
 from app.domain.exceptions import (
+    CancelByVoteRequiredError,
     InvalidMatchStatusError,
     MatchAlreadyStartedError,
     MatchNotFoundError,
+    ValidationError,
     PlayerNotInMatchError,
 )
 from app.domain.repositories.match_repository import MatchRepository
@@ -138,6 +140,7 @@ class MatchService:
         self,
         match_id: int,
         winner_team: int,
+        declared_by: Optional[str] = None,
     ) -> MatchResponse:
         """
         Finaliza a partida com resultado.
@@ -152,22 +155,36 @@ class MatchService:
             MatchNotFoundError: Partida não encontrada
             InvalidMatchStatusError: Status não permite transição
         """
+        match = await self._match_repo.get_by_id_for_update(match_id)
+        if not match:
+            raise MatchNotFoundError(match_id)
+        if match.match_status == MatchStatus.COMPLETED and match.winner_team != winner_team:
+            team = {1: "Azul", 2: "Vermelho"}.get(match.winner_team)
+            raise ValidationError(f"Partida já encerrada com vitória do time {team}.")
+        if match.match_status == MatchStatus.IN_PROGRESS:
+            match.actual_winner = winner_team  # o declarado vale, mesmo com outro já guardado
+            await self._match_repo.update(match)
+
         # a mesma conclusão de sempre: trava, LP, MMR e aviso depois de gravar (E395)
         completion = MatchCompletionService(
             self._match_repo,
             self._player_repo,
             monitoring_service=get_game_monitoring_service(),
         )
-        result = await completion.complete_match(match_id, winner_team, source="admin.force_end")
+        result = await completion.complete_match(
+            match_id, winner_team, reported_by=declared_by, source="admin.force_end"
+        )
         return self._to_response(result.match)
     
     async def cancel(
         self,
         match_id: int,
         reason: Optional[str] = None,
+        *,
+        by_admin: bool = False,
     ) -> MatchResponse:
         """
-        Cancela uma partida.
+        Cancela uma partida. Em andamento, só `by_admin`: jogador cancela por voto (P24h).
         
         Transição: * -> CANCELLED (exceto COMPLETED)
         
@@ -227,20 +244,40 @@ class MatchService:
                 raise MatchAlreadyStartedError(match_id)
             if previous_status == MatchStatus.CANCELLED:
                 return self._to_response(match)
+            # estado lido dentro da trava: o clique dado no draft não vale depois que começou
+            if previous_status == MatchStatus.IN_PROGRESS and not by_admin:
+                await self._match_repo.commit()  # solta a linha antes de o voto travar de novo
+                raise CancelByVoteRequiredError()
 
-            self._mark_match_as_cancelled(match, cancel_reason)
-            match.match_status = MatchStatus.CANCELLED
-            match.completed_at = datetime.now(timezone.utc)
-            match.bump_version()
-            updated = await self._match_repo.update(match)
-            await self._update_players_state(match, PlayerState.IDLE)
-            await self._match_repo.commit()
+            updated = await self._write_cancel(match, cancel_reason)
 
-        # só depois de gravado: quem consultar ao receber o aviso já vê cancelada
-        await self._cleanup_runtime_state(match_id, previous_status, cancel_reason)
-        await self.publish_cancel_event(updated, previous_status, cancel_reason)
+        await self._announce_cancel(updated, previous_status, cancel_reason)
 
         return self._to_response(updated)
+
+    async def cancel_locked(self, match: Match, reason: str) -> Match:
+        """Cancela a partida que o chamador já travou e leu (o voto que fecha)."""
+        previous_status = match.match_status
+        updated = await self._write_cancel(match, reason)
+        await self._announce_cancel(updated, previous_status, reason)
+        return updated
+
+    async def _write_cancel(self, match: Match, reason: str) -> Match:
+        self._mark_match_as_cancelled(match, reason)
+        match.match_status = MatchStatus.CANCELLED
+        match.completed_at = datetime.now(timezone.utc)
+        match.bump_version()
+        updated = await self._match_repo.update(match)
+        await self._update_players_state(match, PlayerState.IDLE)
+        await self._match_repo.commit()
+        return updated
+
+    async def _announce_cancel(
+        self, match: Match, previous_status: MatchStatus, reason: str
+    ) -> None:
+        # só depois de gravado: quem consultar ao receber o aviso já vê cancelada
+        await self._cleanup_runtime_state(match.id or 0, previous_status, reason)
+        await self.publish_cancel_event(match, previous_status, reason)
     
     async def cleanup_stale(self, older_than_minutes: int = 60) -> int:
         """
@@ -254,7 +291,8 @@ class MatchService:
         count = 0
         for match in stale:
             if match.match_status not in (MatchStatus.COMPLETED, MatchStatus.CANCELLED):
-                await self.cancel(match.id, "stale_cleanup")
+                # limpeza é rota de administrador
+                await self.cancel(match.id, "stale_cleanup", by_admin=True)
                 count += 1
         
         return count

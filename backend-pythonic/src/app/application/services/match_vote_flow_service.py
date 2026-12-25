@@ -19,10 +19,15 @@ import logging
 from app.domain.names import normalize_identity
 from app.application.services.game_monitoring_service import GameMonitoringService
 from app.application.services.match_completion_service import MatchCompletionService
+from app.application.services.match_service import MatchService
 from app.application.services.match_vote_service import (
+    VOTES_TO_CLOSE,
     GameReport,
     VoteResult,
     decide,
+    decision_board,
+    distribution,
+    game_votes,
     player_key,
     read_game,
     tally,
@@ -33,8 +38,14 @@ from app.application.services.special_user_service import SpecialUserService
 from app.domain.entities.match import Match
 from app.domain.entities.match_vote import MatchVote
 from app.domain.enums import MatchStatus
-from app.domain.exceptions import MatchNotFoundError, PlayerNotInMatchError, ValidationError
+from app.domain.exceptions import (
+    CancelVoteRegisteredError,
+    MatchNotFoundError,
+    PlayerNotInMatchError,
+    ValidationError,
+)
 from app.domain.repositories.match_repository import MatchRepository
+from app.domain.repositories.player_repository import PlayerRepository
 from app.domain.repositories.match_vote_repository import MatchVoteRepository
 from app.infrastructure.cache.concurrency import event_bus
 
@@ -65,6 +76,17 @@ class MatchVoteFlowResult:
     linked: bool
     linked_winner: Optional[str] = None
     link_reason: Optional[str] = None
+    decision_votes: Optional[dict[str, Any]] = None
+
+
+@dataclass(frozen=True)
+class DecisionResult:
+    match: Match
+    voter_name: str
+    weight: int
+    choice: Optional[str]
+    board: dict[str, Any]
+    closed: bool
 
 
 class MatchVoteFlowService:
@@ -77,6 +99,7 @@ class MatchVoteFlowService:
         special_user_service: SpecialUserService,
         *,
         completion_service: MatchCompletionService,
+        player_repository: PlayerRepository,
         monitoring_service: Optional[GameMonitoringService] = None,
     ) -> None:
         self._match_repository = match_repository
@@ -84,6 +107,7 @@ class MatchVoteFlowService:
         self._special_user_service = special_user_service
         self._monitoring_service = monitoring_service
         self._completion_service = completion_service
+        self._player_repository = player_repository
 
     async def submit_vote(
         self,
@@ -142,6 +166,7 @@ class MatchVoteFlowService:
         votes = await self._vote_repository.get_by_match_id(match_id)
         vote_result = tally(match, votes, voter_name, lcu_game_id, vote_weight)
 
+        board = decision_board(match, votes)
         link_result = MatchLinkResult(linked=finished, lcu_game_id=lcu_game_id)
         should_link = finished
         if not finished:
@@ -161,6 +186,7 @@ class MatchVoteFlowService:
             link_result=link_result,
             should_link=should_link,
         )
+        event_payload["decisionVotes"] = board
         await event_bus.publish("match_vote_update", event_payload)
         await event_bus.publish("match_vote_progress", event_payload)
 
@@ -183,7 +209,132 @@ class MatchVoteFlowService:
             linked=link_result.linked,
             linked_winner=link_result.winner,
             link_reason=link_result.reason,
+            decision_votes=board,
         )
+
+    async def submit_choice(
+        self,
+        match_id: int,
+        summoner_name: str,
+        choice: Optional[str],
+        custom_session_id: Optional[str],
+        *,
+        verified_admin: bool = False,
+    ) -> DecisionResult:
+        """
+        P24h: escolha à mão entre azul, vermelho e cancelar (None retira).
+
+        `verified_admin`: a sessão já foi conferida contra a lista; decide de dentro ou de fora.
+        """
+        match = await self._match_repository.get_by_id_for_update(match_id)
+        if not match:
+            raise MatchNotFoundError(match_id)
+
+        voter = self._resolve_match_player(match, summoner_name)
+        session = str(custom_session_id or "").strip()
+        playing = (
+            voter is not None
+            and bool(session)
+            and is_custom_session_owner(match, voter, session)
+        )
+        if not playing and not verified_admin:
+            raise PlayerNotInMatchError(summoner_name, match_id)
+        if match.match_status != MatchStatus.IN_PROGRESS:
+            raise ValidationError(f"Partida {match_id} não está em andamento")
+
+        name = voter if playing else summoner_name
+        admin = verified_admin or await self._special_user_service.is_admin(name)
+        weight = VOTES_TO_CLOSE if admin else 1
+        if playing:
+            await self._store_choice(match, name, choice, weight)
+        votes = await self._vote_repository.get_by_match_id(match_id)
+        board = decision_board(match, votes)
+
+        # "isto fecha?": o voto do administrador já vale o necessário; de fora ele nem tem linha
+        closes = choice is not None and (
+            not playing or board[choice]["votes"] >= board["required"]
+        )
+        if not closes:
+            await self._match_repository.commit()  # aviso só sai do que já está gravado
+            await event_bus.publish(
+                "match_vote_progress", self._build_choice_payload(match, votes, board)
+            )
+        elif choice == "cancel":
+            logger.info("[MatchVoteFlow] partida %s cancelada por voto, fechou: %s", match_id, name)
+            service = MatchService(self._match_repository, self._player_repository)
+            match = await service.cancel_locked(match, "cancelled_by_vote")
+        else:
+            winner = 1 if choice == "blue" else 2
+            match.actual_winner = winner  # o votado vale, mesmo com outro já guardado
+            await self._match_repository.update(match)
+            result = await self._completion_service.complete_match(
+                match_id, winner, reported_by=name, source="manual_vote"
+            )
+            match = result.match
+
+        return DecisionResult(
+            match=match,
+            voter_name=name,
+            weight=weight,
+            choice=choice,
+            board=board,
+            closed=closes,
+        )
+
+    async def vote_to_cancel(
+        self, match_id: int, summoner_name: str, custom_session_id: Optional[str]
+    ) -> Match:
+        """App antigo e clique atrasado do draft: cancelar em andamento é um voto."""
+        result = await self.submit_choice(match_id, summoner_name, "cancel", custom_session_id)
+        if not result.closed:
+            raise CancelVoteRegisteredError(
+                result.board["cancel"]["votes"], result.board["required"]
+            )
+        return result.match
+
+    async def _store_choice(
+        self, match: Match, voter_name: str, choice: Optional[str], weight: int
+    ) -> None:
+        """Uma escolha por pessoa; o relato do LoL na mesma linha fica como está."""
+        match_id = match.id or 0
+        key = player_key(match, voter_name)
+        vote = await self._vote_repository.get_by_match_and_player(match_id, key)
+        if vote is None:
+            if choice is not None:
+                await self._vote_repository.add(MatchVote(
+                    match_id=match_id,
+                    player_id=key,
+                    lcu_game_id=None,
+                    choice=choice,
+                    choice_weight=weight,
+                    choice_changes=1,
+                ))
+        # o peso também muda: quem entrou na lista depois de votar repete e decide
+        elif vote.choice != choice or (choice and vote.choice_weight != weight):
+            vote.choice = choice
+            vote.choice_weight = weight
+            vote.choice_changes = (vote.choice_changes or 0) + 1
+            await self._vote_repository.update(vote)
+
+    def _build_choice_payload(
+        self, match: Match, votes: Sequence[MatchVote], board: dict[str, Any]
+    ) -> dict[str, Any]:
+        """O `match_vote_progress` de sempre: os números do jogo do LoL não mudam."""
+        names = {player_key(match, name): name for name in match.all_players}
+        voted = [names[vote.player_id] for vote in game_votes(votes) if vote.player_id in names]
+        return {
+            "matchId": match.id,
+            "team1": match.team1_players,
+            "team2": match.team2_players,
+            "recipients": match.all_players,
+            "voteCounts": self._serialize_vote_counts(distribution(votes)),
+            "votedPlayers": voted,
+            "votedCount": len(voted),
+            "totalPlayers": len(match.all_players),
+            "requiredVotes": board["required"],
+            "matchStatus": match.status,
+            "decisionVotes": board,
+        }
 
     async def _store_vote(
         self,
@@ -199,7 +350,12 @@ class MatchVoteFlowService:
         key = player_key(match, voter_name)
         vote = await self._vote_repository.get_by_match_and_player(match_id, key)
         previous = (vote.result or {}) if vote else {}
-        manual_before = vote is not None and not previous.get("automatic", False)
+        # linha só com escolha à mão não é um jogo que a pessoa escolheu
+        manual_before = (
+            vote is not None
+            and vote.lcu_game_id is not None
+            and not previous.get("automatic", False)
+        )
         same_game = vote is not None and vote.lcu_game_id == lcu_game_id
 
         if automatic and manual_before:

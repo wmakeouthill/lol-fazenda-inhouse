@@ -144,7 +144,8 @@ async function eventos({ nome, eventos: recebidos }) {
   for (const evento of recebidos) {
     tela = [];
     await contexto.dispatchGrpcGatewayEvent(evento);
-    entregues.push({ tipo: evento.event_type, canais: tela.map((item) => item.canal) });
+    const placar = tela.find((item) => item.canal === "match-vote-progress"); // P24h, V15
+    entregues.push({ tipo: evento.event_type, canais: tela.map((item) => item.canal), dados: placar?.dados });
   }
   return { entregues, falhas };
 }

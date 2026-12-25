@@ -34,7 +34,9 @@ from app.domain.schemas.queue_schema import (
     QueueStatusResponse,
 )
 from app.interfaces.api.v1.dependencies.services import (
+    get_match_repository,
     get_match_service,
+    get_match_vote_repository,
     get_queue_service,
     get_idempotency_service,
 )
@@ -44,6 +46,7 @@ from app.application.services.idempotency_service import (
     IdempotencyConflictError,
 )
 from app.application.services.match_service import MatchService
+from app.application.services.match_vote_service import decision_board
 
 router = APIRouter(prefix="/queue")
 logger = logging.getLogger(__name__)
@@ -355,6 +358,8 @@ async def get_my_active_match(
     x_summoner_name: Optional[str] = Depends(summoner_name_header),
     x_custom_session_id: Optional[str] = Header(None, alias="X-Custom-Session-Id"),
     match_service: MatchService = Depends(get_match_service),
+    match_repository=Depends(get_match_repository),
+    vote_repository=Depends(get_match_vote_repository),
 ):
     """
     Retorna partida ativa do jogador, se existir.
@@ -382,7 +387,14 @@ async def get_my_active_match(
     if not is_custom_session_owner(match, player_name, custom_session_id):
         return None
 
-    return await _with_live_state(build_active_match_payload(match), match)
+    payload = await _with_live_state(build_active_match_payload(match), match)
+    if getattr(match.status, "value", match.status) == MatchStatus.IN_PROGRESS.value:
+        # o placar volta ao reabrir o app (P24h); mesma sessão do pedido (E268)
+        payload["decisionVotes"] = decision_board(
+            await match_repository.get_by_id(match.id),
+            await vote_repository.get_by_match_id(match.id),
+        )
+    return payload
 
 
 async def _with_live_state(payload: dict, match) -> dict:

@@ -25,6 +25,8 @@ VOTES_TO_CLOSE = 6
 REMAKE_SECONDS = 300
 # um jogo do histórico tem dezenas de KB
 MAX_GAME_BYTES = 200_000
+# o que se pode escolher à mão
+CHOICES = ("blue", "red", "cancel")
 
 
 @dataclass(frozen=True)
@@ -64,10 +66,31 @@ def player_key(match: Match, name: str) -> int:
     return -1 - [normalize_identity(player) for player in match.all_players].index(target)
 
 
+def game_votes(votes: Sequence[MatchVote]) -> list[MatchVote]:
+    """Os votos sobre um jogo do LoL: linha só com escolha à mão não entra."""
+    return [vote for vote in votes if vote.lcu_game_id is not None]
+
+
+def decision_board(match: Match, votes: Sequence[MatchVote]) -> dict[str, Any]:
+    """O placar das escolhas à mão, no formato que a tela lê."""
+    names = {player_key(match, name): name for name in match.all_players}
+    board: dict[str, Any] = {
+        "required": required_votes(match),
+        "revision": sum(vote.choice_changes or 0 for vote in votes),
+    }
+    for choice in CHOICES:
+        chosen = [vote for vote in votes if vote.choice == choice]
+        board[choice] = {
+            "votes": sum(vote.choice_weight or 1 for vote in chosen),
+            "voters": [names[vote.player_id] for vote in chosen if vote.player_id in names],
+        }
+    return board
+
+
 def distribution(votes: Sequence[MatchVote]) -> dict[int, float]:
     """Soma dos pesos por jogo."""
     totals: dict[int, float] = {}
-    for vote in votes:
+    for vote in game_votes(votes):
         totals[vote.lcu_game_id] = totals.get(vote.lcu_game_id, 0) + (vote.weight or 1)
     return totals
 
@@ -79,6 +102,7 @@ def tally(
     lcu_game_id: int,
     weight: float,
 ) -> VoteResult:
+    votes = game_votes(votes)
     totals = distribution(votes)
     needed = required_votes(match)
     ahead = max(totals, key=totals.__getitem__, default=None)

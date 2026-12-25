@@ -229,6 +229,7 @@ async def test_consensus_links_match_and_emits_match_linked(monkeypatch) -> None
         special_user_service=special_user_service,
         monitoring_service=monitoring_service,
         completion_service=completion_service,
+        player_repository=None,
     )
 
     result = await service.submit_vote(
@@ -306,6 +307,7 @@ async def test_special_user_weight_six_completes_simulated_match_with_persisted_
         special_user_service=special_user_service,
         monitoring_service=FakeMonitoringService(),
         completion_service=completion_service,
+        player_repository=None,
     )
 
     result = await service.submit_vote(
@@ -353,6 +355,7 @@ async def test_consensus_without_lcu_data_does_not_enable_should_link(monkeypatc
         special_user_service=special_user_service,
         monitoring_service=FakeMonitoringService(),
         completion_service=FakeCompletionService(repository),
+        player_repository=None,
     )
 
     result = await service.submit_vote(

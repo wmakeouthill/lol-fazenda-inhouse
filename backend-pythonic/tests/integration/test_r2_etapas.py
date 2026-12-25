@@ -106,6 +106,9 @@ async def test_falha_ao_cancelar_nao_deixa_meio_cancelada(
     else:
         partida = await _fim_do_draft(api, dez, 10 if etapa == "jogo" else 0)
     antes = await _status(partida)
+    if etapa == "jogo":  # P24h: em andamento são 6 votos; a falha cai no voto que cancela
+        for nome in dez[1:6]:
+            assert (await _cancelar(api, partida, nome)).status_code == 409
     _falhar_uma_vez(monkeypatch, SQLAlchemyMatchRepository, "update")
 
     assert (await _cancelar(api, partida, dez[0])).status_code >= 500
@@ -144,7 +147,9 @@ async def test_a_fila_e_o_jogo_sobrevivem_ao_reinicio(
         f"/queue/my-active-match?summonerName=Jog0%23BR1", None, dez[0], metodo="GET"
     )
     assert ativa.status_code == 200 and ativa.json()["status"] == "in_progress", ativa.text
-    assert (await _cancelar(api, partida, dez[0])).status_code == 200
+    for nome in dez[:5]:  # P24h: em andamento cada clique é um voto, e o 6º cancela
+        assert (await _cancelar(api, partida, nome)).status_code == 409
+    assert (await _cancelar(api, partida, dez[5])).status_code == 200
     assert await _status(partida) == "cancelled"
 
 

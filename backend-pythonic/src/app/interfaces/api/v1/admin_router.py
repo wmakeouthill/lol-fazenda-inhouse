@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import csv
 import io
+import logging
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Optional
@@ -19,9 +20,9 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.infrastructure.tasks.matchmaking_orchestrator_task import MatchmakingOrchestratorTask
-from app.interfaces.admin_access import is_secret_setting, redact
+from app.interfaces.admin_access import is_secret_setting, redact, session_player
 from app.interfaces.api.v1.dependencies.admin import open_to_player, require_admin
-from app.interfaces.api.v1.dependencies.names import required_summoner_name_header
+from app.interfaces.api.v1.dependencies.names import required_summoner_name_header, summoner_name_header
 from app.application.services.match_service import MatchService
 from app.application.services.match_simulation_service import MatchSimulationService
 from app.application.services.queue_service import QueueService
@@ -47,6 +48,8 @@ from app.interfaces.api.v1.dependencies.services import (
     get_setting_repository,
     get_special_user_service,
 )
+
+logger = logging.getLogger(__name__)
 
 # tudo aqui é da lista; a exceção leva @open_to_player
 router = APIRouter(dependencies=[Depends(require_admin)])
@@ -476,11 +479,15 @@ async def award_championship(
 async def force_end_match(
     match_id: int,
     winner_team: Optional[str] = None,
+    x_summoner_name: Optional[str] = Depends(summoner_name_header),
+    x_custom_session_id: Optional[str] = Header(None, alias="X-Custom-Session-Id"),
     match_service: MatchService = Depends(get_match_service),
 ):
     """Força o encerramento de uma partida."""
+    admin = session_player(x_custom_session_id, x_summoner_name)  # require_admin já conferiu
     if winner_team is None:
-        return await match_service.cancel(match_id, reason="forced_end")
+        logger.info("[Admin] partida %s cancelada por %s", match_id, admin)
+        return await match_service.cancel(match_id, reason="forced_end", by_admin=True)
 
     winner = MATCH_TEAM_VALUES.get(winner_team.lower())
     if not winner:
@@ -489,7 +496,7 @@ async def force_end_match(
             detail="winner_team inválido (use blue/red/1/2)",
         )
 
-    return await match_service.end_match(match_id, winner)
+    return await match_service.end_match(match_id, winner, declared_by=admin)
 
 
 @router.post("/matches/cleanup-stale")

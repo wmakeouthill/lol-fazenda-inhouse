@@ -84,6 +84,7 @@ class MatchHandler(BaseHandler):
                 vote_repository=SQLAlchemyMatchVoteRepository(session),
                 special_user_service=get_special_user_service(session),
                 monitoring_service=monitoring_service,
+                player_repository=player_repo,
                 completion_service=MatchCompletionService(
                     match_repository=match_repo,
                     player_repository=player_repo,

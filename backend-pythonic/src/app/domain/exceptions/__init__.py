@@ -159,6 +159,26 @@ class SessionNotOwnerError(PlayerNotInMatchError):
         self.args = (self.message,)
 
 
+class CancelByVoteRequiredError(ConflictError):
+    """P24h: partida em andamento não é cancelada por um clique de jogador."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "Com a partida em andamento, cancelar é por voto dos jogadores.",
+            code="CANCEL_BY_VOTE",
+        )
+
+
+class CancelVoteRegisteredError(ConflictError):
+    """O clique em cancelar virou um voto que ainda não basta (o app antigo mostra o texto)."""
+
+    def __init__(self, votes: int, required: int) -> None:
+        super().__init__(
+            f"Seu voto para cancelar foi registrado: {votes} de {required}.",
+            code="CANCEL_VOTE_REGISTERED",
+        )
+
+
 class InvalidMatchStatusError(ConflictError):
     """Status da partida não permite a operação."""
     

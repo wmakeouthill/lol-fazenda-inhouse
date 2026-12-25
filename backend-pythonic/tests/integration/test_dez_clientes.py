@@ -1117,6 +1117,9 @@ async def test_e279_cancelar_tira_os_10_em_cada_etapa(novos, etapa: str, aviso: 
             lambda: all(c.recebidos("game_started", match_id) for c in clientes), 8
         )
 
+    if etapa == "partida":  # P24h: em andamento são 6 votos, e o 6º é o que tira os 10
+        for c in clientes[4:9]:
+            assert (await c.post(f"match/{match_id}/cancel", {})).status_code == 409
     resposta = await clientes[3].post(f"match/{match_id}/cancel", {})
 
     assert resposta.status_code == 200, resposta.text
@@ -1450,3 +1453,173 @@ async def test_e367_o_app_antigo_faz_o_jogo_inteiro_com_o_servidor_novo(
     assert set(CAMINHO_DO_JOGO.values()) <= ouvidos, set(CAMINHO_DO_JOGO.values()) - ouvidos
     fora = {tipo: c for tipo, c in canais.items() if not c - {"gateway:event"}}
     print("eventos que o app antigo não leva à tela:", sorted(fora))
+
+
+# --- P24h: os 10 decidem por voto (matriz V1, V6, V7, V11, V14 e V15) -----------------
+
+
+async def ate_o_jogo(clientes: list[Cliente]) -> int:
+    match_id = await ate_o_draft(clientes)
+    await jogar(clientes, match_id)
+    respostas = await asyncio.gather(*[c.confirmar(match_id) for c in clientes])
+    assert [r.status_code for r in respostas] == [200] * 10
+    assert await esperar(lambda: all(c.recebidos("game_started", match_id) for c in clientes), 15)
+    assert (await partida_no_banco(match_id))[0] == "in_progress"
+    return match_id
+
+
+async def votar(clientes: list[Cliente], match_id: int, escolha: str | None) -> dict[str, Any]:
+    """Um depois do outro, como gente; devolve o último placar."""
+    for c in clientes:
+        resposta = await c.escolher(match_id, escolha)
+        assert resposta.status_code == 200, f"{c.nome}: {resposta.text[:200]}"
+    return resposta.json()["decisionVotes"]
+
+
+async def mesmo_placar_nos_10(clientes: list[Cliente], match_id: int, revisao: int) -> dict[str, Any]:
+    def ultimos() -> list[dict[str, Any]]:
+        return [
+            max((p["decisionVotes"] for p in c.recebidos("match_vote_progress", match_id)),
+                key=lambda bloco: bloco["revision"], default={"revision": -1})
+            for c in clientes
+        ]
+
+    assert await esperar(lambda: all(b["revision"] == revisao for b in ultimos()), 10), (
+        [b["revision"] for b in ultimos()]
+    )
+    blocos = ultimos()
+    assert all(bloco == blocos[0] for bloco in blocos), blocos
+    return blocos[0]
+
+
+def quantos(bloco: dict[str, Any]) -> dict[str, int]:
+    return {escolha: bloco[escolha]["votes"] for escolha in ("blue", "red", "cancel")}
+
+
+async def saida_unica(clientes: list[Cliente], match_id: int, aviso: str) -> None:
+    """Cada um dos 10 sai da partida por um aviso só."""
+    fins = ("match_cancelled", "game_cancelled", "game_ended")
+
+    def recebidos() -> list[dict[str, int]]:
+        return [{t: len(c.recebidos(t, match_id)) for t in fins if c.recebidos(t, match_id)}
+                for c in clientes]
+
+    assert await esperar(lambda: all(r.get(aviso) for r in recebidos()), 10), recebidos()
+    await asyncio.sleep(2)  # um aviso repetido teria chegado
+    assert recebidos() == [{aviso: 1}] * 10
+
+
+async def placar_dos_jogadores(clientes: list[Cliente]) -> tuple[int, int, int]:
+    linha = (await consultar(
+        "select sum(custom_wins) v, sum(custom_losses) d, count(*) filter (where custom_lp <> 0) lp "
+        "from players where summoner_name = any($1::text[])", [c.nome for c in clientes]
+    ))[0]
+    return linha["v"], linha["d"], linha["lp"]
+
+
+async def test_p24h_v1_cinco_nao_cancelam_e_o_sexto_cancela_uma_vez(novos) -> None:
+    clientes = await novos(*_nomes())
+    match_id = await ate_o_jogo(clientes)
+
+    quinto = await votar(clientes[:5], match_id, "cancel")
+    visto = await mesmo_placar_nos_10(clientes, match_id, quinto["revision"])
+    assert (visto["required"], quantos(visto)["cancel"]) == (6, 5)
+    assert (await partida_no_banco(match_id))[0] == "in_progress"
+
+    sexto = await clientes[5].escolher(match_id, "cancel")
+
+    assert sexto.json()["closed"] is True, sexto.text
+    await saida_unica(clientes, match_id, "game_cancelled")
+    assert (await partida_no_banco(match_id))[0] == "cancelled"
+    assert await placar_dos_jogadores(clientes) == (0, 0, 0)
+
+
+async def test_p24h_v6_cinco_a_cinco_fica_aberta_e_os_10_veem(novos) -> None:
+    clientes = await novos(*_nomes())
+    match_id = await ate_o_jogo(clientes)
+
+    await votar(clientes[:5], match_id, "blue")
+    ultimo = await votar(clientes[5:], match_id, "red")
+
+    visto = await mesmo_placar_nos_10(clientes, match_id, ultimo["revision"])
+    assert quantos(visto) == {"blue": 5, "red": 5, "cancel": 0}
+    assert (await partida_no_banco(match_id))[0] == "in_progress"
+
+
+@pytest.mark.parametrize("rodada", [1, 2])
+async def test_p24h_v7_sexto_de_cancelar_junto_com_sexto_de_vencedor(novos, rodada: int) -> None:
+    clientes = await novos(*_nomes())
+    match_id = await ate_o_jogo(clientes)
+    await votar(clientes[:5], match_id, "blue")
+    await votar(clientes[5:], match_id, "cancel")
+
+    pedidos = [clientes[5].escolher(match_id, "blue"), clientes[0].escolher(match_id, "cancel")]
+    respostas = await asyncio.gather(*(pedidos if rodada == 1 else pedidos[::-1]))
+
+    assert sorted(r.status_code for r in respostas) == [200, 409], [r.text for r in respostas]
+    situacao_final = (await partida_no_banco(match_id))[0]
+    assert situacao_final in ("completed", "cancelled")
+    venceu = situacao_final == "completed"
+    await saida_unica(clientes, match_id, "game_ended" if venceu else "game_cancelled")
+    assert (await placar_dos_jogadores(clientes))[:2] == ((5, 5) if venceu else (0, 0))
+
+
+async def test_p24h_v11_quem_reabre_o_app_ve_o_placar_e_o_proprio_voto(novos) -> None:
+    clientes = await novos(*_nomes())
+    match_id = await ate_o_jogo(clientes)
+    antes = await votar(clientes[:3], match_id, "cancel")
+
+    await clientes[0].reabrir()
+    retrato = await clientes[0].partida_ativa()
+
+    assert retrato["decisionVotes"] == antes
+    assert clientes[0].nome in retrato["decisionVotes"]["cancel"]["voters"]
+    retirado = await votar(clientes[:1], match_id, None)
+    assert quantos(retirado)["cancel"] == 2 and retirado["revision"] > antes["revision"]
+    visto = await mesmo_placar_nos_10(clientes, match_id, retirado["revision"])
+    assert clientes[0].nome not in visto["cancel"]["voters"]
+
+
+async def test_p24h_v14_cancelar_direto_em_andamento_vira_um_voto(novos) -> None:
+    clientes = await novos(*_nomes())
+    match_id = await ate_o_jogo(clientes)
+    antigo, clique_atrasado = clientes[0], clientes[1]
+
+    deu_certo, texto = await antigo.cancelar_como_app_antigo(match_id)
+    assert (deu_certo, texto) == (False, "Seu voto para cancelar foi registrado: 1 de 6.")
+    repetido = await antigo.cancelar_como_app_antigo(match_id)
+    assert repetido == (False, texto), "clique repetido não soma"
+    atrasado = await clique_atrasado.post(f"match/{match_id}/cancel", {})
+    assert atrasado.status_code == 409 and "2 de 6" in atrasado.text, atrasado.text
+
+    assert (await partida_no_banco(match_id))[0] == "in_progress"
+    bloco = (await antigo.partida_ativa())["decisionVotes"]
+    assert quantos(bloco)["cancel"] == 2
+    await mesmo_placar_nos_10(clientes, match_id, bloco["revision"])
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="sem node nesta máquina")
+async def test_p24h_v15_sala_mista_com_o_app_antigo(novos, tmp_path: Path) -> None:
+    clientes = await novos(*_nomes())
+    antigos, novas = clientes[:5], clientes[5:]
+    match_id = await ate_o_jogo(clientes)
+
+    for c in antigos[:2]:
+        assert (await c.cancelar_como_app_antigo(match_id))[0] is False
+    quinto = await votar(novas[:3], match_id, "cancel")
+    visto = await mesmo_placar_nos_10(clientes, match_id, quinto["revision"])
+    assert quantos(visto) == {"blue": 0, "red": 0, "cancel": 5}
+
+    deu_certo, texto = await antigos[2].cancelar_como_app_antigo(match_id)  # o 6º voto
+
+    assert deu_certo, texto
+    await saida_unica(clientes, match_id, "game_cancelled")
+    assert (await partida_no_banco(match_id))[0] == "cancelled"
+    assert await placar_dos_jogadores(clientes) == (0, 0, 0)
+    # o que a tela do app antigo recebeu de fato, pelo main.js de d4603a0
+    for c in antigos:
+        saida = app_antigo("eventos", {"nome": c.nome, "eventos": c.crus}, tmp_path)
+        assert not saida["falhas"], saida["falhas"][:5]
+        na_tela = [e["dados"]["decisionVotes"] for e in saida["entregues"] if e.get("dados")]
+        assert max(na_tela, key=lambda bloco: bloco["revision"]) == visto
+        assert sum("game-cancelled" in e["canais"] for e in saida["entregues"]) == 1

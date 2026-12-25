@@ -127,13 +127,14 @@ async def test_e91_cancelar_junto_com_a_decima_confirmacao_deixa_um_estado_so(
     cancelar = await _cancelar(api, partida, dez[0])
     await ultima
 
-    assert cancelar.status_code == 200, cancelar.text
-    assert await _status(partida) == "cancelled"
-    assert (await api.dados_do_draft(partida))["status"] == "cancelled"
+    # P24h: a partida começou antes de o clique pegar a trava, então o clique é um voto
+    assert cancelar.status_code == 409, cancelar.text
+    assert "registrado: 1 de 6" in cancelar.text
+    assert await _status(partida) == "in_progress"
     avisos = _eventos(api, "game.started", "game.cancelled", "match.cancelled", "draft.cancelled")
-    assert avisos[-1] != "game.started", avisos
+    assert avisos == ["game.started"], avisos
     estados = await consultar("select distinct state from players")
-    assert [r["state"] for r in estados] == ["idle"]
+    assert [r["state"] for r in estados] == ["in_game"]
 
 
 @pytest.mark.parametrize("metodo", ["POST", "DELETE"])
