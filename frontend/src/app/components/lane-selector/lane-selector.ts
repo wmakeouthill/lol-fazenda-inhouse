@@ -135,12 +135,12 @@ export class LaneSelectorComponent implements OnInit, OnChanges, OnDestroy {
   isValidSelection(): boolean {
     return this.selectedPrimary !== '' &&
       this.selectedSecondary !== '' &&
-      this.isPlayerOnDiscord;
+      (this.isPlayerOnDiscord || this.discordService.noBot());
   }
 
   /** O que falta para entrar na fila; vazio com o botão liberado (E318). */
   blockReason(): string {
-    if (!this.isPlayerOnDiscord) {
+    if (!this.isPlayerOnDiscord && !this.discordService.noBot()) {
       if (!this.discordConnected) return 'Discord desconectado. A entrada volta quando o Discord voltar.';
       return this.missingLink
         ? 'Sua conta não está vinculada ao Discord. Entre no canal de voz e clique em Vincular na sua linha.'

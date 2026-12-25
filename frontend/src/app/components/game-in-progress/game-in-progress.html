@@ -305,12 +305,13 @@
       <h4>Encerrar por voto</h4>
       <div class="setting-item">
         <p class="setting-description">
-          Não achou o jogo no histórico do LoL? Votem no vencedor ou no cancelamento: vale com
-          {{ hasBoard ? votesRequired + (votesRequired === 1 ? ' voto' : ' votos') : 'os votos necessários' }}, e dá para trocar ou retirar o seu até lá.
+          Não achou o jogo no histórico do LoL? Votem no vencedor ou no cancelamento:
+          {{ hasBoard && votesRequired === 1 ? '1 voto basta e encerra a partida na hora.'
+          : 'vale com ' + (hasBoard ? votesRequired + ' votos' : 'os votos necessários') + ', e dá para trocar ou retirar o seu até lá.' }}
         </p>
         <div class="decision-choices">
           <div class="decision-choice" *ngFor="let item of decisionChoices" [class.mine]="myChoice() === item.choice">
-            <strong>{{ item.label }}<ng-container *ngIf="hasBoard">: {{ choiceVotes(item.choice) }} de {{ votesRequired }}</ng-container></strong>
+            <strong>{{ item.label }}<ng-container *ngIf="hasBoard">: {{ choiceVotes(item.choice) > votesRequired ? choiceVotes(item.choice) + ' votos (mínimo ' + votesRequired + ')' : choiceVotes(item.choice) + ' de ' + votesRequired }}</ng-container></strong>
             <span *ngIf="awaitingVotes">Carregando votos...</span>
             <span *ngIf="hasBoard">{{ missingVotes(item.choice) === 1 ? 'Falta' : 'Faltam' }} {{ missingVotes(item.choice) }}</span>
             <span class="decision-voters">{{ choiceVoters(item.choice).join(', ') }}</span>

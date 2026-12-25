@@ -127,7 +127,11 @@ export class App implements OnInit, OnDestroy {
       console.log(`🔄 [App] ⚠️ inGamePhase mudando de ${this._inGamePhase} para ${value}`);
       console.trace('Stack trace da mudança:');
     }
+    const ended = this._inGamePhase && !value;
     this._inGamePhase = value;
+    // todo fim de partida passa por aqui, e o servidor só avisa o que já gravou (E497)
+    const name = this.currentPlayer?.displayName;
+    if (ended && name) this.syncPlayerDataInBackground(name);
   }
 
   gameData: any = null;
@@ -196,6 +200,7 @@ export class App implements OnInit, OnDestroy {
   private readonly http = inject(HttpClient);
   private readonly apiService = inject(ApiService);
   private readonly discordService = inject(DiscordIntegrationService);
+  readonly noBot = this.discordService.noBot; // o topo usa o mesmo aviso da fila (E511)
   private readonly botService = inject(BotService);
   private readonly currentSummonerService = inject(CurrentSummonerService);
   private readonly electronEvents = inject(ElectronEventsService);
@@ -3157,11 +3162,12 @@ export class App implements OnInit, OnDestroy {
       next: (result) => {
         console.log('✅ [App] Sincronização em background concluída:', result);
         // Se o backend retornou dados atualizados, atualizar currentPlayer
-        if (result?.player && this.currentPlayer) {
+        // a resposta que chega depois da troca de conta não é deste cartão (E497)
+        if (result?.player && sameName(summonerName, this.currentPlayer?.displayName)) {
           const p = result.player;
 
           // ✅ CORREÇÃO: Criar nova referência para detectar mudanças com OnPush + Signals
-          const updatedPlayer = { ...this.currentPlayer };
+          const updatedPlayer = { ...this.currentPlayer! };
 
           // o cadastro manda, para cima ou para baixo
           const mmr = p.custom_mmr ?? p.customMmr;

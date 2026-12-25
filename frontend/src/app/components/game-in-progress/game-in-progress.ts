@@ -837,6 +837,14 @@ export class GameInProgressComponent implements OnInit, OnDestroy, OnChanges {
     }
   }
 
+  /** Só promete que dá para retirar quando o voto não encerra na hora (E485, E495). */
+  private cancelQuestion(): string {
+    const question = 'Votar para cancelar esta partida?';
+    if (!this.hasBoard) return `${question} Ela é cancelada com os votos necessários.`;
+    if (this.missingVotes('cancel') === 1) return `${question} O seu voto basta: ela é cancelada na hora.`;
+    return `${question} Ela só é cancelada com ${this.votesRequired} votos; até lá você pode retirar o seu.`;
+  }
+
   /** O administrador decide sozinho e não desfaz; de um jogador, só o cancelar pergunta. */
   private async confirmVote(choice: DecisionChoice, name: string, matchId: number): Promise<boolean> {
     let admin = false;
@@ -855,9 +863,7 @@ export class GameInProgressComponent implements OnInit, OnDestroy, OnChanges {
     }
     if (!cancel) return true;
     return this.confirmation.ask(
-      this.hasBoard
-        ? `Votar para cancelar esta partida? Ela só é cancelada com ${this.votesRequired} ${this.votesRequired === 1 ? 'voto' : 'votos'}; até lá você pode retirar o seu.`
-        : 'Votar para cancelar esta partida? Ela é cancelada com os votos necessários.', // pode ser na hora (E485)
+      this.cancelQuestion(),
       'Votar para cancelar', 'Voltar', matchId);
   }
 

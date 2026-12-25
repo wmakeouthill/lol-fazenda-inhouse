@@ -15,7 +15,7 @@
       <div class="discord-status" [class.connected]="isDiscordConnected()">
         <i class="fab fa-discord"></i>
         <span *ngIf="isDiscordConnected()">Discord Conectado</span>
-        <span *ngIf="!isDiscordConnected()">Discord Desconectado</span>
+        <span *ngIf="!isDiscordConnected()">Discord {{ noBot() ? 'não configurado' : 'Desconectado' }}</span>
       </div>
       <div
         class="discord-user"
@@ -151,7 +151,7 @@
         <i class="fab fa-discord"></i>
         <span>Lobby Discord ({{ inChannelCount() }})</span>
         <span
-          *ngIf="isDataStale()"
+          *ngIf="isDataStale() && !noBot()"
           class="stale-indicator"
           title="Dados em cache durante reconexão"
           >⚠️</span
@@ -354,6 +354,10 @@
         <p class="join-blocked" style="margin: 0.5rem 0 0; font-size: 0.85rem; color: #f0b232">
           Indisponível: esta conta está aberta em outro computador.
         </p>
+        } @else if (noBot()) {
+        <p class="join-info" style="margin: 0.5rem 0 0; font-size: 0.85rem">
+          O Discord não está configurado neste servidor. A fila funciona sem ele, sem canais de voz.
+        </p>
         } @else if (!isDiscordConnected()) {
         <p class="join-blocked" style="margin: 0.5rem 0 0; font-size: 0.85rem; color: #f0b232">
           O Discord está fora do ar. A entrada volta quando o Discord voltar.
@@ -367,7 +371,7 @@
           <div class="status-item" [class.connected]="isDiscordConnected()">
             <div class="status-indicator"></div>
             <span
-              >Discord: {{ isDiscordConnected() ? 'Conectado' : 'Desconectado'
+              >Discord: {{ isDiscordConnected() ? 'Conectado' : noBot() ? 'não configurado' : 'Desconectado'
               }}</span
             >
           </div>
@@ -396,15 +400,17 @@
             <div class="discord-info">
               <span class="label">Discord:</span>
               <span class="value"
-                >{{ isDiscordConnected() ? 'Conectado' : 'Desconectado' }}</span
+                >{{ isDiscordConnected() ? 'Conectado' : noBot() ? 'não configurado' : 'Desconectado' }}</span
               >
             </div>
+            @if (!noBot()) {
             <div class="status-info">
               <i class="fas fa-check-circle"></i>
               <span
                 >Ainda sem vínculo? Entre no canal de voz e clique em Vincular na sua linha.</span
               >
             </div>
+            }
           </div>
         </div>
       </div>

@@ -110,7 +110,7 @@ if (!app || !BrowserWindow) {
     process.exit(0);
   } else {
     console.error(
-      "[electron] Electron APIs não disponíveis. Execute via Electron (ex: npm run electron:react)."
+      "[electron] Electron APIs não disponíveis. Execute via Electron (ex: npm run electron:angular)."
     );
     process.exit(1);
   }
@@ -3418,7 +3418,7 @@ async function lerElo() {
 async function saveLoginOnBackend(fullName, summoner, soloQueue, esperas = []) {
   const customSessionId = buildCustomSessionId(fullName);
   try {
-    const backendUrl = currentBackendBaseUrl || "http://204.216.170.224";
+    const backendUrl = currentBackendBaseUrl || (await pickBackendUrl()); // nunca outro endereço (E491)
     const pedir = () => fetch(`${backendUrl}/api/player/save-on-login`, {
       method: "POST",
       headers: {

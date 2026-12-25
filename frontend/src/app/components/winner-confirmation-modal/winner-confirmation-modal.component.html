@@ -38,7 +38,7 @@
                 class="vote-badge"
                 *ngIf="option.voteCount && option.voteCount > 0"
               >
-                🗳️ {{ requiredVotes() ? option.voteCount + ' de ' + requiredVotes() + (requiredVotes() === 1 ? ' voto' : ' votos') : 'Votos: ' + option.voteCount }}
+                🗳️ {{ !requiredVotes() ? 'Votos: ' + option.voteCount : option.voteCount > requiredVotes()! ? option.voteCount + ' votos (mínimo ' + requiredVotes() + ')' : option.voteCount + ' de ' + requiredVotes() + (requiredVotes() === 1 ? ' voto' : ' votos') }}
               </span>
 
               <!-- You Voted Badge - ✅ SIGNALS: Adicionar () -->
@@ -70,7 +70,7 @@
           >
             <div
               class="vote-progress-bar"
-              [style.width.%]="requiredVotes() ? (option.voteCount / requiredVotes()!) * 100 : 100"
+              [style.width.%]="requiredVotes() && option.voteCount < requiredVotes()! ? (option.voteCount / requiredVotes()!) * 100 : 100"
             >
               <span class="progress-text" *ngIf="linkedGameId() === option.match.gameId">
                 Vinculando...

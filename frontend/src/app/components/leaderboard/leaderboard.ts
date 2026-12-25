@@ -515,19 +515,6 @@ export class LeaderboardComponent implements OnInit, OnDestroy {
     return safeDamage.toString();
   }
 
-  formatTime(dateString: string): string {
-    const date = new Date(dateString);
-    const now = new Date();
-    const diffMs = now.getTime() - date.getTime();
-    const diffDays = Math.floor(diffMs / (1000 * 60 * 60 * 24));
-
-    if (diffDays === 0) return 'Hoje';
-    if (diffDays === 1) return 'Ontem';
-    if (diffDays < 30) return `${diffDays} dias atrás`;
-    if (diffDays < 365) return `${Math.floor(diffDays / 30)} meses atrás`;
-    return `${Math.floor(diffDays / 365)} anos atrás`;
-  }
-
   refresh() {
     console.log('🔄 Iniciando atualização do leaderboard (Riot API)...');
     this.updateLeaderboardStats();

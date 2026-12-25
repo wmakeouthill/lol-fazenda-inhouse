@@ -17,8 +17,8 @@
       </span>
       }
       <span class="status" [class.connected]="discordStatus.isConnected === true"
-        [class.disconnected]="discordStatus.isConnected === false">
-        🤖 {{ discordStatus.isConnected === null ? 'Discord…' : discordStatus.isConnected ? 'Discord Bot' : 'Discord Off' }}
+        [class.disconnected]="discordStatus.isConnected === false && !noBot()">
+        🤖 {{ noBot() ? 'Discord não configurado' : discordStatus.isConnected === null ? 'Discord…' : discordStatus.isConnected ? 'Discord Bot' : 'Discord Off' }}
       </span>
     </div>
   </header>

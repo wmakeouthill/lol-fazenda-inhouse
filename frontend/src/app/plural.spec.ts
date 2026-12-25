@@ -4,7 +4,6 @@ import { discardPeriodicTasks, fakeAsync, TestBed, tick } from '@angular/core/te
 import { of } from 'rxjs';
 import { DraftanyModalComponent } from './components/draft/draft-champion-modal';
 import { DraftConfirmationModalComponent } from './components/draft/draft-confirmation-modal';
-import { GameInProgressComponent } from './components/game-in-progress/game-in-progress';
 import { LeaderboardComponent } from './components/leaderboard/leaderboard';
 import { MatchFoundComponent } from './components/match-found/match-found';
 import { MatchHistoryComponent } from './components/match-history/match-history';
@@ -55,18 +54,23 @@ describe('singular nos textos com 1', () => {
     expect(caixa()).toContain('Aguardando mais 1 voto para finalizar');
   });
 
-  it('partida em andamento: "vale com 1 voto" e a pergunta do cancelar', async () => {
-    const nada = { votes: 0, voters: [] };
-    const decisionVotes = { required: 1, revision: 1, blue: nada, red: nada, cancel: nada };
-    const { fixture, tela, texto, http } = criar(GameInProgressComponent,
-      { currentPlayer: ana, gameData: { matchId: 7, team1: [], team2: [], decisionVotes } });
-    expect(texto()).toContain('vale com 1 voto,');
+  it('janela de escolha: acima do necessário não escreve "8 de 6", e a barra para em 100% (E504)', () => {
+    const { fixture, tela, texto } = criar(WinnerConfirmationModalComponent,
+      { matchId: 7, totalVotes: 6, currentPlayer: ana });
+    fixture.detectChanges();
+    tela.matchOptions.set([{ match: { gameId: 99 }, winningTeam: 'blue', ourPlayers: { blue: [], red: [] } }]);
+    const com = (votos: number) => {
+      tela.voteCounts.set(new Map([[99, votos]]));
+      tela.updateVoteCountsInOptions();
+      const escrito = texto('.vote-badge');
+      return [escrito, (fixture.nativeElement as HTMLElement).querySelector<HTMLElement>('.vote-progress-bar')!.style.width];
+    };
 
-    void tela.cancelGame();
-    await assenta();
-    http.expectOne((r) => r.url.includes('/admin/special-user/')).flush(false);
-    await assenta();
-    expect(caixa()).toContain('cancelada com 1 voto;');
+    expect(com(8)).toEqual(['🗳️ 8 votos (mínimo 6)', '100%']);
+    expect(com(6)).toEqual(['🗳️ 6 de 6 votos', '100%']);
+    expect(com(3)).toEqual(['🗳️ 3 de 6 votos', '50%']);
+    tela.requiredVotes.set(1);
+    expect(com(2)).toEqual(['🗳️ 2 votos (mínimo 1)', '100%']);
     fixture.destroy();
   });
 

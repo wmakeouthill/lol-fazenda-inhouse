@@ -47,29 +47,6 @@ try {
     Write-Host "AVISO Nao foi possivel verificar os servicos" -ForegroundColor Yellow
 }
 
-# Verificar se package.json existe, senao criar
-$packageJsonPath = Join-Path $scriptDir "package.json"
-if (-not (Test-Path $packageJsonPath)) {
-    Write-Host "Criando package.json..." -ForegroundColor Yellow
-    $packageJson = @{
-        name = "lol-matchmaking-electron"
-        version = "1.0.0"
-        description = "Electron app for LoL Matchmaking"
-        main = "main.js"
-        scripts = @{
-            start = "electron ."
-            dev = "electron . --dev"
-        }
-        devDependencies = @{
-            electron = "^28.0.0"
-            ws = "^8.14.2"
-        }
-    } | ConvertTo-Json -Depth 10
-    $utf8NoBom = New-Object System.Text.UTF8Encoding $false
-    $packageJsonText = $packageJson | ConvertTo-Json -Depth 10
-    [System.IO.File]::WriteAllText($packageJsonPath, $packageJsonText, $utf8NoBom)
-}
-
 # Verificar se node_modules existe
 $nodeModulesPath = Join-Path $scriptDir "node_modules"
 if (-not (Test-Path $nodeModulesPath)) {

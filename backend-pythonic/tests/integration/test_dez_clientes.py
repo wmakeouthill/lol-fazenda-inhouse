@@ -1313,6 +1313,7 @@ async def test_e401_pc_que_dorme_na_fila_acorda_no_aceite_e_entra_no_draft(novos
     match_id = await partida_encontrada(clientes[1:])
     await aceitar_todos(clientes[1:], match_id)
 
+    await asyncio.sleep(1.2)
     retrato = await acordar(dormiu)
 
     assert (retrato["matchId"], retrato["status"]) == (match_id, "accepting"), retrato

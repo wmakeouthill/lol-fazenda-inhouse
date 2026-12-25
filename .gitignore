@@ -109,6 +109,8 @@ Thumbs.db
 !README.md
 # Permite README.md em qualquer nível
 !**/README.md
+# Guia para rodar o projeto no próprio PC
+!docs/rodar-local.md
 
 # =================================
 # Projetos Específicos (Legados)

@@ -58,6 +58,14 @@ describe('partida em andamento: votos dos 10 (P24h)', () => {
     [...document.querySelectorAll<HTMLButtonElement>('.confirm-dialog button')]
       .find((b) => b.textContent!.trim() === texto)!.click();
 
+  it('E504: com o peso do administrador passando do mínimo, o placar não diz "8 de 6"', () => {
+    const { fixture, escolhas } = tela(placar(10, { blue: lado(...nomes(8, 'Azul')), red: lado(...nomes(6, 'Verm')) }));
+
+    expect(escolhas()[0]).toContain('Azul venceu: 8 votos (mínimo 6)');
+    expect(escolhas()[1]).toContain('Vermelho venceu: 6 de 6');
+    fixture.destroy();
+  });
+
   it('V6 e V11: ao reabrir mostra placar, nomes, quantos faltam e o próprio voto', () => {
     const { fixture, escolhas, cancelar } = tela(placar(10, {
       blue: lado(...nomes(5, 'Azul')), cancel: lado(...nomes(4, 'Canc'), 'ana#br1'),
@@ -447,6 +455,33 @@ describe('partida em andamento: votos dos 10 (P24h)', () => {
     fixture.detectChanges();
     expect(cancelar().disabled).toBeFalse(); // a tela segue de pé, à espera do aviso
     expect(http.match((r) => r.url.includes('/match/7/cancel'))).toEqual([]);
+    fixture.destroy();
+  });
+
+  for (const [caso, board] of [
+    ['a partida só pede 1 voto', placar(0, { required: 1 })],
+    ['falta só o seu para cancelar', placar(5, { cancel: lado(...nomes(5, 'C')) })],
+  ] as const) {
+    it(`E495: quando ${caso}, a pergunta do cancelar não fala em retirar`, async () => {
+      const { fixture, cancelar, administrador } = tela(board);
+
+      cancelar().click();
+      await administrador(false);
+      expect(caixa()).toContain('O seu voto basta: ela é cancelada na hora.');
+      expect(caixa()).not.toMatch(/retirar|1 votos/);
+      responder('Voltar');
+      await assenta();
+      fixture.destroy();
+    });
+  }
+
+  it('E495: com 1 voto necessário, o texto da tela diz que encerra na hora e não fala em retirar', () => {
+    const { fixture } = tela(placar(0, { required: 1 }));
+    const texto = fixture.nativeElement.querySelector('.decision-choices')!
+      .parentElement!.querySelector('.setting-description')!.textContent!.replace(/\s+/g, ' ').trim();
+
+    expect(texto).toBe('Não achou o jogo no histórico do LoL? Votem no vencedor ou no cancelamento: '
+      + '1 voto basta e encerra a partida na hora.');
     fixture.destroy();
   });
 

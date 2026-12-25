@@ -39,7 +39,8 @@ COPY . .
 
 # Copiar e dar permissão ao entrypoint
 COPY scripts/entrypoint.sh /entrypoint.sh
-RUN chmod +x /entrypoint.sh
+# clone no Windows traz o script com CRLF, e o Linux não o executa
+RUN sed -i 's/\r$//' /entrypoint.sh && chmod +x /entrypoint.sh
 
 # Porta do servidor FastAPI
 EXPOSE 8080

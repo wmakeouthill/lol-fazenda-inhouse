@@ -39,44 +39,19 @@ poetry run alembic upgrade head
 poetry run uvicorn app.main:app --reload --port 8080
 ```
 
-### Docker
+### Docker (banco, servidor e tela)
+
+Na raiz do repositório, não nesta pasta:
 
 ```bash
-# Iniciar todos os serviços
-docker-compose up -d
+docker compose -f docker-compose.dev.yml up -d --build
 
-# Apenas backend
-docker-compose up -d backend
+# só o banco e o servidor
+docker compose -f docker-compose.dev.yml up -d --build backend-python
 ```
 
-### Rebuild das imagens (sem cache)
-
-> Útil quando você altera código do backend Python/gRPC ou dos frontends e quer garantir que a imagem Docker não use cache antigo.
-
-```bash
-# Backend Python + gRPC (serviço backend-python do docker-compose.dev.yml)
-docker-compose -f docker-compose.dev.yml build --no-cache backend-python
-docker-compose -f docker-compose.dev.yml up -d backend-python
-
-# Frontend Angular (dev server em http://localhost:4200)
-docker-compose -f docker-compose.dev.yml build --no-cache frontend-angular
-docker-compose -f docker-compose.dev.yml up -d frontend-angular
-
-# Frontend React (dev server em http://localhost:3000)
-docker-compose -f docker-compose.dev.yml build --no-cache frontend-react
-docker-compose -f docker-compose.dev.yml up -d frontend-react
-
-# Rebuild completo de todas as imagens de desenvolvimento
-docker-compose -f docker-compose.dev.yml build --no-cache
-docker-compose -f docker-compose.dev.yml up -d
-```
-
-## 📚 Documentação
-
-- [Plano de Migração](./MIGRATION-PLAN.md)
-- [Padrões de Concorrência Python](./docs/PYTHON-CONCURRENCY-PATTERNS.md)
-- [API Documentation](http://localhost:8080/docs) (Swagger UI)
-- [ReDoc](http://localhost:8080/redoc)
+As migrations rodam sozinhas quando o servidor sobe. Documentação da API, com o servidor no ar:
+[Swagger UI](http://localhost:8080/docs) e [ReDoc](http://localhost:8080/redoc).
 
 ## 🧪 Testes
 
@@ -135,10 +110,12 @@ poetry run alembic downgrade -1
 
 ## 🔐 Autenticação
 
-Todas as requisições autenticadas requerem o header:
+As requisições autenticadas levam os dois headers, preenchidos pelo app depois de o canal gRPC
+confirmar a conta:
 
 ```
 X-Summoner-Name: GameName#TagLine
+X-Custom-Session-Id: <sessão do app>
 ```
 
 ## ✅ Idempotência (ações críticas)
@@ -164,10 +141,9 @@ interfaces → application → domain ← infrastructure
 
 ## 🤝 Contribuindo
 
-1. Siga as [regras de desenvolvimento Python](../regras-desenvolvimento-python-react/)
-2. Mantenha cobertura de testes >= 80%
-3. Use type hints em todas as funções
-4. Execute `ruff` e `mypy` antes de commitar
+1. Mantenha cobertura de testes >= 80%
+2. Use type hints em todas as funções
+3. Execute `ruff` e `mypy` antes de commitar
 
 ## 📄 Licença
 

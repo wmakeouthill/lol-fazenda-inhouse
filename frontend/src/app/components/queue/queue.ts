@@ -64,6 +64,9 @@ export class QueueComponent implements OnInit, OnDestroy {
 
   // Discord Integration (dados vindos do backend)
   isDiscordConnected = signal<boolean>(false);
+  noBot = computed(() => this.discordService.noBot());
+  /** Sem bot no servidor, a fila não espera pelo Discord (E499). */
+  private readonly discordAllows = computed(() => this.isDiscordConnected() || this.noBot());
   discordUsersOnline = signal<any[]>([]);
   /** O Discord aberto neste PC: só a linha dele pode ser vinculada (E234). */
   localDiscord = signal<{ id: string; username: string } | null>(null);
@@ -94,7 +97,7 @@ export class QueueComponent implements OnInit, OnDestroy {
   canJoinDiscordQueueComputed = computed(() => {
     const inQueue = this.isInQueue();
     const player = this.currentPlayer();
-    const connected = this.isDiscordConnected();
+    const connected = this.discordAllows();
     const status = this.queueStatus();
 
     if (inQueue) return false;
@@ -395,8 +398,8 @@ export class QueueComponent implements OnInit, OnDestroy {
       return false;
     }
 
-    // Verificar se Discord está conectado
-    if (!this.isDiscordConnected()) {
+    // Verificar se Discord está conectado, quando o servidor tem bot
+    if (!this.discordAllows()) {
       return false;
     }
 
@@ -452,7 +455,7 @@ export class QueueComponent implements OnInit, OnDestroy {
       return;
     }
 
-    if (!this.isDiscordConnected()) {
+    if (!this.discordAllows()) {
       void this.confirmation.tell('Erro: Discord não conectado. Verifique a conexão.');
       return;
     }

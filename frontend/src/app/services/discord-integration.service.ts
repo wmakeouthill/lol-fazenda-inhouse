@@ -1,4 +1,4 @@
-import { Injectable } from '@angular/core';
+import { Injectable, signal } from '@angular/core';
 import { BehaviorSubject, Observable, filter } from 'rxjs';
 import { ApiService } from './api';
 
@@ -11,6 +11,8 @@ export class DiscordIntegrationService {
   botName = '';
   /** O que o Discord está recusando ao bot, na frase do servidor (E243). */
   problem = '';
+  /** O servidor disse que não há bot configurado: só isso libera a fila sem Discord (E499). */
+  readonly noBot = signal(false);
   private discordUsersOnline: any[] = [];
   private currentDiscordUser: any = null;
   private isInDiscordChannel = false;
@@ -74,6 +76,7 @@ export class DiscordIntegrationService {
       error: (error: any) => {
         console.error(`❌ [DiscordService #${this.instanceId}] Erro no WebSocket:`, error);
         this.isBackendConnected = false;
+        this.noBot.set(false);
         this.connectionSubject.next(false);
       }
     });
@@ -165,6 +168,7 @@ export class DiscordIntegrationService {
         if (connected !== undefined && connected !== null) {
           console.log(`🎮 [DiscordService #${this.instanceId}] Atualizando status de conexão para:`, connected);
           this.isBackendConnected = Boolean(connected);
+          this.noBot.set(payload?.status === 'not_configured');
           this.connectionSubject.next(Boolean(connected));
         }
         break;
@@ -199,6 +203,7 @@ export class DiscordIntegrationService {
           this.isBackendConnected = status.isConnected || false;
           this.botName = status.username ?? '';
           this.problem = status.problem ?? '';
+          this.noBot.set(status.status === 'not_configured');
           this.connectionSubject.next(this.isBackendConnected);
 
           // Solicitar usuários também
@@ -206,6 +211,7 @@ export class DiscordIntegrationService {
         },
         error: (err: any) => {
           console.error(`❌ [DiscordService #${this.instanceId}] Erro ao obter status via backend:`, err);
+          this.noBot.set(false);
         }
       });
 

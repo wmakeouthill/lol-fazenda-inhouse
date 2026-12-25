@@ -1,9 +1,17 @@
-This folder contains a minimal, from-scratch Electron main process used to load the frontend served by the backend.
+# App do LoL Fazenda Inhouse (Electron)
 
-Usage:
+O app de PC: abre a tela, conversa com o cliente do LoL e com o servidor.
 
-- Development: npm run electron:new:dev
-- Run packaged/dev build: npm run electron:new
-- Build installer: npm run electron:new:build
+Para subir banco, servidor, tela e app no próprio PC, sem falar com a produção: [rodar neste PC](../docs/rodar-local.md).
 
-The app will probe BACKEND_URL env var or default to <http://localhost:8080/> and fallback to 127.0.0.1 when needed.
+| Comando (nesta pasta) | O que faz |
+| --- | --- |
+| `npm ci` | instala o que o app precisa |
+| `npm run electron:angular` (ou `npm run dev`) | app local: tela em `localhost:4200`, servidor em `localhost:8080` e gRPC em `localhost:50052` |
+| `npm start` | app como o instalado: **fala com o servidor de produção** |
+| `npm test` | testes |
+| `npm run build:win` | gera o instalador |
+
+O endereço vem das variáveis `ELECTRON_FRONTEND_URL` (tela) e `ELECTRON_BACKEND_URL` ou `BACKEND_URL`
+(servidor; o gRPC usa o mesmo nome de máquina, porta 50052). Sem nenhuma, vale o endereço de produção.
+No app instalado, elas também podem vir do `app-config.json` ao lado do programa.

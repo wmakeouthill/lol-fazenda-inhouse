@@ -7,9 +7,8 @@
   "scripts": {
     "start": "electron .",
     "test": "node --test test/*.test.js",
-    "dev": "electron . --dev",
-    "electron:angular": "cross-env ELECTRON_FRONTEND_URL=http://localhost:4200 ELECTRON_FRONTEND_NAME=Angular ELECTRON_DEV=1 electron . --dev",
-    "electron:react": "cross-env ELECTRON_FRONTEND_URL=http://localhost:3000 ELECTRON_FRONTEND_NAME=React ELECTRON_DEV=1 electron . --dev",
+    "dev": "npm run electron:angular",
+    "electron:angular": "cross-env ELECTRON_FRONTEND_URL=http://localhost:4200 ELECTRON_BACKEND_URL=http://localhost:8080 ELECTRON_FRONTEND_NAME=Angular ELECTRON_DEV=1 electron . --dev",
     "build:win": "electron-builder --win --x64 --publish never"
   },
   "build": {
