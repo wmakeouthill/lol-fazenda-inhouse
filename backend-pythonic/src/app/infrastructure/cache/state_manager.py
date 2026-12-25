@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Optional
 
+from app.domain.names import stored_name
 from app.domain.session_identity import same_installation
 from app.domain.enums.draft_action_type import DraftPhase, TeamSide
 from app.domain.enums.lane import Lane
@@ -280,9 +281,10 @@ class StateManager:
         """Troca a sessão do jogador nos aceites em andamento (mesma instalação)."""
         async with self._lock:
             for state in self._acceptances.values():
-                current = state.player_session_ids.get(summoner_name)
+                gravado = stored_name(state.player_session_ids, summoner_name)
+                current = state.player_session_ids.get(gravado) if gravado else None
                 if current and same_installation(current, session_id):
-                    state.player_session_ids[summoner_name] = session_id
+                    state.player_session_ids[gravado] = session_id
 
     async def create_acceptance(
         self,

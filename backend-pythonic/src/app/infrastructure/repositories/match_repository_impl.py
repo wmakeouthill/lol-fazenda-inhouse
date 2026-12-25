@@ -13,12 +13,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domain.entities.match import Match
 from app.domain.enums.match_status import MatchStatus
+from app.domain.names import clean_name, stored_name
 from app.domain.repositories.match_repository import MatchRepository
 
 
 def player_name_filter(summoner_name: str) -> ColumnElement[bool]:
     """Partidas com o nome em um dos times. O JSON guarda "ã" como \\u00e3: só o jsonb o desfaz."""
-    pattern = f"%{summoner_name}%"
+    pattern = f"%{clean_name(summoner_name)}%"
     return or_(
         cast(cast(Match.team1_players_json, JSONB), String).ilike(pattern),
         cast(cast(Match.team2_players_json, JSONB), String).ilike(pattern),
@@ -133,12 +134,11 @@ class SQLAlchemyMatchRepository(MatchRepository):
             .order_by(Match.created_at.desc())
         )
         # o ilike também traz "Joana#BR1" para "Ana#BR1": confere o nome inteiro
-        wanted = summoner_name.strip().lower()
         return next(
             (
                 match
                 for match in result.scalars()
-                if any(name.strip().lower() == wanted for name in match.all_players)
+                if stored_name(match.all_players, summoner_name) is not None
             ),
             None,
         )

@@ -71,3 +71,8 @@ class QueuePlayerRepository(BaseRepository[QueuePlayer]):
     async def get_average_wait_time_seconds(self) -> float:
         """Calcula tempo médio de espera na fila."""
         ...
+
+    @abstractmethod
+    async def commit(self) -> None:
+        """Grava o que foi feito na sessão da fila."""
+        ...

@@ -9,6 +9,7 @@ from __future__ import annotations
 import logging
 from typing import Any, TYPE_CHECKING, Callable, Awaitable, TypeVar
 
+from app.domain.names import normalize_identity
 from app.application.services.queue_service import QueueService
 from app.domain.enums import Lane
 from app.domain.schemas.queue_schema import JoinQueueRequest
@@ -138,7 +139,7 @@ class QueueHandler(BaseHandler):
             (
                 idx + 1
                 for idx, p in enumerate(state.players)
-                if p.summoner_name.lower() == summoner_name.lower()
+                if normalize_identity(p.summoner_name) == normalize_identity(summoner_name)
             ),
             None,
         )
@@ -218,7 +219,7 @@ class QueueHandler(BaseHandler):
                 (
                     idx + 1
                     for idx, p in enumerate(state.players)
-                    if p.summoner_name.lower() == summoner_name.lower()
+                    if normalize_identity(p.summoner_name) == normalize_identity(summoner_name)
                 ),
                 None,
             )

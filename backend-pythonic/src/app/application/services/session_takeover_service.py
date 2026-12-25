@@ -16,6 +16,7 @@ from app.application.services.session_ownership_service import (
 )
 from app.domain.entities.match import Match
 from app.domain.entities.queue_player import QueuePlayer
+from app.domain.names import clean_name
 from app.domain.session_identity import same_installation
 from app.infrastructure.cache.state_manager import state_manager
 from app.infrastructure.database.session import AsyncSessionLocal
@@ -49,7 +50,7 @@ async def take_over_session(summoner_name: str, session_id: str) -> bool:
 
         queued = await db.scalar(
             select(QueuePlayer)
-            .where(func.lower(QueuePlayer.summoner_name) == summoner_name.strip().lower())
+            .where(func.lower(QueuePlayer.summoner_name) == func.lower(clean_name(summoner_name)))
             .with_for_update()
         )
         if queued and queued.custom_session_id and queued.custom_session_id != session_id:

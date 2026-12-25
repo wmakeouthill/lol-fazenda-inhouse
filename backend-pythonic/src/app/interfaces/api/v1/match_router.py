@@ -15,6 +15,8 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.interfaces.api.v1.dependencies.names import summoner_name_header
+from app.domain.names import stored_name
 from app.application.services.match_service import MatchService
 from app.application.services.session_ownership_service import is_custom_session_owner
 from app.application.services.match_vote_flow_service import MatchVoteFlowService
@@ -88,11 +90,7 @@ def _coerce_vote_count(value: float) -> int | float:
 
 
 def _resolve_match_player(match: Match, summoner_name: str) -> Optional[str]:
-    normalized = summoner_name.strip().lower()
-    for player_name in match.all_players:
-        if player_name.strip().lower() == normalized:
-            return player_name
-    return None
+    return stored_name(match.all_players, summoner_name)
 
 
 class MatchAcceptanceRequest(BaseModel):
@@ -195,7 +193,7 @@ async def _authorize_cancel_caller(
 async def cancel_match(
     match_id: int,
     reason: Optional[str] = None,
-    x_summoner_name: Optional[str] = Header(None, alias="X-Summoner-Name"),
+    x_summoner_name: Optional[str] = Depends(summoner_name_header),
     x_custom_session_id: Optional[str] = Header(None, alias="X-Custom-Session-Id"),
     service: MatchService = Depends(get_match_service),
 ):
@@ -210,7 +208,7 @@ async def cancel_match(
 async def cancel_match_delete(
     match_id: int,
     reason: Optional[str] = None,
-    x_summoner_name: Optional[str] = Header(None, alias="X-Summoner-Name"),
+    x_summoner_name: Optional[str] = Depends(summoner_name_header),
     x_custom_session_id: Optional[str] = Header(None, alias="X-Custom-Session-Id"),
     service: MatchService = Depends(get_match_service),
 ):

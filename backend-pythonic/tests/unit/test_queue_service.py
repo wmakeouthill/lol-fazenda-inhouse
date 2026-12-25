@@ -35,6 +35,9 @@ class FakeQueueRepository:
     def __init__(self) -> None:
         self.saved_players: list[QueuePlayer] = []
 
+    async def commit(self) -> None:
+        return None
+
     async def get_by_summoner_name(
         self,
         summoner_name: str,

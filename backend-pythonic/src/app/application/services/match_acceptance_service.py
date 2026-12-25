@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 from typing import Optional, Any, cast
 
 from app.domain.bots import is_system_bot
+from app.domain.names import stored_name
 from app.domain.enums.lane import Lane
 from app.domain.enums.match_status import MatchStatus
 from app.domain.exceptions import (
@@ -225,9 +226,12 @@ class MatchAcceptanceService:
         match_id: int,
         summoner_name: str,
         custom_session_id: Optional[str] = None,
+        _internal: bool = False,
     ) -> AcceptanceResult:
         """
         Registra aceitação de um jogador.
+
+        `_internal` é só do servidor, para aceitar pelos bots.
         
         Args:
             match_id: ID da partida
@@ -246,13 +250,16 @@ class MatchAcceptanceService:
             if not state:
                 raise MatchNotFoundError(match_id)
             
-            if summoner_name not in state.players:
+            gravado = stored_name(state.players, summoner_name)
+            if gravado is None:
                 raise PlayerNotInMatchError(summoner_name, match_id)
+            summoner_name = gravado
             self._ensure_acceptance_session_owner(
                 state,
                 match_id,
                 summoner_name,
                 custom_session_id,
+                internal=_internal,
             )
             
             if state.is_expired:
@@ -344,8 +351,10 @@ class MatchAcceptanceService:
             if not state:
                 raise MatchNotFoundError(match_id)
             
-            if summoner_name not in state.players:
+            gravado = stored_name(state.players, summoner_name)
+            if gravado is None:
                 raise PlayerNotInMatchError(summoner_name, match_id)
+            summoner_name = gravado
             self._ensure_acceptance_session_owner(
                 state,
                 match_id,
@@ -409,6 +418,7 @@ class MatchAcceptanceService:
         match_id: int,
         summoner_name: str,
         custom_session_id: Optional[str],
+        internal: bool = False,
     ) -> None:
         expected_session_id = state.player_session_ids.get(summoner_name)
         normalized_session_id = str(custom_session_id or "").strip()
@@ -418,7 +428,8 @@ class MatchAcceptanceService:
                 raise PlayerNotInMatchError(summoner_name, match_id)
             return
 
-        if not is_system_bot(summoner_name):
+        # bot não tem sessão: só o próprio servidor responde por ele
+        if not (internal and is_system_bot(summoner_name)):
             raise PlayerNotInMatchError(summoner_name, match_id)
     
     async def get_status(self, match_id: int) -> Optional[AcceptanceStatus]:
@@ -798,7 +809,7 @@ class MatchAcceptanceService:
             try:
                 # CRÍTICO: Delay escalonado para cada bot (0.5s entre cada)
                 await asyncio.sleep(delay)
-                await self.accept(match_id, bot_name)
+                await self.accept(match_id, bot_name, _internal=True)
                 logger.debug(f"[Acceptance] Bot {bot_name} aceitou após {delay:.1f}s")
             except Exception as e:
                 logger.warning(f"Erro ao auto-aceitar bot {bot_name}: {e}")

@@ -154,11 +154,12 @@ class SQLAlchemyQueuePlayerRepository(QueuePlayerRepository):
         if not summoner_names:
             return 0
         
-        lower_names = [name.lower() for name in summoner_names]
-        
+        # os dois lados minusculados pelo banco: o Python trata "İ" de outro jeito
         result = cast(CursorResult[Any], await self._session.execute(
             delete(QueuePlayer).where(
-                func.lower(QueuePlayer.summoner_name).in_(lower_names)
+                func.lower(QueuePlayer.summoner_name).in_(
+                    [func.lower(name) for name in summoner_names]
+                )
             )
         ))
         return result.rowcount or 0
@@ -192,3 +193,6 @@ class SQLAlchemyQueuePlayerRepository(QueuePlayerRepository):
         
         total_wait = sum(p.wait_time_seconds for p in players)
         return total_wait / len(players)
+
+    async def commit(self) -> None:
+        await self._session.commit()

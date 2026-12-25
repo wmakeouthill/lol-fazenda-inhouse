@@ -9,6 +9,7 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, Header, Query
 
+from app.interfaces.api.v1.dependencies.names import summoner_name_header
 from app.application.services.player_service import PlayerService
 from app.infrastructure.external.riot_api_service import get_riot_api_service
 from app.domain.schemas.player_schema import (
@@ -118,7 +119,7 @@ async def save_player_on_login(
 
 @router.get("/player/current-details")
 async def get_current_player_details(
-    x_summoner_name: Optional[str] = Header(None, alias="X-Summoner-Name"),
+    x_summoner_name: Optional[str] = Depends(summoner_name_header),
     lcu_service: LcuService = Depends(get_lcu_service),
     service: PlayerService = Depends(get_player_service),
 ):

@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from typing import Any, Optional
 
 from app.domain.bots import is_system_bot
+from app.domain.names import normalize_identity, stored_name
 from app.application.services.active_match_payload_builder import (
     build_active_match_payload,
     build_game_started_event_payload,
@@ -86,9 +87,10 @@ class DraftConfirmationService:
         match_id: int,
         summoner_name: str,
         custom_session_id: Optional[str] = None,
+        _internal: bool = False,
     ) -> ConfirmationStatus:
         """
-        Registra confirmacao de um jogador.
+        Registra confirmacao de um jogador. `_internal` é só do servidor, para os bots.
 
         Raises:
             MatchNotFoundError: Partida nao encontrada
@@ -104,11 +106,14 @@ class DraftConfirmationService:
             if not pick_ban_data:
                 raise MatchNotFoundError(match_id)
 
+            jogadores = build_recipients_from_pick_ban_data(pick_ban_data)
+            summoner_name = stored_name(jogadores, summoner_name) or summoner_name
             self._ensure_confirmation_session_owner(
                 pick_ban_data,
                 match_id,
                 summoner_name,
                 custom_session_id,
+                internal=_internal,
             )
 
             if not self._is_draft_ready_for_confirmation(pick_ban_data):
@@ -123,11 +128,10 @@ class DraftConfirmationService:
                     "draft_complete",
                 )
 
-            if "confirmations" not in pick_ban_data:
-                pick_ban_data["confirmations"] = []
-
-            if summoner_name not in pick_ban_data["confirmations"]:
-                pick_ban_data["confirmations"].append(summoner_name)
+            confirmados = list(pick_ban_data.get("confirmations") or [])
+            if stored_name(confirmados, summoner_name) is None:
+                confirmados.append(summoner_name)
+            pick_ban_data["confirmations"] = confirmados
 
             confirmed_count = len(pick_ban_data["confirmations"])
             pick_ban_data["confirmedCount"] = confirmed_count
@@ -151,6 +155,7 @@ class DraftConfirmationService:
         match_id: int,
         summoner_name: str,
         custom_session_id: Optional[str],
+        internal: bool = False,
     ) -> None:
         expected_session_id = find_player_custom_session_id(
             pick_ban_data,
@@ -163,7 +168,8 @@ class DraftConfirmationService:
                 raise SessionNotOwnerError(summoner_name, match_id)
             return
 
-        if not is_system_bot(summoner_name):
+        # bot não tem sessão: só o próprio servidor confirma por ele
+        if not (internal and is_system_bot(summoner_name)):
             raise PlayerNotInMatchError(summoner_name, match_id)
 
     async def get_status(self, match_id: int) -> ConfirmationStatus:
@@ -219,7 +225,7 @@ class DraftConfirmationService:
         for index, bot_name in enumerate(bot_names):
             if index > 0 and delay_seconds > 0:
                 await asyncio.sleep(delay_seconds)
-            await self.confirm(match_id, bot_name)
+            await self.confirm(match_id, bot_name, _internal=True)
 
         return len(bot_names)
 
@@ -233,7 +239,7 @@ class DraftConfirmationService:
             return []
 
         confirmations = {
-            str(player_name).strip().lower()
+            normalize_identity(player_name)
             for player_name in (pick_ban_data.get("confirmations") or [])
             if player_name
         }
@@ -242,7 +248,7 @@ class DraftConfirmationService:
             player_name
             for player_name in recipients
             if is_system_bot(player_name)
-            and player_name.strip().lower() not in confirmations
+            and normalize_identity(player_name) not in confirmations
         ]
 
     async def _transition_to_in_progress(

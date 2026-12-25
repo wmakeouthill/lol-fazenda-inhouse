@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.interfaces.api.v1.dependencies.names import required_summoner_name_header
 from app.application.services.match_service import MatchService
 from app.application.services.match_simulation_service import MatchSimulationService
 from app.application.services.matchmaking_service import MatchmakingService, TeamAssignment
@@ -210,7 +211,7 @@ async def add_bot_to_queue(
 async def simulate_last_match(
     lcu_match_data: dict,
     session: AsyncSession = Depends(get_session),
-    x_summoner_name: str = Header(..., alias="X-Summoner-Name"),
+    x_summoner_name: str = Depends(required_summoner_name_header),
     x_custom_session_id: Optional[str] = Header(None, alias="X-Custom-Session-Id"),
     special_user_service: SpecialUserService = Depends(get_special_user_service),
     match_simulation_service: MatchSimulationService = Depends(get_match_simulation_service),

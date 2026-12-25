@@ -5,7 +5,6 @@ Serviço de gerenciamento da fila de jogadores.
 Equivalente simplificado do QueueManagementService do Java.
 """
 
-import asyncio
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
@@ -14,6 +13,7 @@ from app.domain.entities.player import Player
 from app.domain.entities.queue_player import QueuePlayer
 from app.domain.enums.lane import Lane
 from app.domain.enums.player_state import PlayerState
+from app.domain.names import clean_name, normalize_identity
 from app.domain.exceptions import (
     PlayerAlreadyInQueueError,
     PlayerBusyError,
@@ -30,7 +30,7 @@ from app.domain.schemas.queue_schema import (
     QueueStateResponse,
     QueueStatus,
 )
-from app.infrastructure.cache.concurrency import event_bus
+from app.infrastructure.cache.concurrency import DistributedLock, event_bus
 from app.infrastructure.cache.memory_store import memory_store
 from sqlalchemy.exc import IntegrityError
 
@@ -60,7 +60,6 @@ class QueueService:
         self._player_repo = player_repo
         self._queue_repo = queue_repo
         self._discord_link_repo = discord_link_repo
-        self._lock = asyncio.Lock()
     
     async def join_queue(
         self,
@@ -84,7 +83,9 @@ class QueueService:
             PlayerBusyError: Jogador em partida/draft
             PlayerAlreadyInQueueError: Já está na fila
         """
-        async with self._lock:
+        request.summoner_name = clean_name(request.summoner_name)
+        # uma trava para o processo todo: o serviço é recriado a cada pedido
+        async with DistributedLock("queue").acquire():
             # antes de tocar na sessão do pedido: com as duas abertas, 15 entradas juntas
             # esgotam o pool
             current_match = await self._find_current_match(request.summoner_name)
@@ -130,7 +131,9 @@ class QueueService:
                 request.summoner_name,
                 PlayerState.IN_QUEUE,
             )
-            
+            # grava antes de soltar a trava: o próximo pedido precisa enxergar
+            await self._queue_repo.commit()
+
             return QueuePlayerResponse(
                 summoner_name=saved.summoner_name,
                 primary_lane=saved.primary_lane_enum,
@@ -250,7 +253,8 @@ class QueueService:
         Raises:
             PlayerNotInQueueError: Jogador não está na fila
         """
-        async with self._lock:
+        summoner_name = clean_name(summoner_name)
+        async with DistributedLock("queue").acquire():
             # Verifica se está realmente na fila (apenas ativos)
             if not await self._queue_repo.is_in_queue(summoner_name):
                 # Limpa qualquer registro inativo que possa existir
@@ -283,7 +287,8 @@ class QueueService:
                 summoner_name,
                 PlayerState.IDLE,
             )
-            
+            await self._queue_repo.commit()
+
             return True
     
     async def get_queue_state(self) -> QueueStateResponse:
@@ -354,7 +359,7 @@ class QueueService:
         Returns:
             Número de jogadores removidos
         """
-        async with self._lock:
+        async with DistributedLock("queue").acquire():
             removed = await self._queue_repo.remove_many(summoner_names)
             
             # Atualiza estados
@@ -473,7 +478,7 @@ class QueueService:
         Returns:
             Número de jogadores removidos
         """
-        async with self._lock:
+        async with DistributedLock("queue").acquire():
             players = await self._queue_repo.get_all_in_queue()
             summoner_names = [p.summoner_name for p in players]
             

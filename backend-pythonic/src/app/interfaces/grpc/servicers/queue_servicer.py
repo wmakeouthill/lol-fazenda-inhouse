@@ -2,6 +2,7 @@ import logging
 
 import grpc
 
+from app.domain.names import normalize_identity
 from app.application.services.queue_service import QueueService, publish_queue_update
 from app.domain.enums.lane import Lane
 from app.domain.exceptions import (
@@ -72,7 +73,7 @@ class QueueServicer(queue_pb2_grpc.QueueServiceServicer):
                     (
                         index + 1
                         for index, player in enumerate(state.players)
-                        if player.summoner_name.lower() == summoner_name.lower()
+                        if normalize_identity(player.summoner_name) == normalize_identity(summoner_name)
                     ),
                     0,
                 )

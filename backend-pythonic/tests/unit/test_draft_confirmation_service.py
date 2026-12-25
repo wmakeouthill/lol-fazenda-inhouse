@@ -82,7 +82,7 @@ async def test_confirm_rejects_confirmation_before_draft_is_complete(
     )
 
     with pytest.raises(InvalidMatchStatusError):
-        await service.confirm(55, "Bot1")
+        await service.confirm(55, "Bot1", _internal=True)  # só o servidor confirma por bot
 
 
 @pytest.mark.asyncio

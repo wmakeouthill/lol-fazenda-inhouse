@@ -2,6 +2,7 @@
 
 from typing import Any
 
+from app.domain.names import normalize_identity
 from app.domain.session_identity import same_installation
 
 
@@ -113,10 +114,6 @@ def _extract_custom_session_id(node: dict[str, Any]) -> str:
         return _extract_custom_session_id(metadata)
 
     return ""
-
-
-def normalize_identity(value: Any) -> str:
-    return str(value or "").strip().lower().replace(" ", "")
 
 
 def _normalize_session_id(value: Any) -> str:

@@ -210,12 +210,14 @@ class SQLAlchemyPlayerRepository(PlayerRepository):
         if not summoner_names:
             return 0
         
-        # Normaliza para lowercase
-        lower_names = [name.lower() for name in summoner_names]
-        
+        # os dois lados minusculados pelo banco: o Python trata "İ" de outro jeito
         result = cast(CursorResult[Any], await self._session.execute(
             update(Player)
-            .where(func.lower(Player.summoner_name).in_(lower_names))
+            .where(
+                func.lower(Player.summoner_name).in_(
+                    [func.lower(name) for name in summoner_names]
+                )
+            )
             .values(state=new_state)
         ))
         return result.rowcount or 0

@@ -15,6 +15,8 @@ from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, status
 
+from app.interfaces.api.v1.dependencies.names import required_summoner_name_header, summoner_name_header
+from app.domain.names import normalize_identity
 from app.infrastructure.config.settings import settings
 from app.application.services.active_match_payload_builder import (
     build_active_match_payload,
@@ -55,7 +57,7 @@ logger = logging.getLogger(__name__)
     description="Retorna informações sobre a fila: jogadores, tempo médio, etc.",
 )
 async def get_queue_status(
-    _x_summoner_name: Optional[str] = Header(None, alias="X-Summoner-Name"),
+    _x_summoner_name: Optional[str] = Depends(summoner_name_header),
     x_custom_session_id: Optional[str] = Header(None, alias="X-Custom-Session-Id"),
     service: QueueService = Depends(get_queue_service),
 ) -> QueueStatusResponse:
@@ -116,7 +118,7 @@ async def get_queue_status(
 async def join_queue(
     request: JoinQueueRequest,
     response: Response,
-    x_summoner_name: str = Header(..., alias="X-Summoner-Name"),
+    x_summoner_name: str = Depends(required_summoner_name_header),
     idempotency_key: str = Header(..., alias="Idempotency-Key", max_length=100),
     x_custom_session_id: Optional[str] = Header(None, alias="X-Custom-Session-Id"),
     require_discord: bool = Query(
@@ -135,7 +137,7 @@ async def join_queue(
     - Deve estar conectado ao Discord (se configurado)
     """
     # Validar que o header corresponde ao request
-    if x_summoner_name.lower() != request.summoner_name.lower():
+    if normalize_identity(x_summoner_name) != normalize_identity(request.summoner_name):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Nome do invocador não corresponde ao header",
@@ -196,7 +198,7 @@ async def join_queue(
 
     position = next(
         (idx + 1 for idx, p in enumerate(state.players)
-         if p.summoner_name.lower() == request.summoner_name.lower()),
+         if normalize_identity(p.summoner_name) == normalize_identity(request.summoner_name)),
         None,
     )
 
@@ -228,7 +230,7 @@ async def join_queue(
 )
 async def leave_queue(
     response: Response,
-    x_summoner_name: str = Header(..., alias="X-Summoner-Name"),
+    x_summoner_name: str = Depends(required_summoner_name_header),
     idempotency_key: str = Header(..., alias="Idempotency-Key", max_length=100),
     x_custom_session_id: Optional[str] = Header(None, alias="X-Custom-Session-Id"),
     service: QueueService = Depends(get_queue_service),
@@ -344,7 +346,7 @@ async def add_bot_to_queue(
 )
 async def get_my_active_match(
     summoner_name: Optional[str] = Query(None, alias="summonerName"),
-    x_summoner_name: Optional[str] = Header(None, alias="X-Summoner-Name"),
+    x_summoner_name: Optional[str] = Depends(summoner_name_header),
     x_custom_session_id: Optional[str] = Header(None, alias="X-Custom-Session-Id"),
     match_service: MatchService = Depends(get_match_service),
 ):

@@ -8,12 +8,14 @@ from __future__ import annotations
 
 import asyncio
 import importlib
+import json
 import os
 import pkgutil
 import time
 import uuid
 from datetime import UTC, datetime
 from typing import Any
+from urllib.parse import quote
 
 import asyncpg
 import httpx
@@ -53,6 +55,14 @@ def nomes(quantos: int = 10, base: str = "Jog") -> list[str]:
     return [f"{base}{i}#BR1" for i in range(quantos)]
 
 
+def nome_no_cabecalho(nome: str) -> bytes:
+    """Como o app manda: cru quando cabe em Latin-1, codificado quando não cabe (E123)."""
+    try:
+        return nome.encode("latin-1")
+    except UnicodeEncodeError:
+        return f"utf-8''{quote(nome)}".encode("ascii")
+
+
 class Api:
     """Cliente REST em processo, mais os eventos publicados pelo servidor."""
 
@@ -72,7 +82,7 @@ class Api:
     ) -> httpx.Response:
         cabecalhos = {"Idempotency-Key": chave or uuid.uuid4().hex}
         if nome:
-            cabecalhos["X-Summoner-Name"] = nome.encode("latin-1", "ignore").decode("latin-1")
+            cabecalhos["X-Summoner-Name"] = nome_no_cabecalho(nome)
             cabecalhos["X-Custom-Session-Id"] = sessao or sessao_de(nome)
         return await self.http.request(metodo, url, json=corpo or {}, headers=cabecalhos)
 
@@ -98,6 +108,46 @@ class Api:
     async def aceitar(self, partida: int, nome: str, **extra: Any) -> httpx.Response:
         return await self.pedir(
             "/match/accept", {"matchId": partida, "summonerName": nome}, nome, **extra
+        )
+
+    async def dados_do_draft(self, partida: int) -> dict[str, Any]:
+        linha = await consultar("select pick_ban_data from custom_matches where id = $1", partida)
+        dados = linha[0]["pick_ban_data"]
+        return json.loads(dados) if isinstance(dados, str) else dados
+
+    async def ate_o_draft(self, dez: list[str]) -> int:
+        from app.application.services.draft_service import get_draft_service
+
+        await self.enfileirar(dez)
+        partida = await self.formar()
+        for nome in dez:
+            resposta = await self.aceitar(partida, nome)
+            assert resposta.status_code == 200, f"{nome}: {resposta.text}"
+
+        async def comecou() -> bool:
+            return partida in get_draft_service()._active_timers
+
+        assert await ate(comecou), "o draft não começou"
+        return partida
+
+    async def agir(self, partida: int, nome: str, **extra: Any) -> httpx.Response:
+        dados = await self.dados_do_draft(partida)
+        indice = dados["currentIndex"]
+        return await self.pedir(
+            "/match/draft-action",
+            {"matchId": partida, "playerId": nome, "championId": indice + 1,
+             "action": dados["actions"][indice]["type"], "actionIndex": indice},
+            nome, **extra,
+        )
+
+    async def jogar(self, partida: int, ate_o_indice: int = 20) -> None:
+        while (dados := await self.dados_do_draft(partida))["currentIndex"] < ate_o_indice:
+            resposta = await self.agir(partida, dados["currentPlayer"])
+            assert resposta.status_code == 200, f"{dados['currentPlayer']}: {resposta.text}"
+
+    async def confirmar(self, partida: int, nome: str, **extra: Any) -> httpx.Response:
+        return await self.pedir(
+            f"/match/{partida}/confirm-final-draft", {"playerId": nome}, nome, **extra
         )
 
 

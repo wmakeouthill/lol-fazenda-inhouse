@@ -329,7 +329,7 @@ class DraftService:
         """
         Valida que custom_session_id pertence ao jogador na partida.
 
-        Bots bypassam a validacao (nao possuem sessao Electron).
+        Bot não tem sessão: por ele só o servidor age, sem passar por aqui.
         Para jogadores reais, exige que o session_id bata com o valor
         armazenado em match.pick_ban_data / participants_data.
 
@@ -337,9 +337,6 @@ class DraftService:
             MatchNotFoundError: partida nao encontrada
             PlayerNotInMatchError: session_id ausente ou invalido
         """
-        if is_system_bot(summoner_name):
-            return
-
         from app.infrastructure.repositories.match_repository_impl import (
             SQLAlchemyMatchRepository,
         )
@@ -640,8 +637,11 @@ class DraftService:
                 player_action = None
                 
                 for action in actions:
-                    if action.get("byPlayer") == summoner_name and action.get("type") == "pick":
+                    if action.get("type") == "pick" and normalize_identity(
+                        action.get("byPlayer")
+                    ) == normalize_identity(summoner_name):
                         player_action = action
+                        summoner_name = action["byPlayer"]  # como está gravado
                         break
                 
                 if not player_action:
