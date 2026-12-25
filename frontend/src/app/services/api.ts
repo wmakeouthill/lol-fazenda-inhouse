@@ -637,13 +637,13 @@ export class ApiService {
   // Electron-only: obter Player diretamente do LCU sem backend
   private getLCUOnlyPlayerData(): Observable<Player> {
     if (!(this.isElectron() && (globalThis.window as any).electronAPI?.lcu?.getCurrentSummoner)) {
-      return throwError(() => new Error('LCU local não disponível'));
+      return throwError(() => new Error('League of Legends fechado'));
     }
 
     return new Observable<Player>(observer => {
       (globalThis.window as any).electronAPI.lcu.getCurrentSummoner()
         .then((lcuData: any) => {
-          if (!lcuData) throw new Error('Dados do LCU não disponíveis');
+          if (!lcuData) throw new Error('Dados do League of Legends não disponíveis');
 
           const displayName = (lcuData.gameName && lcuData.tagLine)
             ? `${lcuData.gameName}#${lcuData.tagLine}`
@@ -689,7 +689,7 @@ export class ApiService {
       return this.getCurrentSummonerFromLCU().pipe(
         map((lcuData: any) => {
           if (!lcuData) {
-            throw new Error('Dados do LCU não disponíveis');
+            throw new Error('Dados do League of Legends não disponíveis');
           }
 
           console.log('✅ [ApiService] Dados LCU obtidos:', lcuData);
@@ -734,7 +734,7 @@ export class ApiService {
             }))
           );
         } else {
-          throw new Error('Dados do LCU incompletos');
+          throw new Error('Dados do League of Legends incompletos');
         }
       }),
       retry(1), // Tentar novamente uma vez se falhar
@@ -1684,7 +1684,7 @@ export class ApiService {
             return new Observable<Player>(observer => {
               (globalThis.window as any).electronAPI.lcu.getCurrentSummoner()
                 .then((lcuData: any) => {
-                  if (!lcuData) throw new Error('Dados do LCU não disponíveis');
+                  if (!lcuData) throw new Error('Dados do League of Legends não disponíveis');
 
                   const displayName = (lcuData.gameName && lcuData.tagLine)
                     ? `${lcuData.gameName}#${lcuData.tagLine}`
@@ -1742,7 +1742,7 @@ export class ApiService {
           };
           return player;
         } else {
-          throw new Error(response.error || 'LCU não conectado ou dados não disponíveis');
+          throw new Error(response.error || 'League of Legends fechado ou dados não disponíveis');
         }
       }),
       catchError(error => {

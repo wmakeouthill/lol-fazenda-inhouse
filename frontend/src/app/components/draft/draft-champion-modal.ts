@@ -1,4 +1,5 @@
 import { Component, Input, Output, EventEmitter, OnInit, OnChanges, SimpleChanges } from '@angular/core';
+import { ModalKeysDirective } from '../../utils/modal-keys';
 import { CommonModule } from '@angular/common';
 import { ChampionService, ChampionData } from '../../services/champion.service';
 import { DataDragonService } from '../../services/data-dragon.service';
@@ -34,7 +35,7 @@ const searchKey = (text: string | undefined) => (text ?? '').toLowerCase().repla
 @Component({
   selector: 'app-draft-champion-modal',
   standalone: true,
-  imports: [CommonModule],
+  imports: [CommonModule, ModalKeysDirective],
   templateUrl: './draft-champion-modal.html',
   styleUrl: './draft-champion-modal.scss'
   // ✅ CORREÇÃO: OnPush REMOVIDO - o componente acessa globalThis.window.appComponent.draftTimer

@@ -1,4 +1,5 @@
 import { Component, Input, Output, EventEmitter, OnInit, OnChanges, SimpleChanges, OnDestroy } from '@angular/core';
+import { ModalKeysDirective } from '../../utils/modal-keys';
 import { CommonModule } from '@angular/common';
 import { Lane, QueuePreferences } from '../../interfaces';
 import { DiscordIntegrationService } from '../../services/discord-integration.service';
@@ -7,7 +8,7 @@ import { CurrentSummonerService } from '../../services/current-summoner.service'
 @Component({
   selector: 'app-lane-selector',
   standalone: true,
-  imports: [CommonModule],
+  imports: [CommonModule, ModalKeysDirective],
   templateUrl: './lane-selector.html',
   styleUrl: './lane-selector.scss'
 })

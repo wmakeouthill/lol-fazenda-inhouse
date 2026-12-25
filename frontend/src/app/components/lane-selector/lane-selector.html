@@ -1,4 +1,4 @@
-<div class="lane-selector-overlay" *ngIf="isVisible" (click)="onClose()">
+<div class="lane-selector-overlay" *ngIf="isVisible" (click)="onClose()" appModal (appEscape)="onClose()">
   <div class="lane-selector-modal" (click)="$event.stopPropagation()">
     <div class="modal-header">
       <h3>⚡ SELECIONAR POSIÇÕES</h3>

@@ -335,7 +335,8 @@ $dark-panel: #1a1a2e;
 // ========== GRID DE CAMPEÕES ==========
 .modal-champions-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(80px, 1fr));
+  // Largo o bastante para "Cassiopeia" e "Blitzcrank" inteiros.
+  grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
   gap: 12px;
   max-height: 400px;
   overflow-y: auto;
@@ -347,7 +348,8 @@ $dark-panel: #1a1a2e;
   flex-direction: column;
   align-items: center;
   gap: 6px;
-  padding: 8px;
+  padding: 8px 4px;
+  overflow-wrap: anywhere;
   background: rgba(0, 0, 0, 0.4);
   border: 2px solid rgba(255, 255, 255, 0.1);
   border-radius: 4px;
@@ -610,7 +612,6 @@ $dark-panel: #1a1a2e;
   }
 
   .modal-champions-grid {
-    grid-template-columns: repeat(auto-fill, minmax(70px, 1fr));
     gap: 8px;
   }
 

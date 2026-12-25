@@ -345,7 +345,7 @@ export class DashboardComponent implements OnInit, OnDestroy, OnChanges {
     console.log('🚫 [DASHBOARD] LCU loading temporariamente desabilitado para evitar loop');
     this.recentMatches = [];
     this.isLoadingMatches = false;
-    this.matchHistoryError = 'Carregamento do LCU desabilitado temporariamente.';
+    this.matchHistoryError = 'Carregamento do League of Legends desabilitado temporariamente.';
     return;
   }
 
@@ -354,7 +354,7 @@ export class DashboardComponent implements OnInit, OnDestroy, OnChanges {
     console.log('� [DASHBOARD] LCU Original loading temporariamente desabilitado para evitar loop');
     this.recentMatches = [];
     this.isLoadingMatches = false;
-    this.matchHistoryError = 'Carregamento alternativo do LCU desabilitado temporariamente.';
+    this.matchHistoryError = 'Carregamento alternativo do League of Legends desabilitado temporariamente.';
     return;
   }
 
@@ -378,7 +378,7 @@ export class DashboardComponent implements OnInit, OnDestroy, OnChanges {
           }
 
           // Set a more user-friendly error message instead of technical details
-          this.matchHistoryError = 'Histórico indisponível - dados do LCU serão usados quando possível';
+          this.matchHistoryError = 'Histórico indisponível - dados do League of Legends serão usados quando possível';
           this.generateMockData(); // Fallback para dados mock
           this.isLoadingMatches = false;
         }

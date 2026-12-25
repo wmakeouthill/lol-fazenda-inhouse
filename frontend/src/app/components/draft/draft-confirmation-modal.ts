@@ -1,4 +1,5 @@
 import { fullName, sameName } from '../../utils/names';
+import { ModalKeysDirective } from '../../utils/modal-keys';
 import { BotService } from '../../services/bot.service';
 import { computed, Component, OnInit, OnDestroy, ChangeDetectionStrategy, ChangeDetectorRef, input, output, signal, effect, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
@@ -77,7 +78,7 @@ interface TeamSlot {
 @Component({
   selector: 'app-draft-confirmation-modal',
   standalone: true,
-  imports: [CommonModule],
+  imports: [CommonModule, ModalKeysDirective],
   templateUrl: './draft-confirmation-modal.html',
   styleUrl: './draft-confirmation-modal.scss',
   changeDetection: ChangeDetectionStrategy.OnPush
@@ -953,13 +954,13 @@ export class DraftConfirmationModalComponent implements OnInit, OnDestroy {
 
   getLaneDisplayName(lane: string): string {
     const laneNames: { [key: string]: string } = {
-      'top': '🛡️ Top',
-      'jungle': '🌲 Jungle',
-      'mid': '⚡ Mid',
-      'bot': '🏹 ADC',    // ✅ CORREÇÃO: 'bot' mapeia para 'ADC'
-      'adc': '🏹 ADC',    // ✅ MANTIDO: Para compatibilidade
-      'support': '💎 Support',
-      'unknown': '❓ Unknown'
+      'top': '🛡️ Topo',
+      'jungle': '🌲 Selva',
+      'mid': '⚡ Meio',
+      'bot': '🏹 Atirador',    // ✅ CORREÇÃO: 'bot' mapeia para 'ADC'
+      'adc': '🏹 Atirador',    // ✅ MANTIDO: Para compatibilidade
+      'support': '💎 Suporte',
+      'unknown': '❓ Sem rota'
     };
     return laneNames[lane] || laneNames['unknown'];
   }
@@ -1215,7 +1216,7 @@ export class DraftConfirmationModalComponent implements OnInit, OnDestroy {
         console.error('❌ [EDITAR MEU PICK] Pick NÃO encontrado para:', playerIdentifier);
         console.error('❌ [EDITAR MEU PICK] Verifique os logs acima para ver todas as phases');
         logConfirmationModal('❌ [startEditingCurrentPlayer] Pick não encontrado');
-        alert('❌ Não foi possível encontrar seu pick no draft. Verifique se você participou deste draft.');
+        this.confirmationMessage.set('Não achei a sua escolha neste draft.');
         return;
       }
 
@@ -1236,7 +1237,7 @@ export class DraftConfirmationModalComponent implements OnInit, OnDestroy {
     } catch (error) {
       console.error('❌ [EDITAR MEU PICK] Erro ao buscar dados do LCU:', error);
       logConfirmationModal('❌ [startEditingCurrentPlayer] Erro:', error);
-      alert('❌ Erro ao buscar seus dados do League of Legends. Verifique se o cliente está aberto.');
+      this.confirmationMessage.set('Não foi possível abrir a edição. Tente de novo.');
     }
   }
 

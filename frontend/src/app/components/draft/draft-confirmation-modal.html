@@ -2,7 +2,8 @@
   class="final-confirmation-overlay"
   *ngIf="isVisible()"
   (click)="closeModal()"
-  (keydown.escape)="closeModal()"
+  appModal
+  (appEscape)="closeModal()"
 >
   <div
     class="final-confirmation-modal"
@@ -17,7 +18,7 @@
         <div class="header-text">
           <h2>Confirmar Seleção Final</h2>
           <p>
-            - Verifique se todos os picks e bans estão corretos antes de
+            Verifique se todos os picks e bans estão corretos antes de
             continuar
           </p>
         </div>
@@ -198,7 +199,7 @@
       <p
         class="confirmation-message"
         *ngIf="confirmationMessage()"
-        [class.error]="confirmationMessage().includes('Erro')"
+        [class.error]="!isConfirming() && !isMeConfirmed()"
       >
         {{ confirmationMessage() }}
       </p>

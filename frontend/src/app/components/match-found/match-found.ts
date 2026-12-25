@@ -1,4 +1,5 @@
 import { fullName, sameName } from '../../utils/names';
+import { ModalKeysDirective } from '../../utils/modal-keys';
 import { countdown } from '../../utils/countdown';
 import { Component, OnInit, OnDestroy, computed, effect, inject, input, output, ChangeDetectionStrategy, signal, untracked, ChangeDetectorRef } from '@angular/core';
 import { CommonModule } from '@angular/common';
@@ -25,7 +26,7 @@ function logMatchFound(...args: any[]) {
 @Component({
   selector: 'app-match-found',
   standalone: true,
-  imports: [CommonModule],
+  imports: [CommonModule, ModalKeysDirective],
   templateUrl: './match-found.html',
   styleUrl: './match-found.scss',
   // ✅ ATIVADO: OnPush com Signals para melhor performance

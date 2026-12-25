@@ -87,7 +87,8 @@ $dark-panel: #1a1a2e;
   }
 
   h1 {
-    font-size: 2.0rem; // ✅ AUMENTADO para melhor legibilidade
+    font-size: clamp(1rem, 2.2vw, 2rem);
+    white-space: nowrap;
     font-weight: 700;
     font-family: $pixel-font;
     color: $lol-gold;
@@ -191,6 +192,7 @@ $dark-panel: #1a1a2e;
       padding: var(--spacing-xs) var(--spacing-md);
       border-radius: var(--radius-lg);
       font-size: 0.45rem; // ✅ AUMENTADO para melhor legibilidade
+      white-space: nowrap;
       font-weight: 500;
       transition: var(--transition-fast);
       border: 2px solid transparent;
@@ -939,10 +941,11 @@ $dark-panel: #1a1a2e;
 .notifications-container {
   // Force proper positioning
   position: fixed !important;
-  bottom: 20px !important;
+  // No alto: embaixo o aviso cobria "Sair da Fila" e os botões das janelas.
+  top: 12px !important;
   right: 20px !important;
   left: auto !important;
-  top: auto !important;
+  bottom: auto !important;
   z-index: 9999 !important;
 }
 
@@ -1622,5 +1625,29 @@ $dark-panel: #1a1a2e;
     display: flex;
     justify-content: center;
     margin-top: var(--spacing-lg);
+  }
+}
+
+// Janela baixa ou estreita: cabeçalho e menu não podem tomar um terço da tela.
+@media (max-width: 1100px), (max-height: 800px) {
+  .app-header {
+    padding: var(--spacing-sm) var(--spacing-md);
+
+    .status-indicators {
+      gap: var(--spacing-xs);
+
+      .status {
+        padding: var(--spacing-xs) var(--spacing-sm);
+      }
+    }
+  }
+
+  .nav-buttons {
+    padding: var(--spacing-xs) var(--spacing-md);
+
+    button {
+      padding: var(--spacing-sm) var(--spacing-md);
+      white-space: nowrap;
+    }
   }
 }

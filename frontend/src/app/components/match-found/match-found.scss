@@ -170,11 +170,12 @@ $dark-panel: #1a1a2e;
   gap: 0.8rem;
   position: relative;
   z-index: 1;
-  flex-grow: 0; // ✅ NÃO crescer demais
-  flex-shrink: 0;
-  overflow-y: visible; // ✅ Permitir overflow visível
+  // Só os times encolhem (e rolam) quando falta altura: os botões ficam sempre à vista.
+  flex: 0 1 auto;
+  min-height: 0;
+  align-items: flex-start;
+  overflow-y: auto;
   overflow-x: hidden;
-  max-height: 50vh; // ✅ Altura máxima para não cortar botões
 
   // Custom scrollbar retro
   &::-webkit-scrollbar {
@@ -455,6 +456,7 @@ $dark-panel: #1a1a2e;
 // ✅ PLAYER LANES: Display de lanes atribuídas
 .player-lanes {
   display: flex;
+  flex-wrap: wrap;
   gap: 0.2rem;
   align-items: center;
   font-size: $player-card-font-size; // ✅ MENOR para caber no card
@@ -476,6 +478,7 @@ $dark-panel: #1a1a2e;
   }
 
   .preferences-lane {
+    white-space: normal;
     color: rgba(255, 255, 255, 0.6);
     font-size: $player-card-font-size; // ✅ MENOR para caber no card
   }
@@ -632,7 +635,6 @@ $dark-panel: #1a1a2e;
     transition: all 0.2s ease;
     position: relative;
     letter-spacing: 1px;
-    text-shadow: 2px 2px 0 rgba(0, 0, 0, 0.8);
     image-rendering: pixelated;
 
     .btn-icon {
@@ -941,20 +943,6 @@ $dark-panel: #1a1a2e;
     font-size: 0.8rem;
   }
 
-  .teams-container {
-    flex-direction: column;
-  }
-
-  .action-buttons {
-    flex-direction: column;
-    gap: 0.5rem;
-
-    button {
-      width: 100%;
-      justify-content: center;
-    }
-  }
-
   .player-card .player-info .player-main-info .player-name {
     font-size: 0.45rem;
   }
@@ -962,5 +950,39 @@ $dark-panel: #1a1a2e;
   .lane-badge,
   .player-mmr {
     font-size: 0.4rem;
+  }
+}
+
+// Os dois times lado a lado até onde um card ainda cabe.
+@media (max-width: 600px) {
+  .teams-container {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}
+
+// Janela baixa (o padrão do app é 1280x720) ou estreita: os dez jogadores sem rolagem.
+@media (max-height: 800px), (max-width: 900px) {
+  .match-found-modal {
+    max-height: 98vh;
+    padding: 0.5rem 0.8rem;
+  }
+
+  .team-section .players-list {
+    gap: 0.25rem;
+  }
+
+  .team-section .player-card {
+    min-height: 0;
+    padding: 0.15rem 0.4rem;
+  }
+
+  .countdown-timer {
+    margin-bottom: 0;
+
+    .timer-circle {
+      width: 52px;
+      height: 52px;
+    }
   }
 }

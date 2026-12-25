@@ -2790,7 +2790,7 @@ export class App implements OnInit, OnDestroy {
         console.log('✅ [App] Resultado sair da fila via Electron:', result);
 
         if (!result || result.success === false) {
-          const errorMessage = result?.error || 'Falha ao sair da fila (gRPC)';
+          const errorMessage = result?.error || 'Falha ao sair da fila';
           console.error('❌ [App] Erro ao sair da fila via Electron:', errorMessage);
           this.addNotification('error', 'Erro', errorMessage);
           return;
@@ -3107,7 +3107,7 @@ export class App implements OnInit, OnDestroy {
         console.error('❌ [App] Erro ao carregar do LCU:', error);
         // ❌ REMOVIDO: localStorage causa race condition com Redis locks
         // NÃO fazer fallback - usuário DEVE ter LCU conectado para usar o app
-        this.addNotification('error', 'LCU Desconectado', 'Conecte-se ao League of Legends para usar o app');
+        this.addNotification('error', 'League of Legends fechado', 'Conecte-se ao League of Legends para usar o app');
       }
     });
   }
@@ -3717,7 +3717,7 @@ export class App implements OnInit, OnDestroy {
       const lastMatch = matchHistory?.matches?.[0];
 
       if (!lastMatch) {
-        this.addNotification('error', 'Erro na Simulação', 'Nenhuma partida encontrada no histórico do LCU');
+        this.addNotification('error', 'Erro na Simulação', 'Nenhuma partida encontrada no histórico do LoL');
         return;
       }
 
@@ -3975,7 +3975,7 @@ export class App implements OnInit, OnDestroy {
       const response: any = await firstValueFrom(this.apiService.getLCUMatchHistoryAll(0, 50, false));
 
       if (!response?.success || !response?.matches || response.matches.length === 0) {
-        this.addNotification('error', 'Sem Partidas', 'Nenhuma partida encontrada no histórico do LCU. Certifique-se de que o League of Legends está aberto.');
+        this.addNotification('error', 'Sem Partidas', 'Nenhuma partida encontrada no histórico do LoL. Certifique-se de que o League of Legends está aberto.');
         console.error('❌ [App] Nenhuma partida encontrada:', response);
         return;
       }

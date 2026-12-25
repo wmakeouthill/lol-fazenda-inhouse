@@ -99,7 +99,7 @@
 
           <!-- LCU Match -->
           <div class="match-column lcu-match">
-            <h3>🎮 Partida do LCU</h3>
+            <h3>🎮 Partida do LoL</h3>
             <div class="match-info">
               <p><strong>Game ID:</strong> {{ comparisonData.lcuMatch.gameId }}</p>
               <p><strong>Data:</strong> {{ formatDate(comparisonData.lcuMatch.gameCreation) }}</p>
@@ -155,7 +155,7 @@
       <!-- Leadership Notice -->
       <div class="leadership-notice" *ngIf="isLeader">
         <div class="leader-badge">👑 LÍDER DA PARTIDA</div>
-        <p>Como líder desta partida, você pode confirmar se esta é a partida correta do LCU.</p>
+        <p>Como líder desta partida, você pode confirmar se esta é a partida correta do LoL.</p>
       </div>
       <div class="non-leader-notice" *ngIf="!isLeader">
         <div class="waiting-badge">⏳ AGUARDANDO CONFIRMAÇÃO</div>

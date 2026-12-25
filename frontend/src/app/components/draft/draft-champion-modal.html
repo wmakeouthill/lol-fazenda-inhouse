@@ -2,7 +2,8 @@
   class="champion-modal-overlay"
   *ngIf="isVisible && session && (isEditingMode || (session.phase !== 'completed' && session.currentAction < session.phases.length))"
   (click)="closeModal()"
-  (keydown.escape)="closeModal()"
+  appModal
+  (appEscape)="closeModal()"
 >
   <div
     class="champion-modal"
@@ -55,35 +56,35 @@
               [class.active]="selectedRole === 'top'"
               (click)="selectRoleInModal('top')"
             >
-              🛡️ Top ({{ championsByRole.top.length || 0 }})
+              🛡️ Topo ({{ championsByRole.top.length || 0 }})
             </button>
             <button
               class="role-btn"
               [class.active]="selectedRole === 'jungle'"
               (click)="selectRoleInModal('jungle')"
             >
-              🌲 Jungle ({{ championsByRole.jungle.length || 0 }})
+              🌲 Selva ({{ championsByRole.jungle.length || 0 }})
             </button>
             <button
               class="role-btn"
               [class.active]="selectedRole === 'mid'"
               (click)="selectRoleInModal('mid')"
             >
-              ⚡ Mid ({{ championsByRole.mid.length || 0 }})
+              ⚡ Meio ({{ championsByRole.mid.length || 0 }})
             </button>
             <button
               class="role-btn"
               [class.active]="selectedRole === 'adc'"
               (click)="selectRoleInModal('adc')"
             >
-              🏹 ADC ({{ championsByRole.adc.length || 0 }})
+              🏹 Atirador ({{ championsByRole.adc.length || 0 }})
             </button>
             <button
               class="role-btn"
               [class.active]="selectedRole === 'support'"
               (click)="selectRoleInModal('support')"
             >
-              💎 Support ({{ championsByRole.support.length || 0 }})
+              💎 Suporte ({{ championsByRole.support.length || 0 }})
             </button>
           </div>
         </div>

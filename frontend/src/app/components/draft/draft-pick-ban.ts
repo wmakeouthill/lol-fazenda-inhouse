@@ -1062,13 +1062,13 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
 
   getLaneDisplayName(lane: string): string {
     const laneNames: { [key: string]: string } = {
-      'top': '🛡️ Top',
-      'jungle': '🌲 Jungle',
-      'mid': '⚡ Mid',
-      'adc': '🏹 ADC',
-      'bot': '🏹 ADC',  // ✅ CORREÇÃO: Backend envia 'bot', mapear para ADC
-      'support': '💎 Support',
-      'unknown': '❓ Unknown'
+      'top': '🛡️ Topo',
+      'jungle': '🌲 Selva',
+      'mid': '⚡ Meio',
+      'adc': '🏹 Atirador',
+      'bot': '🏹 Atirador',  // ✅ CORREÇÃO: Backend envia 'bot', mapear para ADC
+      'support': '💎 Suporte',
+      'unknown': '❓ Sem rota'
     };
     return laneNames[lane] || laneNames['unknown'];
   }
