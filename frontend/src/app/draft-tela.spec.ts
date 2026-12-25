@@ -113,12 +113,12 @@ describe('Draft na tela', () => {
       .toEqual(['Topo', 'Selva', 'Meio', 'Atirador', 'Atirador', 'Suporte', 'Autofill']);
   });
 
-  it('E146: a partida em andamento não oferece Espectadores enquanto não há rota', () => {
+  it('E146 e P19b: com a rota no servidor, a partida em andamento oferece Espectadores', () => {
     const fixture = TestBed.createComponent(GameInProgressComponent);
     fixture.componentRef.setInput('gameData', { matchId: 7, team1: [], team2: [] });
     fixture.detectChanges();
     expect(fixture.nativeElement.textContent).toContain('Cancelar Partida');
-    expect(fixture.nativeElement.textContent).not.toContain('Espectadores');
+    expect(fixture.nativeElement.textContent).toContain('Espectadores');
     fixture.destroy();
   });
 });

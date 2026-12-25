@@ -13,6 +13,7 @@ espera a outra. `reconcile_match_channels` acerta o que o bot perdeu (E184, E193
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from typing import Awaitable, Callable, Optional, cast
 
@@ -26,6 +27,7 @@ from app.infrastructure.external.discord_setup import load_discord_setup
 from app.infrastructure.repositories import (
     SQLAlchemyDiscordLolLinkRepository,
     SQLAlchemyMatchRepository,
+    SQLAlchemySettingRepository,
 )
 from app.interfaces.discord import runtime
 
@@ -35,6 +37,8 @@ _BRIDGES_REGISTERED = False
 _SLOW_SECONDS = 30  # o bot sozinho leva até 30 s para ligar
 _chains: dict[int, asyncio.Task] = {}  # o último trabalho na fila de cada partida
 _moving: dict[int, asyncio.Task] = {}  # quem está levando gente para os canais da partida
+_locks: dict[int, asyncio.Lock] = {}  # mutar e limpar os canais de uma partida não se cruzam
+_MUTE_SECONDS = 10
 
 _Work = Callable[[int], Awaitable[None]]
 
@@ -153,6 +157,78 @@ async def _guild_and_bot(match_id: int):
 
 
 # ---------------------------------------------------------------------------
+# Espectadores (docs/specs/mutar-espectadores.md)
+# ---------------------------------------------------------------------------
+
+def _lock(match_id: int) -> asyncio.Lock:
+    return _locks.setdefault(match_id, asyncio.Lock())
+
+
+def _players_key(match_id: int) -> str:
+    return f"discord_match_players_{match_id}"
+
+
+async def _remember_players(match_id: int, discord_ids: list[str]) -> None:
+    """Os Discords dos 10 na criação dos canais: trocar o vínculo não vira espectador."""
+    async with AsyncSessionLocal() as session:
+        settings_repo = SQLAlchemySettingRepository(session)
+        saved = json.loads(await settings_repo.get_value(_players_key(match_id)) or "[]")
+        await settings_repo.set_value(
+            _players_key(match_id), json.dumps(sorted({*saved, *discord_ids}))
+        )
+        await session.commit()
+
+
+async def _running_match(match_id: int):
+    """A partida (só em andamento) e os Discords dos 10 dela."""
+    async with AsyncSessionLocal() as session:
+        match = await SQLAlchemyMatchRepository(session).get_by_id(match_id)
+        if not match or match.match_status not in (MatchStatus.DRAFT, MatchStatus.IN_PROGRESS):
+            raise DiscordError("A partida não está em andamento.")
+        saved = await SQLAlchemySettingRepository(session).get_value(_players_key(match_id))
+        blue, red, _ = await team_discord_ids(SQLAlchemyDiscordLolLinkRepository(session), match)
+    return match, {*json.loads(saved or "[]"), *blue, *red}
+
+
+async def list_spectators(match_id: int) -> list[dict]:
+    guild_id = await _resolve_guild_id()
+    service = runtime.current()
+    if not guild_id or not service.is_connected:
+        raise DiscordError(BOT_NOT_CONNECTED)
+    _, players = await _running_match(match_id)
+    return service.spectators(guild_id, match_id, players)
+
+
+async def set_spectator_mute(match_id: int, discord_id: str, muted: bool, actor: str) -> None:
+    """Na trava da partida e com prazo: o que venceu não é executado depois."""
+    guild_id = await _resolve_guild_id()
+    service = runtime.current()
+    if not guild_id or not service.is_connected:
+        raise DiscordError(BOT_NOT_CONNECTED)
+    try:
+        async with asyncio.timeout(_MUTE_SECONDS):
+            async with _lock(match_id):
+                match, players = await _running_match(match_id)
+                await service.set_spectator_mute(guild_id, match_id, discord_id, muted, players)
+    except TimeoutError as exc:
+        raise DiscordError(
+            "O Discord demorou a responder. Atualize a lista e tente de novo."
+        ) from exc
+    names = [*match.team1_players, *match.team2_players]
+    payload = {
+        "matchId": match_id,
+        "discordId": discord_id,
+        "team1": list(match.team1_players),
+        "team2": list(match.team2_players),
+        "recipients": sorted({*names, actor}),
+    }
+    if muted:
+        await event_bus.publish("discord.spectator_muted", {**payload, "mutedBy": actor})
+    else:
+        await event_bus.publish("discord.spectator_unmuted", {**payload, "unmutedBy": actor})
+
+
+# ---------------------------------------------------------------------------
 # Trabalhos de uma partida
 # ---------------------------------------------------------------------------
 
@@ -172,6 +248,7 @@ async def _open_match_channels(match_id: int) -> None:
             SQLAlchemyDiscordLolLinkRepository(session), match
         )
 
+    await _remember_players(match_id, blue_ids + red_ids)
     await service.create_match_channels(guild_id, match_id)
     if await _is_over(match_id):  # acabou enquanto criava
         await service.cleanup_match_channels(guild_id, match_id)
@@ -203,7 +280,11 @@ async def _close_match_channels(match_id: int) -> None:
     if not bot:
         return
     guild_id, service = bot
-    moved = await service.cleanup_match_channels(guild_id, match_id)
+    async with _lock(match_id):
+        moved = await service.cleanup_match_channels(guild_id, match_id)
+    async with AsyncSessionLocal() as session:
+        await SQLAlchemySettingRepository(session).delete_by_key(_players_key(match_id))
+        await session.commit()
     logger.info("[DiscordBridge] Cleanup match=%s: %s membros movidos", match_id, moved)
 
 
@@ -235,6 +316,7 @@ async def move_to_match_channels(guild_id: str, match, link_repo) -> tuple[dict[
     if not service.is_connected:
         raise DiscordError(BOT_NOT_CONNECTED)
     blue_ids, red_ids, missing = await team_discord_ids(link_repo, match)
+    await _remember_players(match.id, blue_ids + red_ids)
     await service.create_match_channels(guild_id, match.id)
     results = await service.move_match_players_to_channels(guild_id, match.id, blue_ids, red_ids)
     if not any(results.values()):

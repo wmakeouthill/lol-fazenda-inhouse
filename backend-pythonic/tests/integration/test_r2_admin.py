@@ -67,6 +67,10 @@ DO_JOGADOR = {
     "GET /api/stats", "GET /api/stats/participants-leaderboard",
     "GET /api/leaderboard", "GET /api/history", "GET /api/history/recent",
     "GET /api/history/player/{summoner_name}",
+    # P19b: um dos 10 da partida ou special_users, conferido dentro da rota (test_r2_espectadores)
+    "GET /api/discord/match/{match_id}/spectators",
+    "POST /api/discord/match/{match_id}/spectator/{discord_id}/mute",
+    "POST /api/discord/match/{match_id}/spectator/{discord_id}/unmute",
     "POST /api/logs",
     "GET /api/sync/status", "GET /api/sync/check", "POST /api/sync/critical-event/ack",
 }

@@ -11,13 +11,15 @@ from typing import Any, Optional, cast
 
 from fastapi import APIRouter, Depends, Header, HTTPException, status
 
-from app.interfaces.admin_access import AccessDenied, session_player
+from app.interfaces.admin_access import AccessDenied, require_special_user, session_player
+from app.domain.names import normalize_identity
 from app.interfaces.api.v1.dependencies.names import summoner_name_header
 from app.interfaces.api.v1.dependencies.admin import open_to_player, require_admin
 from app.domain.entities.discord_config import DiscordConfig as DiscordConfigEntity
 from app.domain.entities.discord_lol_link import DiscordLolLink
 from app.application.services.discord_link_service import save_link
 from app.domain.exceptions import DiscordError, DiscordLinkRefused
+from app.infrastructure.external.discord_service import BOT_NOT_CONNECTED
 from app.infrastructure.config.settings import settings
 from app.infrastructure.external import (
     DiscordService,
@@ -25,7 +27,11 @@ from app.infrastructure.external import (
 )
 from app.infrastructure.external.discord_setup import load_discord_setup
 from app.interfaces.discord import runtime
-from app.interfaces.discord.event_bridge import move_to_match_channels
+from app.interfaces.discord.event_bridge import (
+    list_spectators,
+    move_to_match_channels,
+    set_spectator_mute,
+)
 from app.interfaces.api.v1.dependencies.services import (
     get_discord_config_repository,
     get_discord_link_repository,
@@ -611,3 +617,88 @@ async def get_online_discord_users(
         }
         for user in users
     ]
+
+
+# ----------------------------------------------------------------------------
+# Espectadores da partida (docs/specs/mutar-espectadores.md)
+# ----------------------------------------------------------------------------
+
+async def _match_actor(
+    match_id: int,
+    match_service: MatchService,
+    session_id: Optional[str],
+    claimed_name: Optional[str],
+) -> str:
+    """Um dos 10 da partida ou quem está em special_users, pelo jogador da sessão."""
+    try:
+        player = session_player(session_id, claimed_name)
+        match = await match_service.get_by_id(match_id)  # 404 se não existe
+        ten = {normalize_identity(n) for n in [*match.team1_players, *match.team2_players]}
+        if normalize_identity(player) not in ten:
+            await require_special_user(session_id, claimed_name)
+    except AccessDenied as denied:
+        raise HTTPException(status_code=denied.status, detail=denied.message) from denied
+    return player
+
+
+def _spectator_error(error: DiscordError) -> HTTPException:
+    """503 quando vale tentar de novo mais tarde; 409 quando o pedido não cabe."""
+    message = str(error)
+    later = message == BOT_NOT_CONNECTED or "demorou" in message
+    return HTTPException(status_code=503 if later else 409, detail=message)
+
+
+@router.get("/match/{match_id}/spectators")
+@open_to_player
+async def get_match_spectators(
+    match_id: int,
+    session_id: Optional[str] = Header(None, alias="X-Custom-Session-Id"),
+    claimed_name: Optional[str] = Depends(summoner_name_header),
+    match_service: MatchService = Depends(get_match_service),
+):
+    await _match_actor(match_id, match_service, session_id, claimed_name)
+    try:
+        spectators = await list_spectators(match_id)
+    except DiscordError as error:
+        raise _spectator_error(error) from error
+    return {"success": True, "spectators": spectators, "count": len(spectators)}
+
+
+async def _change_mute(
+    match_id: int,
+    discord_id: str,
+    muted: bool,
+    match_service: MatchService,
+    session_id: Optional[str],
+    claimed_name: Optional[str],
+) -> dict:
+    actor = await _match_actor(match_id, match_service, session_id, claimed_name)
+    try:
+        await set_spectator_mute(match_id, discord_id, muted, actor)
+    except DiscordError as error:
+        raise _spectator_error(error) from error
+    return {"success": True, "message": "Espectador mutado" if muted else "Espectador liberado"}
+
+
+@router.post("/match/{match_id}/spectator/{discord_id}/mute")
+@open_to_player
+async def mute_spectator(
+    match_id: int,
+    discord_id: str,
+    session_id: Optional[str] = Header(None, alias="X-Custom-Session-Id"),
+    claimed_name: Optional[str] = Depends(summoner_name_header),
+    match_service: MatchService = Depends(get_match_service),
+):
+    return await _change_mute(match_id, discord_id, True, match_service, session_id, claimed_name)
+
+
+@router.post("/match/{match_id}/spectator/{discord_id}/unmute")
+@open_to_player
+async def unmute_spectator(
+    match_id: int,
+    discord_id: str,
+    session_id: Optional[str] = Header(None, alias="X-Custom-Session-Id"),
+    claimed_name: Optional[str] = Depends(summoner_name_header),
+    match_service: MatchService = Depends(get_match_service),
+):
+    return await _change_mute(match_id, discord_id, False, match_service, session_id, claimed_name)

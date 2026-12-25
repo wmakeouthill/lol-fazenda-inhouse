@@ -691,6 +691,90 @@ class DiscordService:
         moved = await asyncio.gather(*(_try_move(user_id, target) for user_id, target in targets))
         return {user_id: ok for (user_id, _), ok in zip(targets, moved, strict=True)}
 
+    def spectators(self, guild_id: str, match_id: int, players: set[str]) -> list[dict]:
+        """Quem está nos canais dos times e não é um dos 10; bots ficam fora."""
+        channels = self._spectator_channels(guild_id, match_id)
+        return [
+            {
+                "discordId": str(member.id),
+                "discordUsername": member.display_name,
+                "channelName": channel.name,
+                "isMuted": all(c.overwrites_for(member).speak is False for c in channels),
+            }
+            for channel in channels
+            for member in channel.members
+            if not member.bot and str(member.id) not in players
+        ]
+
+    def _spectator_channels(self, guild_id: str, match_id: int) -> list[Any]:
+        if not self._bot or self._status != BotStatus.CONNECTED:
+            raise DiscordError(BOT_NOT_CONNECTED)
+        guild = self._require_bot().get_guild(int(guild_id))
+        if not guild:
+            raise DiscordError(f"Guild {guild_id} não encontrada")
+        return [channel for channel in self._team_channels(guild, match_id) if channel]
+
+    async def set_spectator_mute(
+        self, guild_id: str, match_id: int, discord_id: str, muted: bool, players: set[str]
+    ) -> None:
+        """
+        Nega (ou devolve) a fala nos dois canais da partida. O bloqueio mora no canal e some
+        com ele. Só volta sem erro depois de o Discord confirmar; repetir não muda nada.
+        """
+        channels = self._spectator_channels(guild_id, match_id)
+        watching = {entry["discordId"]: entry for entry in self.spectators(guild_id, match_id, players)}
+        if discord_id not in watching:
+            raise DiscordError("Só dá para calar quem está assistindo num canal da partida.")
+        channel, member = next(
+            (c, m) for c in channels for m in c.members if str(m.id) == discord_id
+        )
+        # canal a canal: um só calado (prazo vencido no meio) ainda precisa do pedido
+        if all((c.overwrites_for(member).speak is False) is muted for c in channels):
+            return
+        owner = getattr(member.guild_permissions, "administrator", False)
+        if owner or member.id == self._require_bot().get_guild(int(guild_id)).owner_id:
+            raise DiscordError("Não dá para calar o dono ou um administrador do servidor do Discord.")
+        done: list[Any] = []
+        try:
+            for target in channels:
+                if muted:
+                    await target.set_permissions(member, speak=False, reason="Espectador mutado")
+                else:
+                    await target.set_permissions(member, overwrite=None, reason="Espectador liberado")
+                done.append(target)
+        except discord.Forbidden as exc:
+            await self._undo_mute(done, member, muted)
+            raise DiscordError(
+                "O bot está sem permissão para editar os canais da partida: dê a ele "
+                "Gerenciar canais e Gerenciar permissões no servidor do Discord."
+            ) from exc
+        except discord.HTTPException as exc:
+            await self._undo_mute(done, member, muted)
+            raise DiscordError("O Discord recusou o pedido. Tente de novo.") from exc
+        # a permissão vale ao entrar no canal: quem já está nele sai para o lobby e volta.
+        # Protegido do prazo do pedido: ninguém fica no lobby pela metade
+        await asyncio.shield(self._reenter(guild_id, member, channel))
+
+    async def _undo_mute(self, channels: list[Any], member: Any, muted: bool) -> None:
+        """Um canal mudado e o outro não: desfaz o que entrou."""
+        for channel in channels:
+            try:
+                if muted:
+                    await channel.set_permissions(member, overwrite=None)
+                else:
+                    await channel.set_permissions(member, speak=False)
+            except Exception as exc:
+                logger.error("Erro ao desfazer permissão em %s: %s", channel.name, exc)
+
+    async def _reenter(self, guild_id: str, member: Any, channel: Any) -> None:
+        config = self._guild_configs.get(guild_id)
+        guild = self._require_bot().get_guild(int(guild_id))
+        if not config or not config.lobby_voice_channel_id:
+            return
+        lobby = self._resolve_lobby_channel(guild, config.lobby_voice_channel_id)
+        if lobby and await self._move(member, lobby):
+            await self._move(member, channel)
+
     async def cleanup_match_channels(self, guild_id: str, match_id: int) -> int:
         """Move TODOS os membros dos canais temporários para o lobby e os deleta.
 

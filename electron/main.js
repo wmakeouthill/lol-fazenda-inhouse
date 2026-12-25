@@ -825,6 +825,8 @@ ipcMain.handle("discord:local-user", () => localDiscordUser());
 // ✅ Fase 7: Mapeamento de eventos gRPC → handlers (usado pelo stream)
 const GRPC_EVENT_MAPPING = {
   "queue.queue_update": "queue_update",
+  "discord.spectator_muted": "spectator_muted",
+  "discord.spectator_unmuted": "spectator_unmuted",
   "match.found": "match_found",
   "match.acceptance_progress": "acceptance_progress",
   "match.acceptance_timer": "acceptance_timer",
@@ -2169,7 +2171,8 @@ async function isSpectatorEventForThisPlayer(json, currentSummoner) {
       json.team2,
       currentNormalized,
       "👁️ [spectator] ✅ Jogador encontrado em team2:"
-    )
+    ) ||
+    isPlayerInList(json.recipients, currentNormalized) // quem mutou pode ser de fora dos times
   ) {
     return true;
   }
@@ -2972,7 +2975,8 @@ async function handleSpectatorMutedEvent(json) {
     safeLog("🔇 [spectator-muted] Spectator:", json.spectator);
     safeLog("🔇 [spectator-muted] MutedBy:", json.mutedBy);
 
-    const currentSummoner = await getCurrentSummonerFromLCU();
+    const currentSummoner =
+      (await getCurrentSummonerFromLCU()) || GrpcManager.streamState?.summonerName;
     safeLog(
       "🔇 [spectator-muted] Current summoner:",
       currentSummoner || "UNKNOWN"
@@ -3016,7 +3020,8 @@ async function handleSpectatorUnmutedEvent(json) {
     safeLog("🔊 [spectator-unmuted] Spectator:", json.spectator);
     safeLog("🔊 [spectator-unmuted] UnmutedBy:", json.unmutedBy);
 
-    const currentSummoner = await getCurrentSummonerFromLCU();
+    const currentSummoner =
+      (await getCurrentSummonerFromLCU()) || GrpcManager.streamState?.summonerName;
     safeLog(
       "🔊 [spectator-unmuted] Current summoner:",
       currentSummoner || "UNKNOWN"

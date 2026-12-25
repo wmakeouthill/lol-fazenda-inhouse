@@ -224,7 +224,10 @@
       <span class="btn-text">Cancelar Draft</span>
     </button>
 
-    <!-- Espectadores volta quando o servidor tiver a rota /discord/match/{id}/spectators (E146) -->
+    <button type="button" class="btn btn-outline btn-compact" (click)="openSpectatorsModal()">
+      <span class="btn-icon">👥</span>
+      <span class="btn-text">Espectadores</span>
+    </button>
 
     <!-- Botão só aparece na última ação (vigésima) caso o modal não abra -->
     <button *ngIf="isLastAction()" class="btn btn-secondary btn-compact" (click)="openConfirmationModal()">

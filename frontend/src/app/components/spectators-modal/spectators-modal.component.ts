@@ -2,6 +2,7 @@ import { Component, Input, Output, EventEmitter, OnInit, OnDestroy } from '@angu
 import { CommonModule } from '@angular/common';
 import { HttpClient, HttpHeaders } from '@angular/common/http';
 import { Subscription } from 'rxjs';
+import { ModalKeysDirective } from '../../utils/modal-keys';
 import { ApiService } from '../../services/api';
 import { CurrentSummonerService } from '../../services/current-summoner.service';
 import { ElectronEventsService } from '../../services/electron-events.service';
@@ -29,7 +30,7 @@ interface MuteResponse {
 @Component({
   selector: 'app-spectators-modal',
   standalone: true,
-  imports: [CommonModule],
+  imports: [CommonModule, ModalKeysDirective],
   templateUrl: './spectators-modal.component.html',
   styleUrls: ['./spectators-modal.component.scss']
 })
@@ -41,6 +42,10 @@ export class SpectatorsModalComponent implements OnInit, OnDestroy {
   spectators: SpectatorDTO[] = [];
   loading = false;
   error: string | null = null;
+  /** O motivo da última recusa; a releitura automática não o apaga. */
+  actionError: string | null = null;
+  readonly sending = new Set<string>();
+  private refreshTimer?: ReturnType<typeof setInterval>;
   private readonly baseUrl: string;
   private readonly subscriptions: Subscription[] = [];
 
@@ -103,6 +108,8 @@ export class SpectatorsModalComponent implements OnInit, OnDestroy {
     console.log('💾 [SpectatorsModal] matchId cacheado:', this.cachedMatchId);
 
     this.loadSpectators();
+    // quem entra ou sai dos canais não gera aviso: a lista é relida enquanto a janela está aberta
+    this.refreshTimer = setInterval(() => this.loadSpectators(), 5000);
   }
 
   /**
@@ -148,6 +155,7 @@ export class SpectatorsModalComponent implements OnInit, OnDestroy {
 
   ngOnDestroy(): void {
     console.log('🔴 [SpectatorsModal] ngOnDestroy - Componente destruído');
+    clearInterval(this.refreshTimer);
     // ✅ Limpar todas as subscriptions para evitar memory leaks
     for (const sub of this.subscriptions) {
       sub.unsubscribe();
@@ -226,7 +234,7 @@ export class SpectatorsModalComponent implements OnInit, OnDestroy {
           'X-Summoner-Name': summonerName
         });
 
-        this.error = `Erro ao comunicar com o servidor: ${err.status || 'Unknown'} ${err.statusText || ''}`;
+        this.error = err.error?.detail || 'Não foi possível falar com o servidor. Tente de novo.';
         this.loading = false;
       }
     });
@@ -257,6 +265,10 @@ export class SpectatorsModalComponent implements OnInit, OnDestroy {
     });
 
     const action = spectator.isMuted ? 'unmute' : 'mute';
+    const muted = !spectator.isMuted;
+    if (this.sending.has(spectator.discordId)) return;
+    this.sending.add(spectator.discordId);
+    this.actionError = null;
     const url = `${this.baseUrl}/discord/match/${effectiveMatchId}/spectator/${spectator.discordId}/${action}`;
 
     console.log(`🔇 [SpectatorsModal] === TOGGLE MUTE ===`);
@@ -270,32 +282,16 @@ export class SpectatorsModalComponent implements OnInit, OnDestroy {
     console.log(`🔇 [SpectatorsModal] discordId: ${spectator.discordId}`);
 
     this.http.post<MuteResponse>(url, {}, { headers }).subscribe({
-      next: (response: MuteResponse) => {
-        if (response.success) {
-          // ✅ CRÍTICO: Criar NOVA referência do array ao invés de mutar diretamente
-          // Isso garante que Signals detectem a mudança se o componente pai estiver observando
-          const spectatorIndex = this.spectators.findIndex(s => s.discordId === spectator.discordId);
-          if (spectatorIndex >= 0) {
-            // Criar nova referência do array
-            const updatedSpectators = [...this.spectators];
-            // Criar nova referência do spectator
-            updatedSpectators[spectatorIndex] = {
-              ...updatedSpectators[spectatorIndex],
-              isMuted: !updatedSpectators[spectatorIndex].isMuted
-            };
-            // Atualizar com nova referência
-            this.spectators = updatedSpectators;
-
-            console.log(`✅ [SpectatorsModal] ${spectator.discordUsername} ${updatedSpectators[spectatorIndex].isMuted ? 'mutado' : 'desmutado'} (nova referência)`);
-          }
-        } else {
-          console.error(`❌ [SpectatorsModal] Erro: ${response.message}`);
-          this.error = response.message;
-        }
+      next: () => {
+        this.sending.delete(spectator.discordId);
+        this.spectators = this.spectators.map(s =>
+          s.discordId === spectator.discordId ? { ...s, isMuted: muted } : s);
       },
       error: (err: any) => {
         console.error(`❌ [SpectatorsModal] Erro ao ${action}:`, err);
-        this.error = `Erro ao ${action === 'mute' ? 'mutar' : 'desmutar'} espectador`;
+        this.sending.delete(spectator.discordId);
+        this.actionError = err.error?.detail
+          || `Erro ao ${action === 'mute' ? 'mutar' : 'desmutar'} espectador`;
       }
     });
   }
@@ -311,7 +307,7 @@ export class SpectatorsModalComponent implements OnInit, OnDestroy {
    * Retorna a classe CSS do badge baseado no canal
    */
   getChannelBadgeClass(channelName: string): string {
-    return channelName === 'Blue Team' ? 'badge-blue' : 'badge-red';
+    return /Azul|Blue/.test(channelName) ? 'badge-blue' : 'badge-red';
   }
 
   /**

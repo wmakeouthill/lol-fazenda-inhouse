@@ -91,6 +91,7 @@ describe('Draft: estado vindo do servidor', () => {
     fixture?.destroy();
     jasmine.clock().uninstall();
   });
+
 
   it('CA6: evento repetido não muda a tela', async () => {
     await create();
@@ -259,10 +260,16 @@ describe('Draft: estado vindo do servidor', () => {
     expect(text('app-draft-confirmation-modal .confirmation-deadline')).toMatch(/3:1[89]/);
   });
 
-  it('E146: o draft não oferece Espectadores enquanto não há rota', async () => {
+  it('E146 e P19b: com a rota no servidor, o draft oferece Espectadores e abre a janela', async () => {
     await create(0, serverState(1));
     expect(text('.draft-control-buttons')).toContain('Cancelar Draft');
-    expect(text('.draft-control-buttons')).not.toContain('Espectadores');
+    expect(text('.draft-control-buttons')).toContain('Espectadores');
+
+    ([...fixture.nativeElement.querySelectorAll('.draft-control-buttons button')] as HTMLButtonElement[])
+      .find((botao) => botao.textContent!.includes('Espectadores'))!.click();
+    fixture.detectChanges();
+
+    expect(fixture.nativeElement.querySelector('app-spectators-modal')).not.toBeNull();
   });
 
   it('E52: a marca "(Você)" continua depois que o placar é atualizado', async () => {

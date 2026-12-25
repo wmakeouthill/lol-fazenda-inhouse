@@ -1,5 +1,6 @@
 <div class="modal-overlay" (click)="closeModal()">
-  <div class="modal-container" (click)="$event.stopPropagation()">
+  <div class="modal-container" appModal (appEscape)="closeModal()" role="dialog" aria-modal="true"
+    aria-label="Espectadores" (click)="$event.stopPropagation()">
     <!-- Header -->
     <div class="modal-header">
       <h2>👥 Espectadores</h2>
@@ -25,6 +26,10 @@
       <p>Carregando espectadores...</p>
     </div>
 
+    <div *ngIf="actionError" class="error-state" role="alert">
+      <p>⚠️ {{ actionError }}</p>
+    </div>
+
     <!-- Error State -->
     <div *ngIf="error" class="error-state">
       <p>⚠️ {{ error }}</p>
@@ -43,10 +48,7 @@
     </div>
 
     <!-- Spectators List -->
-    <div
-      *ngIf="!loading && !error && spectators.length > 0"
-      class="spectators-list"
-    >
+    <div *ngIf="spectators.length > 0" class="spectators-list">
       <div class="spectators-count">
         <span
           >{{ spectators.length }} espectador{{
@@ -77,11 +79,14 @@
           <button
             class="mute-btn"
             [class.muted]="spectator.isMuted"
+            [disabled]="sending.has(spectator.discordId)"
             (click)="toggleMute(spectator)"
             [title]="getMuteText(spectator.isMuted)"
           >
             <span class="icon">{{ getMuteIcon(spectator.isMuted) }}</span>
-            <span class="text">{{ getMuteText(spectator.isMuted) }}</span>
+            <span class="text">{{
+              sending.has(spectator.discordId) ? 'Enviando...' : getMuteText(spectator.isMuted)
+            }}</span>
           </button>
         </div>
       </div>
@@ -90,7 +95,7 @@
     <!-- Footer -->
     <div class="modal-footer">
       <small class="refresh-info">
-        � As atualizações acontecem automaticamente via eventos do servidor
+        A lista se atualiza sozinha a cada 5 segundos
       </small>
     </div>
   </div>

@@ -841,3 +841,19 @@ test("D3: o aviso de quem foi tirado da fila chega à tela", () => {
 
   assert.deepStrictEqual(tela.at(-1).dados.removed, removed);
 });
+
+test("P19b: o aviso de espectador chega à tela, também de quem não está nos times", async () => {
+  const app = carregar();
+
+  await app.contexto.dispatchGrpcGatewayEvent(
+    evento("discord.spectator_muted", { discordId: "7", team1: [], team2: [], recipients: ["Eu#BR1"] })
+  );
+  await app.contexto.dispatchGrpcGatewayEvent(
+    evento("discord.spectator_unmuted", { discordId: "7", team1: [], team2: [], recipients: ["Eu#BR1"] })
+  );
+
+  assert.deepStrictEqual(app.tela.map((um) => [um.canal, um.dados.discordId]), [
+    ["spectator-muted", "7"],
+    ["spectator-unmuted", "7"],
+  ]);
+});
