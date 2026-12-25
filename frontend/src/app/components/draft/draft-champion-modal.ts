@@ -1,10 +1,8 @@
-import { Component, Input, Output, EventEmitter, OnInit, OnDestroy, OnChanges, SimpleChanges } from '@angular/core';
+import { Component, Input, Output, EventEmitter, OnInit, OnChanges, SimpleChanges } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { ChampionService, ChampionData } from '../../services/champion.service';
 import { DataDragonService } from '../../services/data-dragon.service';
 import { AudioService } from '../../services/audio.service';
-import { Subject } from 'rxjs';
-import { debounceTime, distinctUntilChanged } from 'rxjs/operators';
 import { sameName } from './draft-state';
 
 interface PickBanPhase {
@@ -30,6 +28,9 @@ interface CustomPickBanSession {
   currentPlayerIndex: number;
 }
 
+/** "Cho'Gath", "Dr. Mundo" e "Nunu & Willump" são achados só pelas letras. */
+const searchKey = (text: string | undefined) => (text ?? '').toLowerCase().replaceAll(/[^\p{L}\p{N}]/gu, '');
+
 @Component({
   selector: 'app-draft-champion-modal',
   standalone: true,
@@ -40,7 +41,7 @@ interface CustomPickBanSession {
   // que é atualizado externamente via WebSocket, então precisa da estratégia Default
   // changeDetection: ChangeDetectionStrategy.OnPush
 })
-export class DraftanyModalComponent implements OnInit, OnDestroy, OnChanges {
+export class DraftanyModalComponent implements OnInit, OnChanges {
   @Input() session: CustomPickBanSession | null = null;
   @Input() currentPlayer: any = null;
   @Input() isVisible: boolean = false;
@@ -60,8 +61,6 @@ export class DraftanyModalComponent implements OnInit, OnDestroy, OnChanges {
   // ✅ REMOVIDO: Timer local - não precisamos mais
   // modalTimer: any = null;
 
-  // ✅ CORREÇÃO #4: Subject para debounce na pesquisa
-  private readonly searchSubject = new Subject<string>();
   filteredChampions: any[] = [];
 
   // PROPRIEDADES PARA CACHE
@@ -83,25 +82,8 @@ export class DraftanyModalComponent implements OnInit, OnDestroy, OnChanges {
   ngOnInit() {
     this.loadanys();
 
-    // ✅ CORREÇÃO #4: Setup do debounce para pesquisa em tempo real
-    this.searchSubject
-      .pipe(
-        debounceTime(50), // Reduzido para 50ms para resposta mais rápida
-        distinctUntilChanged()
-      )
-      .subscribe((searchTerm) => {
-        this.searchFilter = searchTerm;
-        this.invalidateCache(); // Invalidar cache apenas quando o termo de pesquisa muda
-        // ✅ CORREÇÃO: Usar setTimeout para forçar detecção de mudanças
-        setTimeout(() => { }, 0);
-      });
-
     // Inicializa com todos os campeões
     this.filteredChampions = [...this.champions];
-  }
-
-  ngOnDestroy() {
-    this.searchSubject.complete();
   }
 
   ngOnChanges(changes: SimpleChanges) {
@@ -417,11 +399,9 @@ export class DraftanyModalComponent implements OnInit, OnDestroy, OnChanges {
     }
 
     // ✅ OTIMIZAÇÃO: Filtrar por busca apenas se houver termo
-    if (this.searchFilter?.trim()) {
-      const searchTerm = this.searchFilter.toLowerCase().trim();
-      filtered = filtered.filter(champion =>
-        champion.name.toLowerCase().includes(searchTerm)
-      );
+    const searchTerm = searchKey(this.searchFilter);
+    if (searchTerm) {
+      filtered = filtered.filter(champion => searchKey(champion.name).includes(searchTerm));
     }
 
     // ✅ OTIMIZAÇÃO: Atualizar cache com chave
@@ -460,7 +440,9 @@ export class DraftanyModalComponent implements OnInit, OnDestroy, OnChanges {
 
   // ✅ CORREÇÃO #4: Método para pesquisa em tempo real com debounce
   onSearchChange(searchTerm: string): void {
-    this.searchSubject.next(searchTerm);
+    // na hora: atrasado, o redesenho devolvia ao campo o texto antigo e engolia letras
+    this.searchFilter = searchTerm;
+    this.invalidateCache();
   }
 
   // ✅ NOVO: Propriedade computada para evitar múltiplas chamadas no template
@@ -729,6 +711,8 @@ export class DraftanyModalComponent implements OnInit, OnDestroy, OnChanges {
   onModalShow(): void {
     if (this.isVisible) {
       console.log('🔄 [DraftanyModal] Modal aberto - recarregando campeões...');
+      this.searchFilter = '';
+
       // ✅ NOVO: Tocar som "your turn" quando modal de seleção de campeão abre (ANTES de tudo)
       this.playYourTurnSound();
 

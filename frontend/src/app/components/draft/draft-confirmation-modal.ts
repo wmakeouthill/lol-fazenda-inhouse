@@ -1,6 +1,6 @@
 import { fullName, sameName } from '../../utils/names';
 import { BotService } from '../../services/bot.service';
-import { Component, OnInit, OnDestroy, ChangeDetectionStrategy, ChangeDetectorRef, input, output, signal, effect, inject } from '@angular/core';
+import { computed, Component, OnInit, OnDestroy, ChangeDetectionStrategy, ChangeDetectorRef, input, output, signal, effect, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
 import { firstValueFrom, Subscription } from 'rxjs';
@@ -102,6 +102,9 @@ export class DraftConfirmationModalComponent implements OnInit, OnDestroy {
   // ✅ SIGNALS: Estado interno da confirmação
   isConfirming = signal<boolean>(false);
   confirmationMessage = signal<string>('');
+  private readonly confirmedByMe = signal(false);
+  isMeConfirmed = computed(() => this.confirmedByMe()
+    || (!!this.currentPlayer() && this.isPlayerConfirmed(this.currentPlayer())));
 
   // ✅ REMOVIDO: confirmedCount e totalPlayers signals duplicados
   // Agora usamos apenas confirmationData() que vem do pai com atualizações em tempo real
@@ -274,68 +277,6 @@ export class DraftConfirmationModalComponent implements OnInit, OnDestroy {
     return champion;
   }
 
-  // ✅ NOVO: Auto-confirmar bots para facilitar testes
-  private async autoConfirmBots(): Promise<void> {
-    const currentSession = this.session();
-    if (!currentSession) {
-      return;
-    }
-
-    logConfirmationModal('🤖 [autoConfirmBots] Iniciando auto-confirmação de bots...');
-
-    // Pegar todos os jogadores (blue + red)
-    const allPlayers: any[] = [];
-
-    if (currentSession.blueTeam) {
-      allPlayers.push(...currentSession.blueTeam);
-    }
-    if (currentSession.redTeam) {
-      allPlayers.push(...currentSession.redTeam);
-    }
-
-    // Filtrar apenas bots
-    const bots = allPlayers.filter(p => this.isPlayerBot(p));
-
-    logConfirmationModal(`🤖 [autoConfirmBots] Encontrados ${bots.length} bots para auto-confirmar`);
-
-    // ✅ Obter confirmationData atual
-    const currentConfirmationData = this.confirmationData();
-
-    // Auto-confirmar cada bot com delay pequeno
-    for (const bot of bots) {
-      const botId = this.getPlayerIdentifier(bot);
-
-      // Verificar se já confirmou
-      if (currentConfirmationData?.confirmations?.[botId]?.confirmed) {
-        logConfirmationModal(`⏭️ [autoConfirmBots] Bot ${botId} já confirmou`);
-        continue;
-      }
-
-      try {
-        logConfirmationModal(`✅ [autoConfirmBots] Confirmando bot: ${botId}`);
-
-        const url = `${this.baseUrl}/match/${currentSession.id}/confirm-final-draft`;
-        const body = { playerId: botId };
-
-        const response = await firstValueFrom(
-          this.http.post<any>(url, body, {
-            headers: this.apiService.getAuthenticatedHeaders()
-          })
-        );
-
-        logConfirmationModal(`✅ [autoConfirmBots] Bot ${botId} confirmado. Total: ${response.confirmedCount}/${response.totalPlayers}`);
-
-        // Pequeno delay para não sobrecarregar
-        await new Promise(resolve => setTimeout(resolve, 100));
-
-      } catch (error: any) {
-        logConfirmationModal(`❌ [autoConfirmBots] Erro ao confirmar bot ${botId}:`, error.message);
-      }
-    }
-
-    logConfirmationModal('🤖 [autoConfirmBots] Auto-confirmação de bots concluída');
-  }
-
   // ✅ NOVO: Verificar se jogador confirmou
   isPlayerConfirmed(player: any): boolean {
     const currentConfirmationData = this.confirmationData();
@@ -353,6 +294,13 @@ export class DraftConfirmationModalComponent implements OnInit, OnDestroy {
     return confirmationsArray.some((confirmedPlayer: string) =>
       sameName(confirmedPlayer, playerId)
     );
+  }
+
+  /** O servidor marca em `actions` o que ele mesmo escolheu (RF10). */
+  isAutomaticChoice(champion: any): boolean {
+    const actions: any[] = (this.session() as any)?.actions ?? [];
+    const ids = [champion?.championId, champion?.id, champion?.key].filter(Boolean).map(String);
+    return actions.some(a => a.automatic && ids.includes(String(a.championId)));
   }
 
   // ✅ NOVO: Verificar se jogador é bot e foi auto-confirmado
@@ -1036,7 +984,7 @@ export class DraftConfirmationModalComponent implements OnInit, OnDestroy {
     // ✅ Validar dados necessários
     if (!currentSession?.id) {
       console.error('❌ [confirmFinalDraft] Session ID não disponível');
-      this.confirmationMessage.set('Erro: Session não disponível');
+      this.confirmationMessage.set('Erro: Draft não disponível');
       return;
     }
 
@@ -1071,6 +1019,7 @@ export class DraftConfirmationModalComponent implements OnInit, OnDestroy {
       // ✅ Atualizar UI com resposta
       const success = response === true || response?.success !== false;
       if (success) {
+        this.confirmedByMe.set(true);
         const { allConfirmed, confirmedCount, totalPlayers, message } = response;
 
         this.confirmationMessage.set(message ||
@@ -1096,7 +1045,7 @@ export class DraftConfirmationModalComponent implements OnInit, OnDestroy {
       logConfirmationModal('❌ [confirmFinalDraft] Erro:', error);
 
       this.isConfirming.set(false);
-      this.confirmationMessage.set(error?.error?.error || error?.message || 'Erro ao confirmar. Tente novamente.');
+      this.confirmationMessage.set(error?.error?.detail || error?.error?.error || 'Não foi possível confirmar. Tente de novo.');
     }
   }
 

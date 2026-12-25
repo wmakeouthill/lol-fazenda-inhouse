@@ -22,7 +22,6 @@ from app.application.services.game_monitoring_service import (
     GameMonitoringService,
     get_game_monitoring_service,
 )
-from app.application.services.idempotency_service import IdempotencyService
 from app.application.services.match_service import MatchService
 from app.application.services.session_ownership_service import (
     find_player_custom_session_id,
@@ -74,11 +73,9 @@ class DraftConfirmationService:
 
     def __init__(
         self,
-        idempotency_service: Optional[IdempotencyService] = None,
         match_service: Optional[MatchService] = None,
         monitoring_service: Optional[GameMonitoringService] = None,
     ):
-        self._idempotency_service = idempotency_service
         self._match_service = match_service
         self._monitoring_service = monitoring_service or get_game_monitoring_service()
 

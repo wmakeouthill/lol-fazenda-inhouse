@@ -104,6 +104,8 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
   // ✅ Propriedades privadas que não precisam ser signals (não afetam UI)
   private lastServerAt = Date.now();
   private fetchingSnapshot = false;
+  private wasCompleted = false;
+  private snapshotWanted = false;
   private serverWatch?: ReturnType<typeof setInterval>;
   private actionErrorTimer?: ReturnType<typeof setTimeout>;
   private isInitializing: boolean = false;
@@ -348,7 +350,7 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
       this.startDraftCountdownTimer();
     }
     if (state.confirmations) {
-      this.confirmationData.set({ confirmations: state.confirmations, allConfirmed: state.allConfirmed || false });
+      this.applyConfirmations(state);
     }
     this.updateDraftState();
     this.cdr.markForCheck();
@@ -357,7 +359,11 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
   /** Busca o retrato do draft: ao abrir, ao reconectar e quando há buraco (RF4, RF5). */
   private async refreshSnapshot(): Promise<void> {
     const matchId = this.matchId();
-    if (!matchId || this.fetchingSnapshot) return;
+    if (!matchId) return;
+    if (this.fetchingSnapshot) {
+      this.snapshotWanted = true; // o que está no ar pode ser anterior ao motivo deste pedido
+      return;
+    }
 
     this.fetchingSnapshot = true;
     this.lastServerAt = Date.now();
@@ -370,6 +376,10 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
       logDraft('[refreshSnapshot] Falha ao buscar o retrato do draft:', error);
     } finally {
       this.fetchingSnapshot = false;
+      if (this.snapshotWanted) {
+        this.snapshotWanted = false;
+        void this.refreshSnapshot();
+      }
     }
   }
 
@@ -381,6 +391,19 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
     this.serverWatch = setInterval(() => {
       if (this.session()?.phases?.length && Date.now() - this.lastServerAt >= 3000) void this.refreshSnapshot();
     }, 1000);
+  }
+
+  /** Placar mais velho (evento atrasado) não volta a contagem de confirmados (RF4). */
+  private applyConfirmations(data: any): void {
+    if (data.version < this.confirmationData()?.version) return; // sem versão compara falso
+    const confirmations = [...(data.confirmations || [])];
+    this.confirmationData.set({
+      confirmations,
+      confirmedCount: data.confirmedCount ?? confirmations.length,
+      totalPlayers: data.totalPlayers || 10,
+      allConfirmed: data.allConfirmed || false,
+      version: data.version
+    });
   }
 
   private showActionError(error: any): void {
@@ -416,14 +439,6 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
       })
     );
 
-    // ✅ SIGNALS: Listener para timeouts via WebSocket
-    document.addEventListener('draftTimeout', (event: any) => {
-      const currentMatchId = this.matchId();
-      if (event.detail?.matchId === currentMatchId) {
-        logDraft('⏰ [DraftPickBan] Timeout recebido via WebSocket:', event.detail);
-        this.handleDraftTimeout(event.detail);
-      }
-    });
 
     this.subscriptions.push(
       this.electronEvents.draftUpdated$.subscribe((data: any) => {
@@ -442,35 +457,8 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
       })
     );
 
-    // ✅ NOVO: Listener para draft_action (principal evento do backend)
-    document.addEventListener('draft_action', (event: any) => {
-      if (event.detail?.matchId === this.matchId) {
-        logDraft('🎯 [DraftPickBan] draft_action recebido via WebSocket:', event.detail);
-        saveLogToRoot(`🚀 [WebSocket] draft_action recebido - dados atualizados via ngOnChanges`);
-        // ✅ CRÍTICO: Forçar detecção de mudanças para OnPush (dados chegam via draft_updated)
-        this.cdr.markForCheck();
-      }
-    });
 
-    // ✅ NOVO: Listener para ações de draft específicas (mais granular)
-    document.addEventListener('draftActionCompleted', (event: any) => {
-      if (event.detail?.matchId === this.matchId) {
-        logDraft('🎯 [DraftPickBan] draftActionCompleted recebido via WebSocket:', event.detail);
-        saveLogToRoot(`🚀 [WebSocket] draftActionCompleted recebido - dados atualizados via ngOnChanges`);
-        // ✅ CRÍTICO: Forçar detecção de mudanças para OnPush (dados chegam via draft_updated)
-        this.cdr.markForCheck();
-      }
-    });
 
-    // ✅ NOVO: Listener para mudanças de fase
-    document.addEventListener('draftPhaseChanged', (event: any) => {
-      if (event.detail?.matchId === this.matchId) {
-        logDraft('🔄 [DraftPickBan] draftPhaseChanged recebido via WebSocket:', event.detail);
-        saveLogToRoot(`🚀 [WebSocket] draftPhaseChanged recebido - dados atualizados via ngOnChanges`);
-        // ✅ CRÍTICO: Forçar detecção de mudanças para OnPush (dados chegam via draft_updated)
-        this.cdr.markForCheck();
-      }
-    });
 
     // ✅ CRÍTICO: Listener para confirmações do draft via Observable (igual draft_updated)
     this.subscriptions.push(
@@ -485,16 +473,7 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
             allConfirmed: data.allConfirmed
           });
 
-          // ✅ SIGNALS: Criar NOVA referência de objeto para disparar ngOnChanges no modal (OnPush)
-          this.confirmationData.set({
-            confirmations: [...(data.confirmations || [])], // ✅ Nova referência de array
-            confirmedCount: data.confirmedCount || 0,
-            totalPlayers: data.totalPlayers || 10,
-            allConfirmed: data.allConfirmed || false
-          });
-
-          console.log('📊 [draftConfirmationUpdate$] Progresso atualizado:', this.confirmationData());
-          console.log('📊 [draftConfirmationUpdate$] Nova referência criada para OnPush detection');
+          this.applyConfirmations(data);
 
           // ✅ Se todos confirmaram, apenas aguardar game_started (não fechar modal ainda)
           if (data.allConfirmed) {
@@ -542,47 +521,7 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
       })
     );
 
-    // ✅ CRÍTICO: Garantir que o áudio do draft seja limpo também quando o draft for cancelado
-    this.subscriptions.push(
-      this.electronEvents.draftCancelled$.subscribe((data: any) => {
-        if (!data || data.matchId === this.matchId) {
-          console.log('🔇 [DraftPickBan] draftCancelled recebido - limpando áudio do draft');
-          this.clearGlobalDraftAudio();
-          this.cdr.markForCheck();
-        }
-      })
-    );
 
-    // ✅ CRÍTICO: Também limpar áudio se a partida for cancelada ou o jogo for cancelado
-    this.subscriptions.push(
-      this.electronEvents.matchCancelled$.subscribe((data: any) => {
-        if (!data || data.matchId === this.matchId) {
-          console.log('🔇 [DraftPickBan] matchCancelled recebido - limpando áudio do draft');
-          this.clearGlobalDraftAudio();
-          this.cdr.markForCheck();
-        }
-      })
-    );
-
-    this.subscriptions.push(
-      this.electronEvents.gameCancelled$.subscribe((data: any) => {
-        if (!data || data.matchId === this.matchId) {
-          console.log('🔇 [DraftPickBan] gameCancelled recebido - limpando áudio do draft');
-          this.clearGlobalDraftAudio();
-          this.cdr.markForCheck();
-        }
-      })
-    );
-
-    // ✅ NOVO: Listener para alterações de pick
-    document.addEventListener('draft_pick_changed', (event: any) => {
-      if (event.detail?.matchId === this.matchId) {
-        logDraft('🔄 [DraftPickBan] draft_pick_changed recebido via WebSocket:', event.detail);
-        saveLogToRoot(`🔄 [WebSocket] Pick alterado - aguardando ngOnChanges`);
-        // ✅ CRÍTICO: NÃO sincronizar - dados já estão atualizados via WebSocket
-        // this.syncSessionWithBackend();
-      }
-    });
   }
 
   // ❌ REMOVIDO: Restore from localStorage
@@ -755,7 +694,9 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
         // ✅ SIGNALS: Atualizar estado da interface para mostrar modal de confirmação
         this.isMyTurn.set(false);
         this.showChampionModal.set(false);
-        this.showConfirmationModal.set(true);
+        // só na passagem: quem fechou para olhar o draft não a recebe de volta a cada estado novo
+        if (!this.wasCompleted) this.showConfirmationModal.set(true);
+        this.wasCompleted = true;
         // ✅ CRÍTICO: Forçar detecção de mudanças para OnPush
         this.cdr.markForCheck();
         return;
@@ -1147,19 +1088,6 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
     const player = teamPlayers.find((p: any) => p.teamIndex === pickIndex);
 
     return player ? this.botService.comparePlayers(currentPlayerData, player) : false;
-  }
-
-  isChampionBanned(champion: any): boolean {
-    return this.getBannedChampions().some(c => c.id === champion.id);
-  }
-
-  isChampionPicked(champion: any): boolean {
-    const bluePicks = this.getTeamPicks('blue');
-    const redPicks = this.getTeamPicks('red');
-
-    // ✅ CORREÇÃO: getTeamPicks agora retorna string[] (championIds), não objects
-    const allPicks = [...bluePicks, ...redPicks];
-    return allPicks.some(championId => championId === champion.id || championId === champion.key);
   }
 
   private checkPlayerMatch(teamPlayer: any, searchPlayer: any): boolean {
@@ -1586,7 +1514,7 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
     });
 
     // ✅ NOVO: Sincronizar dados antes de abrir modal
-    this.syncConfirmationData();
+    void this.refreshSnapshot();
 
     // ✅ CRÍTICO: Invalidar cache do modal ANTES de abrir para garantir dados frescos
     const confirmationModalRef = this.confirmationModal();
@@ -1604,29 +1532,6 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
     this.cdr.markForCheck();
 
     console.log('✅ [openConfirmationModal] Modal aberto');
-  }
-
-  // ✅ NOVO: Método para sincronizar dados de confirmação
-  private async syncConfirmationData(): Promise<void> {
-    try {
-      const currentMatchId = this.matchId();
-      if (!currentMatchId) return;
-
-      logDraft('🔄 [syncConfirmationData] Sincronizando dados de confirmação...');
-
-      const response = await firstValueFrom(this.http.get(`${this.baseUrl}/match/${currentMatchId}/confirmation-status`, {
-        headers: this.apiService.getAuthenticatedHeaders()
-      }));
-
-      if (response && (response as any).confirmationData) {
-        this.confirmationData.set((response as any).confirmationData);
-        logDraft('✅ [syncConfirmationData] Dados de confirmação sincronizados:', this.confirmationData());
-        // ✅ CRÍTICO: Forçar detecção de mudanças para OnPush
-        this.cdr.markForCheck();
-      }
-    } catch (error) {
-      logDraft('❌ [syncConfirmationData] Erro ao sincronizar dados de confirmação:', error);
-    }
   }
 
   // ✅ MÉTODOS DE AÇÃO
@@ -1940,33 +1845,7 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
     this.cdr.markForCheck();
     saveLogToRoot(`🔄 [onConfirmationModalEditPick] Detecção de mudanças forçada`);
 
-    // ✅ VERIFICAÇÃO: Timeout para garantir que o estado não foi sobrescrito
-    setTimeout(() => {
-      const currentSession2 = this.session();
-      saveLogToRoot(`🕒 [onConfirmationModalEditPick] VERIFICAÇÃO (100ms): showChampionModal=${this.showChampionModal()}, showConfirmationModal=${this.showConfirmationModal()}, isEditingMode=${this.isEditingMode()}`);
 
-      // ✅ DIAGNÓSTICO: Verificar condições do template APÓS timeout
-      const sessionOk2 = currentSession2 ? 'true' : 'false';
-      const phaseOk2 = currentSession2?.phase !== 'completed' ? 'true' : 'false';
-      const actionOk2 = currentSession2 ? currentSession2.currentAction < currentSession2.phases.length : 'session_null';
-      saveLogToRoot(`🔍 [onConfirmationModalEditPick] CONDIÇÕES TEMPLATE (100ms): isVisible=${this.showChampionModal()}, session=${sessionOk2}, phase!='completed'=${phaseOk2}, currentAction<phases.length=${actionOk2}`);
-
-      if (!this.showChampionModal() || this.showConfirmationModal() || !this.isEditingMode()) {
-        saveLogToRoot(`🚨 [onConfirmationModalEditPick] ESTADO INCORRETO - CORRIGINDO`);
-        this.isEditingMode.set(true);
-        this.showChampionModal.set(true);
-        this.showConfirmationModal.set(false);
-        // ✅ CRÍTICO: Forçar detecção de mudanças para OnPush
-        this.cdr.markForCheck();
-        saveLogToRoot(`🔧 [onConfirmationModalEditPick] Estado corrigido`);
-      }
-    }, 100);
-
-    // ✅ NOVO: Adicionar timeout adicional para garantir estabilidade
-    setTimeout(() => {
-      this.cdr.detectChanges();
-      saveLogToRoot(`🔄 [onConfirmationModalEditPick] Detecção de mudanças forçada novamente (200ms)`);
-    }, 200);
   }
 
   // ✅ NOVO: Método para atualizar estado do draft
@@ -2046,31 +1925,6 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
     }
   }
 
-  handleDraftTimeout(data: any): void {
-    logDraft('⏰ [DraftPickBan] === HANDLE DRAFT TIMEOUT ===');
-
-    if (data.matchId && this.matchId && data.matchId !== this.matchId) {
-      logDraft('⚠️ [DraftPickBan] Timeout para matchId diferente:', data.matchId, 'vs', this.matchId);
-      return;
-    }
-
-    const currentPlayerValue = this.currentPlayer();
-    const isTimeoutForCurrentPlayer = data.playerId && currentPlayerValue &&
-      (data.playerId === currentPlayerValue.displayName ||
-        data.playerId === currentPlayerValue.summonerName ||
-        data.playerId === currentPlayerValue.name);
-
-    if (isTimeoutForCurrentPlayer) {
-      logDraft('⏰ [DraftPickBan] Timeout para o jogador atual, fechando modais');
-      this.showChampionModal.set(false);
-      this.showConfirmationModal.set(false);
-      this.isWaitingBackend.set(false);
-    }
-
-    // ✅ CRÍTICO: Forçar detecção de mudanças para OnPush
-    this.cdr.markForCheck();
-    logDraft('⏰ [DraftPickBan] Timeout processado com sucesso');
-  }
 
   // ✅ MÉTODOS AUXILIARES
 

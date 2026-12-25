@@ -48,6 +48,7 @@
             >
               <img [src]="ban.image" [alt]="ban.name" class="ban-img" />
               <span class="ban-name">{{ ban.name }}</span>
+              <span class="auto-choice" *ngIf="isAutomaticChoice(ban)">escolha automática</span>
             </div>
             <!-- Slots vazios para completar 5 bans -->
             <div
@@ -103,6 +104,7 @@
                     class="champion-img"
                   />
                   <span class="champion-name"> {{ slot.champion.name }} </span>
+                  <span class="auto-choice" *ngIf="isAutomaticChoice(slot.champion)">escolha automática</span>
                 </div>
                 <div class="champion-placeholder" *ngIf="!slot.champion">?</div>
               </div>
@@ -124,6 +126,7 @@
             >
               <img [src]="ban.image" [alt]="ban.name" class="ban-img" />
               <span class="ban-name">{{ ban.name }}</span>
+              <span class="auto-choice" *ngIf="isAutomaticChoice(ban)">escolha automática</span>
             </div>
             <!-- Slots vazios para completar 5 bans -->
             <div
@@ -179,6 +182,7 @@
                     class="champion-img"
                   />
                   <span class="champion-name">{{ slot.champion.name }}</span>
+                  <span class="auto-choice" *ngIf="isAutomaticChoice(slot.champion)">escolha automática</span>
                 </div>
                 <div class="champion-placeholder" *ngIf="!slot.champion">?</div>
               </div>
@@ -214,10 +218,10 @@
       <button
         class="btn btn-success btn-lg btn-confirm"
         (click)="confirmFinalDraft()"
-        [disabled]="isConfirming()"
+        [disabled]="isConfirming() || isMeConfirmed()"
         [class.loading]="isConfirming()"
       >
-        <span *ngIf="!isConfirming()">✅ Confirmar Draft Final</span>
+        <span *ngIf="!isConfirming()">{{ isMeConfirmed() ? '✅ Confirmado' : '✅ Confirmar Draft Final' }}</span>
         <span *ngIf="isConfirming()">⏳ Confirmando...</span>
       </button>
     </div>

@@ -225,8 +225,7 @@ async def get_draft_service(
 
 
 def get_draft_confirmation_service(
-    idempotency_service: IdempotencyService = Depends(get_idempotency_service),
     match_service: MatchService = Depends(get_match_service),
 ) -> DraftConfirmationService:
     """Retorna DraftConfirmationService."""
-    return DraftConfirmationService(idempotency_service, match_service)
+    return DraftConfirmationService(match_service)

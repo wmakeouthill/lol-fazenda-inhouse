@@ -253,4 +253,35 @@ describe('Aceite, cancelamento e contadores', () => {
     expect(draft.timeRemaining()).toBe(24);
     fixture.destroy();
   });
+
+  it('E84: o app confirma que recebeu o início do draft e do jogo', () => {
+    const fixture = TestBed.createComponent(App);
+    const app = fixture.componentInstance as any;
+    app.currentPlayer = eu;
+    const enviado = spyOn(TestBed.inject(ApiService), 'sendWebSocketMessage');
+    const eventos = TestBed.inject(ElectronEventsService);
+
+    eventos.draftStarted.set({ matchId: 7, version: 1 });
+    fixture.detectChanges();
+    eventos.gameStarted.set({ matchId: 7 });
+    fixture.detectChanges();
+
+    expect(enviado.calls.allArgs().map(([m]: any) => [m.type, m.matchId])).toEqual(
+      jasmine.arrayContaining([['draft_acknowledged', 7], ['game_acknowledged', 7]])
+    );
+    fixture.destroy();
+  });
+
+  it('E78: confirmação de outra partida não tira do draft atual', () => {
+    const app = novoApp();
+    app.inDraftPhase = true;
+    app.draftData = { matchId: 7 };
+
+    app.handleDraftConfirmed({ matchId: 6 });
+    expect(app.inDraftPhase).toBeTrue();
+
+    app.handleDraftConfirmed({ matchId: 7 });
+    expect(app.inGamePhase).toBeTrue();
+  });
 });
+

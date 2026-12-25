@@ -303,4 +303,48 @@ describe('Draft: estado vindo do servidor', () => {
     updated(serverState(20));
     expect(fixture.nativeElement.textContent).toContain('Ir para Confirmação');
   });
+
+  const confirmations = async (count: number, version: number) => {
+    events.draftConfirmationUpdate.set({ matchId: 7, confirmations: NAMES.slice(0, count), confirmedCount: count, version });
+    settle();
+  };
+
+  it('E80: placar mais velho não volta a contagem de confirmados', async () => {
+    await create(0, serverState(20));
+    await confirmations(3, 24);
+    await confirmations(2, 23);
+    expect(component.confirmationData().confirmations.length).toBe(3);
+    await confirmations(4, 25);
+    expect(component.confirmationData().confirmations.length).toBe(4);
+  });
+
+  it('E81: fechada para olhar o draft, a confirmação não reabre por um estado novo', async () => {
+    await create(0, serverState(20));
+    expect(component.showConfirmationModal()).toBeTrue();
+    component.onConfirmationModalClose();
+    updated(serverState(20, { version: 30 }));
+    expect(component.showConfirmationModal()).toBeFalse();
+  });
+
+  it('E81: fechar o seletor logo depois de abrir a edição não o reabre', async () => {
+    await create(0, serverState(20));
+    component.onConfirmationModalEditPick({ playerId: NAMES[0], phaseIndex: 10 });
+    component.onChampionModalClose();
+    settle();
+    expect(component.showChampionModal()).toBeFalse();
+    expect(component.isEditingMode()).toBeFalse();
+  });
+
+  it('E81: retrato pedido durante outro é pedido de novo', async () => {
+    await create();
+    const ask = () => (component as any).refreshSnapshot();
+    void ask();
+    void ask();
+    const first = snapshots();
+    expect(first.length).toBe(1);
+    first[0].flush(serverState(2));
+    await micro();
+    await micro();
+    expect(snapshots().length).toBe(1);
+  });
 });

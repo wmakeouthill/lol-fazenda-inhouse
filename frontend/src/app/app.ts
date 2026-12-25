@@ -232,6 +232,8 @@ export class App implements OnInit, OnDestroy {
     console.log('🔧 [App] Registrando listener para draftStarted$...');
     this.electronEvents.draftStarted$.subscribe(draftData => {
       console.log('🎯🎯🎯 [App] draftStarted$ DISPARADO!', draftData);
+      // sem a confirmação o Electron reenvia este começo de draft a quem recarrega a tela
+      if (draftData) this.sendDraftAcknowledgment(draftData.matchId);
       if (draftData && this.isStaleDraftState(draftData)) return;
       if (draftData) {
         console.log('🎯 [App] draft-started recebido:', {
@@ -920,6 +922,7 @@ export class App implements OnInit, OnDestroy {
    * ✅ NOVO: Draft confirmado - ir para game in progress
    */
   private handleDraftConfirmed(confirmedData: any) {
+    if (this.isOtherMatch(confirmedData?.data || confirmedData)) return;
     console.log('✅ [App] Draft confirmado, iniciando jogo...');
     this.inDraftPhase = false;
     this.inGamePhase = true;
@@ -1318,13 +1321,6 @@ export class App implements OnInit, OnDestroy {
   }
 
   // ===== Missing helper methods (minimal implementations) =====
-  private async loadPlayerDataWithRetry(): Promise<void> {
-    return new Promise((resolve) => {
-      this.loadPlayerData();
-      resolve();
-    });
-  }
-
   private async identifyPlayerSafely(): Promise<void> {
     console.log('🔍 [App] identifyPlayerSafely() chamado, currentPlayer:', !!this.currentPlayer);
     if (!this.currentPlayer) {
@@ -2212,31 +2208,6 @@ export class App implements OnInit, OnDestroy {
         this.addNotification('success', 'Jogo Iniciado!', 'A partida está em andamento');
         break;
 
-      case 'active_sessions_list':
-        // ✅ NOVO: Processar lista de sessões ativas
-        console.log('📋 [Player-Sessions] ===== LISTA DE SESSÕES ATIVAS RECEBIDA =====');
-        console.log('📋 [Player-Sessions] Total de sessões:', message.totalSessions);
-        console.log('📋 [Player-Sessions] Sessões identificadas:', message.identifiedSessions);
-        console.log('📋 [Player-Sessions] Sessões locais:', message.localSessions);
-
-        if (message.sessions && message.sessions.length > 0) {
-          console.log('📋 [Player-Sessions] === DETALHES DAS SESSÕES ===');
-          message.sessions.forEach((session: any, index: number) => {
-            console.log(`📋 [Player-Sessions] Sessão ${index + 1}:`);
-            console.log(`📋 [Player-Sessions]   - Session ID: ${session.sessionId}`);
-            console.log(`📋 [Player-Sessions]   - Summoner: ${session.summonerName || 'N/A'}`);
-            console.log(`📋 [Player-Sessions]   - PUUID: ${session.puuid || 'N/A'}`);
-            console.log(`📋 [Player-Sessions]   - Conectado em: ${session.connectedAt || 'N/A'}`);
-            console.log(`📋 [Player-Sessions]   - Última atividade: ${session.lastActivity || 'N/A'}`);
-            console.log(`📋 [Player-Sessions]   - IP: ${session.ip || 'N/A'}`);
-            console.log(`📋 [Player-Sessions]   - User Agent: ${session.userAgent || 'N/A'}`);
-          });
-        } else {
-          console.log('📋 [Player-Sessions] Nenhuma sessão identificada encontrada');
-        }
-        console.log('📋 [Player-Sessions] ================================================');
-        break;
-
       default:
         // outras mensagens tratadas por componentes específicos
         break;
@@ -2392,18 +2363,6 @@ export class App implements OnInit, OnDestroy {
 
   private stopDraftPolling(): void {
     // Placeholder: implementar se houver polling específico do draft
-  }
-
-  private forceDraftSyncImmediate(matchId: number, reason: string): void {
-    if (!matchId) {
-      return;
-    }
-
-    this.apiService.sendWebSocketMessage({
-      type: 'request_draft_state',
-      matchId,
-      reason
-    });
   }
 
   private async savePlayerData(player: any): Promise<void> {
@@ -2740,9 +2699,6 @@ export class App implements OnInit, OnDestroy {
       // ✅ NOVO: Notificar Electron sobre entrada na fila (PROATIVO)
       this.notifyElectronQueueEntry();
 
-      // ✅ NOVO: Solicitar lista de sessões ativas após entrar na fila
-      this.requestActiveSessionsList();
-
       // ✅ REFATORADO: Usar signal para mudança instantânea na UI
       this._isInQueueSignal.set(true);
       this.markBackendAction(); // Marcar que acabamos de fazer uma ação no backend
@@ -2924,130 +2880,6 @@ export class App implements OnInit, OnDestroy {
       this.matchResponse = 'idle';
       this.cdr.markForCheck();
       this.addNotification('error', 'Erro', error.message || 'Falha ao aceitar partida');
-    }
-  }
-
-  // ✅ NOVO: Método para confirmar pick do jogador humano com sincronização forçada
-  async confirmPlayerPick(championId: number, actionId: number): Promise<void> {
-    console.log('🎯 [App] === CONFIRMANDO PICK DO JOGADOR ===');
-    logApp('🎯 [App] PLAYER_PICK_CONFIRM', {
-      championId,
-      actionId,
-      matchId: this.draftData?.matchId,
-      playerName: this.currentPlayer?.summonerName,
-      timestamp: new Date().toISOString()
-    });
-
-    if (!this.draftData?.matchId || !this.currentPlayer?.summonerName) {
-      console.error('❌ [App] Dados insuficientes para confirmar pick');
-      this.addNotification('error', 'Erro', 'Dados do draft não disponíveis');
-      return;
-    }
-
-    try {
-      // ✅ Enviar pick para o backend via WebSocket
-      this.apiService.sendWebSocketMessage({
-        type: 'draft_action',
-        data: {
-          matchId: this.draftData.matchId,
-          playerId: this.currentPlayer.summonerName,
-          action: 'pick',
-          championId: championId,
-          actionId: actionId,
-          timestamp: Date.now()
-        }
-      });
-
-      console.log('✅ [App] Pick confirmado no backend');
-      logApp('✅ [App] PLAYER_PICK_SUCCESS', {
-        championId,
-        actionId,
-        matchId: this.draftData.matchId,
-        playerName: this.currentPlayer.summonerName,
-        timestamp: new Date().toISOString()
-      });
-
-      // ✅ FORÇAR SINCRONIZAÇÃO IMEDIATA após confirmação
-      console.log('🔄 [App] Forçando sincronização imediata após pick do jogador');
-      setTimeout(() => {
-        this.forceDraftSyncImmediate(this.draftData.matchId, 'player_pick_confirmed');
-      }, 100); // Pequeno delay para garantir que o backend processou
-
-      this.addNotification('success', 'Pick Confirmado!', 'Seu campeão foi escolhido.');
-
-    } catch (error: any) {
-      console.error('❌ [App] Erro ao confirmar pick:', error);
-      logApp('❌ [App] PLAYER_PICK_ERROR', {
-        championId,
-        actionId,
-        matchId: this.draftData?.matchId,
-        playerName: this.currentPlayer?.summonerName,
-        error: error.message || error,
-        timestamp: new Date().toISOString()
-      });
-      this.addNotification('error', 'Erro', error.message || 'Falha ao confirmar pick');
-    }
-  }
-
-  // ✅ NOVO: Método para confirmar ban do jogador humano com sincronização forçada
-  async confirmPlayerBan(championId: number, actionId: number): Promise<void> {
-    console.log('🚫 [App] === CONFIRMANDO BAN DO JOGADOR ===');
-    logApp('🚫 [App] PLAYER_BAN_CONFIRM', {
-      championId,
-      actionId,
-      matchId: this.draftData?.matchId,
-      playerName: this.currentPlayer?.summonerName,
-      timestamp: new Date().toISOString()
-    });
-
-    if (!this.draftData?.matchId || !this.currentPlayer?.summonerName) {
-      console.error('❌ [App] Dados insuficientes para confirmar ban');
-      this.addNotification('error', 'Erro', 'Dados do draft não disponíveis');
-      return;
-    }
-
-    try {
-      // ✅ Enviar ban para o backend via WebSocket
-      this.apiService.sendWebSocketMessage({
-        type: 'draft_action',
-        data: {
-          matchId: this.draftData.matchId,
-          playerId: this.currentPlayer.summonerName,
-          action: 'ban',
-          championId: championId,
-          actionId: actionId,
-          timestamp: Date.now()
-        }
-      });
-
-      console.log('✅ [App] Ban confirmado no backend');
-      logApp('✅ [App] PLAYER_BAN_SUCCESS', {
-        championId,
-        actionId,
-        matchId: this.draftData.matchId,
-        playerName: this.currentPlayer.summonerName,
-        timestamp: new Date().toISOString()
-      });
-
-      // ✅ FORÇAR SINCRONIZAÇÃO IMEDIATA após confirmação
-      console.log('🔄 [App] Forçando sincronização imediata após ban do jogador');
-      setTimeout(() => {
-        this.forceDraftSyncImmediate(this.draftData.matchId, 'player_ban_confirmed');
-      }, 100); // Pequeno delay para garantir que o backend processou
-
-      this.addNotification('success', 'Ban Confirmado!', 'Seu banimento foi realizado.');
-
-    } catch (error: any) {
-      console.error('❌ [App] Erro ao confirmar ban:', error);
-      logApp('❌ [App] PLAYER_BAN_ERROR', {
-        championId,
-        actionId,
-        matchId: this.draftData?.matchId,
-        playerName: this.currentPlayer?.summonerName,
-        error: error.message || error,
-        timestamp: new Date().toISOString()
-      });
-      this.addNotification('error', 'Erro', error.message || 'Falha ao confirmar ban');
     }
   }
 
@@ -5278,25 +5110,6 @@ export class App implements OnInit, OnDestroy {
 
     this.lastRefreshTime = now;
     this.refreshQueueStatus();
-  }
-
-  /**
-   * ✅ NOVO: Solicita lista de sessões ativas do backend
-   *
-   * Usado para debug e verificação de vinculação player-sessão
-   */
-  private requestActiveSessionsList(): void {
-    try {
-      console.log('📋 [Player-Sessions] Solicitando lista de sessões ativas...');
-
-      // Enviar mensagem via WebSocket para o backend
-      this.apiService.sendWebSocketMessage({
-        type: 'get_active_sessions'
-      });
-      console.log('📋 [Player-Sessions] Mensagem get_active_sessions enviada via WebSocket');
-    } catch (error) {
-      console.error('❌ [Player-Sessions] Erro ao solicitar sessões ativas:', error);
-    }
   }
 
   // ✅ NOVO: Notificar Electron sobre entrada na fila (PROATIVO)

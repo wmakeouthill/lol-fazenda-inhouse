@@ -5,10 +5,8 @@ from app.interfaces.grpc.errors import fail
 from app.application.services.draft_service import get_draft_service
 from app.infrastructure.external.champion_service import get_champion_service
 from app.application.services.draft_confirmation_service import DraftConfirmationService
-from app.application.services.idempotency_service import IdempotencyService
 from app.application.services.match_service import MatchService
 from app.application.services.session_ownership_service import is_custom_session_owner
-from app.infrastructure.repositories.idempotency_request_repository_impl import SQLAlchemyIdempotencyRequestRepository
 from app.infrastructure.repositories.match_repository_impl import SQLAlchemyMatchRepository
 from app.infrastructure.repositories.player_repository_impl import SQLAlchemyPlayerRepository
 from app.infrastructure.database.session import AsyncSessionLocal
@@ -223,14 +221,11 @@ class DraftServicer(draft_pb2_grpc.DraftServiceServicer):
             )
             # Cria serviços necessários diretamente
             async with AsyncSessionLocal() as session:
-                idempotency_repo = SQLAlchemyIdempotencyRequestRepository(session)
-                idempotency_service = IdempotencyService(idempotency_repo)
-                
                 match_repo = SQLAlchemyMatchRepository(session)
                 player_repo = SQLAlchemyPlayerRepository(session)
                 match_service = MatchService(match_repo, player_repo)
                 
-                confirmation_service = DraftConfirmationService(idempotency_service, match_service)
+                confirmation_service = DraftConfirmationService(match_service)
                 
                 # Confirma draft
                 result = await confirmation_service.confirm(
