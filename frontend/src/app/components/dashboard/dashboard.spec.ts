@@ -144,6 +144,32 @@ describe('Atividade Recente', () => {
     expect(tela.getMatchDuration(lida)).toBe('—');
   });
 
+  // sem a lista da Riot o serviço de verdade responde "Champion 32", nunca vazio
+  const semListaDaRiot = () => (TestBed.inject(ChampionService).getChampionName as jasmine.Spy).and.callThrough();
+  const ana = (championName: string) =>
+    partida({ participantsData: [{ summonerName: 'Ana#BR1', championId: 32, teamId: 100, championName }] });
+
+  it('E501: sem a lista da Riot, a Atividade Recente usa o nome que o servidor mandou', () => {
+    semListaDaRiot();
+
+    expect(painel([ana('Amumu')]).tela.recentMatches[0].champion).toBe('Amumu');
+  });
+
+  it('E501: sem a lista da Riot, o Histórico também', () => {
+    semListaDaRiot();
+    const tela = TestBed.createComponent(MatchHistoryComponent).componentInstance as any;
+    tela.player = eu;
+
+    const [lida] = tela.mapApiMatchesToModel([ana('Amumu')]);
+
+    expect(lida.playerStats.championName).toBe('Amumu');
+    expect(lida.team1[0].championName).toBe('Amumu');
+  });
+
+  it('E501: nome gravado que é só o número cede ao da lista', () => {
+    expect(painel([ana('Champion 32')]).tela.recentMatches[0].champion).toBe('Amumu');
+  });
+
   it('E330: sem dado aparece traço, sem pontos nem campeão inventados', () => {
     const { tela, texto } = painel([partida({
       winnerTeam: null, lpChanges: null, duration: null, participantsData: null,

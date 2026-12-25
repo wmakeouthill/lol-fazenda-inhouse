@@ -1,5 +1,5 @@
 import { fullName, nameKey, sameName } from '../../utils/names';
-import { customMatchResult, winnerTeamNumber } from '../../utils/match-result';
+import { customMatchResult, winnerTeamNumber, writtenChampionName } from '../../utils/match-result';
 import { Component, Input, OnInit, OnDestroy, ChangeDetectorRef, Inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { ApiService } from '../../services/api';
@@ -365,8 +365,8 @@ export class MatchHistoryComponent implements OnInit, OnDestroy {
           const isMe = isCurrentPlayer(p);
           return {
             name: p.summonerName,
-            champion: this.championService.getChampionName(p.championId),
-            championName: this.championService.getChampionName(p.championId),
+            champion: writtenChampionName(p) || this.championService.getChampionName(p.championId),
+            championName: writtenChampionName(p) || this.championService.getChampionName(p.championId),
             summonerName: p.summonerName,
             puuid: isMe ? (this.player?.puuid || `participant_${p.teamId}_${p.championId}`) : `participant_${p.teamId}_${p.championId}`,
             championId: p.championId,
@@ -402,8 +402,8 @@ export class MatchHistoryComponent implements OnInit, OnDestroy {
           const isMe = isCurrentPlayer(p);
           return {
             name: p.summonerName,
-            champion: this.championService.getChampionName(p.championId),
-            championName: this.championService.getChampionName(p.championId),
+            champion: writtenChampionName(p) || this.championService.getChampionName(p.championId),
+            championName: writtenChampionName(p) || this.championService.getChampionName(p.championId),
             summonerName: p.summonerName,
             puuid: isMe ? (this.player?.puuid || `participant_${p.teamId}_${p.championId}`) : `participant_${p.teamId}_${p.championId}`,
             championId: p.championId,
@@ -449,8 +449,8 @@ export class MatchHistoryComponent implements OnInit, OnDestroy {
         // Stats do jogador atual para exibição na linha principal
         playerStats: playerData ? {
           championId: playerData.championId,
-          champion: this.championService.getChampionName(playerData.championId) || playerData.championName,
-          championName: this.championService.getChampionName(playerData.championId) || playerData.championName,
+          champion: writtenChampionName(playerData) || this.championService.getChampionName(playerData.championId),
+          championName: writtenChampionName(playerData) || this.championService.getChampionName(playerData.championId),
           kills: playerData.kills || 0,
           deaths: playerData.deaths || 0,
           assists: playerData.assists || 0,

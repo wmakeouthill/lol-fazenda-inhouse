@@ -1,4 +1,4 @@
-import { customMatchResult } from '../../utils/match-result';
+import { customMatchResult, writtenChampionName } from '../../utils/match-result';
 import { Component, Input, Output, EventEmitter, OnInit, OnDestroy, OnChanges, ChangeDetectorRef, ChangeDetectionStrategy } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
@@ -918,9 +918,8 @@ export class DashboardComponent implements OnInit, OnDestroy, OnChanges {
   private convertCustomMatchesToDashboard(customMatches: any[]): any[] {
     return customMatches.map((match: any) => {
       const { won, lpChange, participant } = customMatchResult(match, this.player);
-      const written = String(participant?.championName ?? '');
-      const champion = (participant?.championId && this.championService.getChampionName(participant.championId))
-        || (/^\D/.test(written) ? written : '—');
+      const champion = writtenChampionName(participant)
+        || (participant?.championId ? this.championService.getChampionName(participant.championId) : '—');
       const kda = participant?.kills === undefined
         ? '—'
         : `${participant.kills}/${participant.deaths ?? 0}/${participant.assists ?? 0}`;

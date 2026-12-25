@@ -30,6 +30,12 @@ export function customMatchResult(match: any, player: any): {
   };
 }
 
+/** Nome de campeão que o servidor gravou; '' quando não há ou é só o número ("32", "Champion 32"). */
+export function writtenChampionName(participant: any): string {
+  const name = String(participant?.championName ?? '').trim();
+  return /^(champion[ _]?)?\d*$/i.test(name) ? '' : name;
+}
+
 /** 1 é o azul, 2 o vermelho; `null` quando o servidor não diz. */
 export function winnerTeamNumber(value: unknown): 1 | 2 | null {
   if (value === 'team1' || value === 'blue' || value === 1 || value === '1') return 1;
