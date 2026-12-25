@@ -64,6 +64,7 @@ class AcceptanceState:
     player_session_ids: dict[str, str] = field(default_factory=dict)
     started_at: datetime = field(default_factory=_utcnow)
     timeout_seconds: int = 30
+    version: int = 0
     
     @property
     def all_accepted(self) -> bool:

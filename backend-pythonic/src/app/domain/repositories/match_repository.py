@@ -15,6 +15,14 @@ from app.domain.repositories.base import BaseRepository
 
 class MatchRepository(BaseRepository[Match]):
     """Interface do repositório de partidas."""
+
+    @abstractmethod
+    async def get_by_id_for_update(self, match_id: int) -> Optional[Match]:
+        """Lê a partida travando a linha até o commit."""
+
+    @abstractmethod
+    async def commit(self) -> None:
+        """Grava o que foi feito até aqui e solta a conexão."""
     
     @abstractmethod
     async def get_active(self) -> Sequence[Match]:

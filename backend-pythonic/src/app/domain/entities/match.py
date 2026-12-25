@@ -320,6 +320,13 @@ class Match(Base):
         """Cancela a partida."""
         self.match_status = MatchStatus.CANCELLED
         self.completed_at = datetime.now()
+
+    def bump_version(self) -> int:
+        """Soma 1 na versão que as telas usam para descartar aviso velho."""
+        data = dict(self.pick_ban_data or {})
+        data["version"] = int(data.get("version") or 0) + 1
+        self.pick_ban_data = data
+        return data["version"]
     
     def link_with_lcu(
         self,

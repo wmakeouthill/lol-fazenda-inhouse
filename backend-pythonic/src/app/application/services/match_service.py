@@ -26,7 +26,7 @@ from app.domain.schemas.match_schema import (
     MatchResponse,
     MatchUpdate,
 )
-from app.infrastructure.cache.concurrency import event_bus
+from app.infrastructure.cache.concurrency import event_bus, match_stage_lock
 
 logger = logging.getLogger(__name__)
 
@@ -154,7 +154,8 @@ class MatchService:
             MatchNotFoundError: Partida não encontrada
             InvalidMatchStatusError: Status não permite transição
         """
-        match = await self._match_repo.get_by_id(match_id)
+        # linha travada: um cancelamento junto não é sobrescrito
+        match = await self._match_repo.get_by_id_for_update(match_id)
         
         if not match:
             raise MatchNotFoundError(match_id)
@@ -245,22 +246,51 @@ class MatchService:
         if not match:
             raise MatchNotFoundError(match_id)
 
-        previous_status = match.match_status
-
-        if previous_status == MatchStatus.COMPLETED:
+        if match.match_status == MatchStatus.COMPLETED:
             raise MatchAlreadyStartedError(match_id)
 
-        if previous_status == MatchStatus.CANCELLED:
+        if match.match_status == MatchStatus.CANCELLED:
             return self._to_response(match)
 
         cancel_reason = reason or "cancelled"
+
+        if match.match_status == MatchStatus.ACCEPTING:
+            from app.application.services.match_acceptance_service import (
+                get_match_acceptance_service,
+            )
+
+            acceptance = get_match_acceptance_service()
+            await self._match_repo.commit()  # solta a conexão antes de abrir outra
+            cancelled = await acceptance.cancel_while_accepting(match_id, cancel_reason)
+            if cancelled is not None:
+                # avisa antes de remover o aceite: o aviso usa as sessões guardadas nele
+                await self._publish_cancel_event(
+                    cancelled, MatchStatus.ACCEPTING, cancel_reason
+                )
+                await acceptance.cancel(match_id, cancel_reason)
+                return self._to_response(cancelled)
+            # saiu do aceite nesse meio tempo: cancela a etapa em que está agora
+
+        async with match_stage_lock(match_id).acquire():
+            match = await self._match_repo.get_by_id_for_update(match_id)
+            if not match:
+                raise MatchNotFoundError(match_id)
+            previous_status = match.match_status
+            if previous_status == MatchStatus.COMPLETED:
+                raise MatchAlreadyStartedError(match_id)
+            if previous_status == MatchStatus.CANCELLED:
+                return self._to_response(match)
+
+            self._mark_match_as_cancelled(match, cancel_reason)
+            match.match_status = MatchStatus.CANCELLED
+            match.completed_at = datetime.now(timezone.utc)
+            match.bump_version()
+            updated = await self._match_repo.update(match)
+            await self._update_players_state(match, PlayerState.IDLE)
+            await self._match_repo.commit()
+
+        # só depois de gravado: quem consultar ao receber o aviso já vê cancelada
         await self._cleanup_runtime_state(match_id, previous_status, cancel_reason)
-        self._mark_match_as_cancelled(match, cancel_reason)
-        match.match_status = MatchStatus.CANCELLED
-        match.completed_at = datetime.now(timezone.utc)
-        
-        updated = await self._match_repo.update(match)
-        await self._update_players_state(match, PlayerState.IDLE)
         await self._publish_cancel_event(updated, previous_status, cancel_reason)
 
         return self._to_response(updated)
@@ -479,6 +509,7 @@ class MatchService:
             "match_id": match.id,
             "matchId": match.id,
             "reason": reason,
+            "version": int((match.pick_ban_data or {}).get("version") or 0),
             "status": MatchStatus.CANCELLED.value,
             "players": players,
             "recipients": players,

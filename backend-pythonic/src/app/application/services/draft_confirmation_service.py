@@ -35,7 +35,7 @@ from app.domain.exceptions import (
     SessionNotOwnerError,
 )
 from app.domain.schemas.match_schema import MatchResponse
-from app.infrastructure.cache.concurrency import DistributedLock, event_bus
+from app.infrastructure.cache.concurrency import event_bus, match_stage_lock
 from app.infrastructure.database.session import AsyncSessionLocal
 
 logger = logging.getLogger(__name__)
@@ -99,12 +99,11 @@ class DraftConfirmationService:
         async with AsyncSessionLocal() as session:
             persistence_service = DraftPersistenceService(session)
             # linha travada até o commit: 10 cliques juntos não se sobrescrevem
-            pick_ban_data = await persistence_service.get_pick_ban_data(
-                match_id, for_update=True
-            )
+            locked = await persistence_service.lock_match(match_id)
 
-            if not pick_ban_data:
+            if not locked or not locked[1]:
                 raise MatchNotFoundError(match_id)
+            match_status, pick_ban_data = locked
 
             jogadores = build_recipients_from_pick_ban_data(pick_ban_data)
             summoner_name = stored_name(jogadores, summoner_name) or summoner_name
@@ -128,6 +127,13 @@ class DraftConfirmationService:
                     "draft_complete",
                 )
 
+            # depois do começo só a repetição passa, sem gravar nem avisar
+            ja_comecou = match_status == MatchStatus.IN_PROGRESS.value
+            if not ja_comecou and match_status != MatchStatus.DRAFT.value:
+                raise InvalidMatchStatusError(
+                    match_id, match_status, MatchStatus.DRAFT.value
+                )
+
             confirmados = list(pick_ban_data.get("confirmations") or [])
             if stored_name(confirmados, summoner_name) is None:
                 confirmados.append(summoner_name)
@@ -138,10 +144,11 @@ class DraftConfirmationService:
             pick_ban_data["totalPlayers"] = TOTAL_PLAYERS
             pick_ban_data["allConfirmed"] = confirmed_count >= TOTAL_PLAYERS
 
-            await persistence_service._update_pick_ban_data(match_id, pick_ban_data)
+            if not ja_comecou:
+                await persistence_service._update_pick_ban_data(match_id, pick_ban_data)
 
-
-        await self._broadcast_confirmation_update(match_id, pick_ban_data)
+        if not ja_comecou:
+            await self._broadcast_confirmation_update(match_id, pick_ban_data)
 
         game_data = None
         if pick_ban_data["allConfirmed"]:
@@ -258,11 +265,8 @@ class DraftConfirmationService:
     ) -> dict[str, Any]:
         """Transiciona a partida para IN_PROGRESS quando todos confirmaram."""
         try:
-            lock = DistributedLock(
-                f"draft-confirmation-transition:{match_id}",
-                ttl_seconds=15,
-            )
-            async with lock.acquire():
+            # a etapa fica travada até o aviso sair: um cancelamento entra depois
+            async with match_stage_lock(match_id).acquire():
                 async with AsyncSessionLocal() as session:
                     persistence_service = DraftPersistenceService(session)
                     match_service = self._build_match_service(session)
@@ -305,23 +309,22 @@ class DraftConfirmationService:
 
                     updated_match = await match_service.get_by_id(match_id)
 
-            await self._start_monitoring(updated_match)
-            game_data = await self._build_game_data(
-                updated_match,
-                current_pick_ban_data,
-            )
-            await self._broadcast_confirmed(
-                updated_match,
-                current_pick_ban_data,
-                game_data,
-            )
+                await self._start_monitoring(updated_match)
+                game_data = await self._build_game_data(
+                    updated_match,
+                    current_pick_ban_data,
+                )
+                await self._broadcast_confirmed(
+                    updated_match,
+                    current_pick_ban_data,
+                    game_data,
+                )
 
-            logger.info(
-                "[DraftConfirmation] Partida %s transicionou para IN_PROGRESS "
-                "apos confirmacao de todos os jogadores",
-                match_id,
-            )
-
+                logger.info(
+                    "[DraftConfirmation] Partida %s transicionou para IN_PROGRESS "
+                    "apos confirmacao de todos os jogadores",
+                    match_id,
+                )
 
             return game_data
         except Exception as exc:

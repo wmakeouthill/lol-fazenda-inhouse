@@ -25,7 +25,11 @@ from app.infrastructure.cache.state_manager import (
     AcceptanceState,
     state_manager,
 )
-from app.infrastructure.cache.concurrency import event_bus
+from app.infrastructure.cache.concurrency import (
+    DistributedLock,
+    event_bus,
+    match_stage_lock,
+)
 from app.infrastructure.config.settings import settings
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy import select
@@ -144,13 +148,7 @@ class MatchAcceptanceService:
         # Inicia timer DEPOIS de notificar (para não bloquear)
         self._start_timer(match_id, timeout)
 
-        # Auto-accept bots (se habilitado)
-        if self._auto_accept_bots:
-            tarefa = asyncio.create_task(
-                self._auto_accept_bot_players(match_id, player_names)
-            )
-            self._background_tasks.add(tarefa)
-            tarefa.add_done_callback(self._background_tasks.discard)
+        self._schedule_bot_accepts(match_id, player_names)
         
         return state
 
@@ -162,6 +160,7 @@ class MatchAcceptanceService:
         started_at: Optional[datetime] = None,
         timeout_seconds: Optional[int] = None,
         player_session_ids: Optional[dict[str, str]] = None,
+        version: int = 0,
     ) -> str:
         """
         Reconstroi sessao de aceitacao em memoria a partir do estado persistido.
@@ -188,6 +187,7 @@ class MatchAcceptanceService:
                 player_session_ids=player_session_ids,
             )
             state.started_at = normalized_started_at
+            state.version = version
 
             for player_name, accepted in (player_statuses or {}).items():
                 if player_name in state.players:
@@ -222,6 +222,10 @@ class MatchAcceptanceService:
             )
         elif outcome == "timed_out":
             await self._handle_timeout(match_id)
+        else:
+            self._schedule_bot_accepts(
+                match_id, [n for n, ok in state.players.items() if ok is None]
+            )
 
         return outcome
     
@@ -277,7 +281,7 @@ class MatchAcceptanceService:
                 )
             
             # Registra aceitação no banco (fonte de verdade)
-            await self._record_acceptance(match_id, summoner_name, accepted=True)
+            version = await self._record_acceptance(match_id, summoner_name, accepted=True)
 
             # Registra aceitação em memória
             await state_manager.accept_match(match_id, summoner_name)
@@ -286,6 +290,7 @@ class MatchAcceptanceService:
             state = await state_manager.get_acceptance_state(match_id)
             if not state:
                 raise MatchNotFoundError(match_id)
+            state.version = version
             
             # Calcula status
             accepted_count = sum(1 for v in state.players.values() if v is True)
@@ -314,6 +319,7 @@ class MatchAcceptanceService:
                 "total_count": total_count,
                 "all_accepted": state.all_accepted,
                 "customSessionId": custom_session_id,
+                "version": version,
             })
             
             logger.info(
@@ -377,7 +383,7 @@ class MatchAcceptanceService:
                 )
             
             # Registra recusa no banco (fonte de verdade)
-            await self._record_acceptance(match_id, summoner_name, accepted=False)
+            version = await self._record_acceptance(match_id, summoner_name, accepted=False)
 
             # Registra recusa em memória
             await state_manager.decline_match(match_id, summoner_name)
@@ -386,6 +392,7 @@ class MatchAcceptanceService:
             state = await state_manager.get_acceptance_state(match_id)
             if not state:
                 raise MatchNotFoundError(match_id)
+            state.version = version
             
             # Calcula status
             accepted_count = sum(1 for v in state.players.values() if v is True)
@@ -409,6 +416,7 @@ class MatchAcceptanceService:
                 "match_id": match_id,
                 "summoner_name": summoner_name,
                 "customSessionId": custom_session_id,
+                "version": version,
             })
             
             # Recusa cancela a partida
@@ -538,6 +546,7 @@ class MatchAcceptanceService:
                     "timeoutSeconds": state.timeout_seconds,
                     "players": recipients,
                     "recipients": recipients,
+                    "version": state.version,
                 })
                 
                 if remaining > 0:
@@ -613,6 +622,7 @@ class MatchAcceptanceService:
                 "accepted": accepted_players,
                 "declined": declined_players,
                 "pending": pending_players,
+                "version": state.version,
             })
             
             await self._complete_acceptance(
@@ -622,81 +632,61 @@ class MatchAcceptanceService:
                 not_accepted=not_accepted
             )
     
-    async def _return_players_to_queue(
+    async def _requeue(
         self,
+        queue_repo: Any,
+        player_repo: Any,
         summoner_names: list[str],
         participants_data: list[dict[str, object]] | None = None,
         pick_ban_data: dict | None = None,
     ) -> None:
-        """
-        Retorna jogadores à fila após timeout.
-        
-        Args:
-            summoner_names: Lista de jogadores que aceitaram
-        """
-        from app.infrastructure.database.session import AsyncSessionLocal
-        from app.infrastructure.repositories.queue_player_repository_impl import SQLAlchemyQueuePlayerRepository
-        from app.infrastructure.repositories.player_repository_impl import SQLAlchemyPlayerRepository
+        """Devolve à fila quem aceitou, com as rotas e o lugar de antes. Sem commit."""
         from app.domain.entities.queue_player import QueuePlayer
         from app.domain.enums.player_state import PlayerState
-        from app.application.services.queue_service import QueueService, publish_queue_update
-        
+
         participant_map = self._build_participant_map(
             participants_data,
             pick_ban_data,
         )
 
-        async with AsyncSessionLocal() as session:
-            queue_repo = SQLAlchemyQueuePlayerRepository(session)
-            player_repo = SQLAlchemyPlayerRepository(session)
-            
-            for name in summoner_names:
-                entry = participant_map.get(name.lower()) or {}
-                player = await player_repo.get_by_summoner_name(name)
-                primary_lane = self._normalize_lane(
-                    entry.get("primaryLane") or entry.get("primary_lane")
+        for name in summoner_names:
+            entry = participant_map.get(name.lower()) or {}
+            player = await player_repo.get_by_summoner_name(name)
+            primary_lane = self._normalize_lane(
+                entry.get("primaryLane") or entry.get("primary_lane")
+            )
+            secondary_lane = self._normalize_lane(
+                entry.get("secondaryLane") or entry.get("secondary_lane")
+            )
+            custom_lp = int(player.custom_lp or 0) if player else self._coerce_int(
+                entry.get("customLp") or entry.get("custom_lp"),
+                0,
+            )
+            custom_mmr = (
+                int(player.custom_mmr)
+                if player and player.custom_mmr
+                else self._coerce_int(
+                    entry.get("mmr") or entry.get("customMmr") or entry.get("custom_mmr"),
+                    1000,
                 )
-                secondary_lane = self._normalize_lane(
-                    entry.get("secondaryLane") or entry.get("secondary_lane")
-                )
-                custom_lp = int(player.custom_lp or 0) if player else self._coerce_int(
-                    entry.get("customLp") or entry.get("custom_lp"),
-                    0,
-                )
-                custom_mmr = (
-                    int(player.custom_mmr)
-                    if player and player.custom_mmr
-                    else self._coerce_int(
-                        entry.get("mmr") or entry.get("customMmr") or entry.get("custom_mmr"),
-                        1000,
-                    )
-                )
-
-                # Cria entrada na fila novamente
-                queue_player = QueuePlayer(
-                    summoner_name=name,
-                    primary_lane=primary_lane,
-                    secondary_lane=secondary_lane,
-                    custom_lp=custom_lp,
-                    custom_mmr=custom_mmr,
-                    custom_session_id=entry.get("customSessionId"),
-                )
-                if entry.get("joinTime"):  # quem não teve culpa mantém o lugar
-                    queue_player.join_time = datetime.fromisoformat(str(entry["joinTime"]))
-                await queue_repo.remove_by_summoner_name(name)
-                await queue_repo.add(queue_player)
-                
-                # Volta estado para IN_QUEUE
-                await player_repo.update_state(name, PlayerState.IN_QUEUE)
-            
-            await session.commit()
-            
-            logger.info(
-                f"[Timeout] ✅ {len(summoner_names)} jogadores retornados à fila: {summoner_names}"
             )
 
-            state = await QueueService(player_repo, queue_repo).get_queue_state()
-            await publish_queue_update(state, [p.summoner_name for p in state.players])
+            # Cria entrada na fila novamente
+            queue_player = QueuePlayer(
+                summoner_name=name,
+                primary_lane=primary_lane,
+                secondary_lane=secondary_lane,
+                custom_lp=custom_lp,
+                custom_mmr=custom_mmr,
+                custom_session_id=entry.get("customSessionId"),
+            )
+            if entry.get("joinTime"):  # quem não teve culpa mantém o lugar
+                queue_player.join_time = datetime.fromisoformat(str(entry["joinTime"]))
+            await queue_repo.remove_by_summoner_name(name)
+            await queue_repo.add(queue_player)
+            
+            # Volta estado para IN_QUEUE
+            await player_repo.update_state(name, PlayerState.IN_QUEUE)
 
     @staticmethod
     def _normalize_lane(value: object | None) -> str:
@@ -796,6 +786,16 @@ class MatchAcceptanceService:
         logger.warning(
             f"[Penalty] ⚠️ {len(summoner_names)} jogadores com dodge: {summoner_names}"
         )
+
+    def _schedule_bot_accepts(self, match_id: int, player_names: list[str]) -> None:
+        """Aceita pelos bots em segundo plano, se habilitado."""
+        if not self._auto_accept_bots:
+            return
+        tarefa = asyncio.create_task(
+            self._auto_accept_bot_players(match_id, player_names)
+        )
+        self._background_tasks.add(tarefa)
+        tarefa.add_done_callback(self._background_tasks.discard)
 
     async def _auto_accept_bot_players(
         self,
@@ -965,8 +965,8 @@ class MatchAcceptanceService:
         match_id: int,
         summoner_name: str,
         accepted: bool,
-    ) -> None:
-        """Registra aceitação/recusa no banco com proteção de duplicidade."""
+    ) -> int:
+        """Registra aceitação/recusa no banco e devolve a nova versão da partida."""
         from app.infrastructure.database.session import AsyncSessionLocal
         from app.domain.entities.match_acceptance import MatchAcceptance
         from sqlalchemy.dialects.postgresql import insert
@@ -974,10 +974,10 @@ class MatchAcceptanceService:
         from app.domain.entities.match import Match
 
         async with AsyncSessionLocal() as session:
-            match_status = await session.scalar(
-                select(Match.status).where(Match.id == match_id).with_for_update()
+            match = await session.scalar(
+                select(Match).where(Match.id == match_id).with_for_update()
             )
-            if match_status != MatchStatus.ACCEPTING.value:
+            if not match or match.status != MatchStatus.ACCEPTING.value:
                 raise AcceptanceExpiredError(match_id)
 
             stmt = (
@@ -994,13 +994,13 @@ class MatchAcceptanceService:
 
             try:
                 result = cast(CursorResult[Any], await session.execute(stmt))
-                await session.commit()
+                if (result.rowcount or 0) > 0:
+                    version = match.bump_version()
+                    await session.commit()
+                    return version
+                await session.rollback()
             except IntegrityError:
                 await session.rollback()
-                result = None
-
-            if result is not None and (result.rowcount or 0) > 0:
-                return
 
             existing = await session.execute(
                 select(MatchAcceptance).where(
@@ -1044,20 +1044,23 @@ class MatchAcceptanceService:
         if success:
             logger.info(f"[Acceptance] ✅ Match {match_id} - Todos aceitaram! Iniciando draft...")
             
-            # PASSO 1: Atualiza banco PRIMEIRO (fonte de verdade)
-            await self._update_match_status_to_draft(match_id)
-            
-            # PASSO 2: Notifica que todos aceitaram (via WebSocket)
-            await event_bus.publish("match.all_accepted", {
-                "match_id": match_id,
-                "matchId": match_id,
-                "allAccepted": True,
-                "players": player_names,
-                "recipients": player_names,
-            })
-            
-            # PASSO 3: Inicia draft (que também atualiza banco e propaga via WebSocket)
-            await self._start_draft_phase(match_id)
+            # etapa travada até o draft sair: um cancelamento junto entra depois
+            async with match_stage_lock(match_id).acquire():
+                # PASSO 1: Atualiza banco PRIMEIRO (fonte de verdade)
+                version = await self._update_match_status_to_draft(match_id)
+                if version is not None:
+                    # PASSO 2: Notifica que todos aceitaram (via WebSocket)
+                    await event_bus.publish("match.all_accepted", {
+                        "match_id": match_id,
+                        "matchId": match_id,
+                        "allAccepted": True,
+                        "players": player_names,
+                        "recipients": player_names,
+                        "version": version,
+                    })
+                    
+                    # PASSO 3: Inicia draft (que também atualiza banco e propaga via WebSocket)
+                    await self._start_draft_phase(match_id)
         else:
             # Partida cancelada
             reason = "timeout" if timed_out else f"declined_by_{declined_by}"
@@ -1067,19 +1070,11 @@ class MatchAcceptanceService:
                 f"Motivo: {reason}, Não aceitaram: {not_accepted or []}"
             )
             
-            # Atualiza banco PRIMEIRO: cancela a partida e só depois devolve à fila,
-            # senão o "todos para IDLE" apagaria o estado de quem voltou
-            match = await self._cancel_match_in_db(match_id, reason)
-            accepted_players = [
-                name for name, accepted in (state.players if state else {}).items()
-                if accepted is True
-            ]
-            if match and accepted_players:
-                await self._return_players_to_queue(
-                    accepted_players,
-                    participants_data=match.participants_data,
-                    pick_ban_data=match.pick_ban_data,
-                )
+            # Atualiza banco PRIMEIRO; se outro já cancelou, ele já avisou
+            match = await self.cancel_while_accepting(match_id, reason)
+            if match is None:
+                await state_manager.remove_acceptance(match_id)
+                return
             
             # Depois propaga via WebSocket
             await event_bus.publish("match.cancelled", {
@@ -1090,12 +1085,13 @@ class MatchAcceptanceService:
                 "not_accepted": not_accepted or [],
                 "players": player_names,
                 "recipients": player_names,
+                "version": int((match.pick_ban_data or {}).get("version") or 0),
             })
         
         # Remove estado de aceitação (após atualizar banco)
         await state_manager.remove_acceptance(match_id)
     
-    async def _update_match_status_to_draft(self, match_id: int) -> None:
+    async def _update_match_status_to_draft(self, match_id: int) -> Optional[int]:
         """
         Atualiza status da match para DRAFT no banco (fonte de verdade).
         
@@ -1117,7 +1113,7 @@ class MatchAcceptanceService:
             match = await match_repo.get_by_id(match_id)
             if not match:
                 logger.error(f"[Acceptance] Match {match_id} não encontrada para atualizar status")
-                return
+                return None
             
             # Atualiza status da match para DRAFT somente se estiver ACCEPTING
             result = cast(CursorResult[Any], await session.execute(
@@ -1130,7 +1126,7 @@ class MatchAcceptanceService:
                 logger.warning(
                     f"[Acceptance] Match {match_id} já não está em ACCEPTING, ignorando transição"
                 )
-                return
+                return None
             
             # Atualiza estado dos jogadores para IN_DRAFT (seguindo regras do Spring backend)
             all_players = (
@@ -1140,40 +1136,86 @@ class MatchAcceptanceService:
             for player_name in all_players:
                 await player_repo.update_state(player_name, PlayerState.IN_DRAFT)
             
+            # o update acima travou a linha: relê antes de somar a versão
+            await session.refresh(match)
+            version = match.bump_version()
             await session.commit()
             
             logger.info(
                 f"[Acceptance] ✅ Match {match_id} e {len(all_players)} jogadores "
                 f"atualizados para DRAFT no banco (fonte de verdade)"
             )
+            return version
     
-    async def _cancel_match_in_db(self, match_id: int, reason: str) -> Any:
+    async def cancel_while_accepting(self, match_id: int, reason: str) -> Any:
         """
-        Cancela a partida que ainda está em aceite e devolve os jogadores para IDLE.
+        Cancela a partida que ainda está em aceite: libera os 10 e devolve à fila
+        quem aceitou, tudo na mesma transação.
 
         Retorna a partida cancelada, ou None se ela já tinha saído do aceite.
         """
         from app.infrastructure.database.session import AsyncSessionLocal
         from app.infrastructure.repositories.player_repository_impl import SQLAlchemyPlayerRepository
+        from app.infrastructure.repositories.queue_player_repository_impl import (
+            SQLAlchemyQueuePlayerRepository,
+        )
+        from app.application.services.queue_service import QueueService, publish_queue_update
         from app.domain.entities.match import Match
+        from app.domain.entities.match_acceptance import MatchAcceptance
         from app.domain.enums.player_state import PlayerState
-        
-        async with AsyncSessionLocal() as session:
-            player_repo = SQLAlchemyPlayerRepository(session)
-            
-            match = await session.scalar(
-                select(Match).where(Match.id == match_id).with_for_update()
-            )
-            if not match or match.status != MatchStatus.ACCEPTING.value:
-                return None
 
-            match.cancel()
-            for player_name in [*match.team1_players, *match.team2_players]:
-                await player_repo.update_state(player_name, PlayerState.IDLE)
-            
-            await session.commit()
-            logger.info(f"[Acceptance] Match {match_id} cancelada no banco: {reason}")
-            return match
+        fila = None
+        async with DistributedLock("queue").acquire():
+            async with AsyncSessionLocal() as session:
+                player_repo = SQLAlchemyPlayerRepository(session)
+                queue_repo = SQLAlchemyQueuePlayerRepository(session)
+
+                match = await session.scalar(
+                    select(Match).where(Match.id == match_id).with_for_update()
+                )
+                if not match or match.status != MatchStatus.ACCEPTING.value:
+                    return None
+
+                accepted = list(await session.scalars(
+                    select(MatchAcceptance.summoner_name)
+                    .where(MatchAcceptance.match_id == match_id)
+                    .where(MatchAcceptance.accepted.is_(True))
+                    .order_by(MatchAcceptance.id)
+                ))
+
+                match.cancel()
+                match.pick_ban_data = {
+                    **(match.pick_ban_data or {}),
+                    "status": MatchStatus.CANCELLED.value,
+                    "phase": MatchStatus.CANCELLED.value,
+                    "cancelReason": reason,
+                }
+                match.bump_version()
+                for player_name in [*match.team1_players, *match.team2_players]:
+                    await player_repo.update_state(player_name, PlayerState.IDLE)
+                await self._requeue(
+                    queue_repo,
+                    player_repo,
+                    accepted,
+                    participants_data=match.participants_data,
+                    pick_ban_data=match.pick_ban_data,
+                )
+                await session.commit()
+                logger.info(
+                    f"[Acceptance] Match {match_id} cancelada no banco: {reason}; "
+                    f"de volta à fila: {accepted}"
+                )
+
+                # só depois de gravado; falha aqui não desfaz nem cala o cancelamento
+                try:
+                    fila = await QueueService(player_repo, queue_repo).get_queue_state()
+                except Exception:
+                    logger.exception("[Acceptance] Falha ao ler a fila. match_id=%s", match_id)
+
+        self._stop_timer(match_id)
+        if fila is not None:
+            await publish_queue_update(fila, [p.summoner_name for p in fila.players])
+        return match
     
     async def _start_draft_phase(self, match_id: int) -> None:
         """Inicia a fase de draft após todos aceitarem."""

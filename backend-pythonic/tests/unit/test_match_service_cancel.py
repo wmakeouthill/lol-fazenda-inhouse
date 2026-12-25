@@ -22,6 +22,12 @@ class FakeMatchRepository:
         self.updated_matches.append(entity)
         return entity
 
+    async def get_by_id_for_update(self, match_id: int) -> Match | None:
+        return await self.get_by_id(match_id)
+
+    async def commit(self) -> None:
+        pass
+
 
 class FakePlayerRepository:
     def __init__(self) -> None:

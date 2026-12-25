@@ -77,7 +77,7 @@ async def test_confirm_rejects_confirmation_before_draft_is_complete(
         confirmation_module,
         "DraftPersistenceService",
         lambda session: SimpleNamespace(
-            get_pick_ban_data=lambda match_id, **_: _return_pick_ban_data(pick_ban_data),
+            lock_match=lambda match_id: _return_value(("draft", pick_ban_data)),
         ),
     )
 
@@ -172,8 +172,8 @@ async def test_transition_to_in_progress_uses_single_session_for_status_and_pick
     )
     monkeypatch.setattr(
         confirmation_module,
-        "DistributedLock",
-        lambda *args, **kwargs: SimpleNamespace(acquire=lambda: _AsyncLockContext()),
+        "match_stage_lock",
+        lambda match_id: SimpleNamespace(acquire=lambda: _AsyncLockContext()),
     )
     monkeypatch.setattr(service, "_build_match_service", lambda session: _MatchService())
     monkeypatch.setattr(

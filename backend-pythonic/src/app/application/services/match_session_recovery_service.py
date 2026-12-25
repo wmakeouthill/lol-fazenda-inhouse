@@ -53,6 +53,7 @@ class MatchSessionRecoveryService:
                 player_names=player_names,
                 player_statuses=acceptance_statuses,
                 started_at=self._resolve_acceptance_started_at(match),
+                version=int((match.pick_ban_data or {}).get("version") or 0),
                 timeout_seconds=self._resolve_acceptance_timeout_seconds(match),
                 player_session_ids={
                     entry["summonerName"]: entry["customSessionId"]

@@ -164,16 +164,9 @@ async def _authorize_cancel_caller(
     custom_session_id: Optional[str],
     service: MatchService,
 ) -> None:
-    """
-    Valida que quem chama cancel e dono da sessao Electron do jogador
-    correspondente na partida. Se summoner_name/session nao forem
-    informados, assume-se fluxo administrativo e a chamada e permitida
-    (o frontend de admin e protegido em outra camada).
-    """
+    """Só quem tem a sessão de um dos 10 jogadores cancela a partida."""
     normalized_name = (summoner_name or "").strip()
     normalized_session = (custom_session_id or "").strip()
-    if not normalized_name or not normalized_session:
-        return
 
     try:
         match = await service.get_by_id(match_id)
@@ -182,10 +175,14 @@ async def _authorize_cancel_caller(
             status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
         ) from exc
 
-    if not is_custom_session_owner(match, normalized_name, normalized_session):
+    if not (
+        normalized_name
+        and normalized_session
+        and is_custom_session_owner(match, normalized_name, normalized_session)
+    ):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="custom_session_id nao pertence ao jogador da partida",
+            detail="Só um jogador da partida pode cancelá-la.",
         )
 
 

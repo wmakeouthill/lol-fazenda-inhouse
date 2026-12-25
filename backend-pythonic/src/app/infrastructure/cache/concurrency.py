@@ -234,6 +234,11 @@ class Semaphore:
             sem.release()
 
 
+def match_stage_lock(match_id: int) -> DistributedLock:
+    """Quem muda a etapa de uma partida (avançar ou cancelar) entra um de cada vez."""
+    return DistributedLock(f"match-stage:{match_id}")
+
+
 class EventBus:
     """
     Event bus simples para comunicação entre componentes.

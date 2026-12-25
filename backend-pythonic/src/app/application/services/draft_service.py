@@ -864,26 +864,28 @@ class DraftService:
         broadcast: bool = True,
     ) -> bool:
         """Cancela um draft em andamento."""
-        await self._stop_task(self._active_timers, match_id)
-        await self._cancel_bot_action(match_id)
-        await self._cancel_bot_confirmation(match_id)
-        
-        draft = await state_manager.get_draft_state(match_id)
-        removed = await state_manager.remove_draft(match_id)
-        
-        if removed and broadcast:
-            recipients = await self._get_event_recipients(match_id)
-            await event_bus.publish("draft.cancelled", {
-                "match_id": match_id,
-                "matchId": match_id,
-                "reason": reason,
-                "version": draft.version,
-                "actionIndex": draft.current_action_index,
-                "players": recipients,
-                "recipients": recipients,
-            })
-        
-        return removed
+        # espera a escolha em curso: ela não religa o relógio de um draft cancelado
+        async with self._lock:
+            await self._stop_task(self._active_timers, match_id)
+            await self._cancel_bot_action(match_id)
+            await self._cancel_bot_confirmation(match_id)
+
+            draft = await state_manager.get_draft_state(match_id)
+            removed = await state_manager.remove_draft(match_id)
+
+            if removed and broadcast:
+                recipients = await self._get_event_recipients(match_id)
+                await event_bus.publish("draft.cancelled", {
+                    "match_id": match_id,
+                    "matchId": match_id,
+                    "reason": reason,
+                    "version": draft.version,
+                    "actionIndex": draft.current_action_index,
+                    "players": recipients,
+                    "recipients": recipients,
+                })
+
+            return removed
     
     # === Private Methods ===
     

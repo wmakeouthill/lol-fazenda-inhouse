@@ -44,6 +44,18 @@ class SQLAlchemyMatchRepository(MatchRepository):
         )
         return result.scalars().first()
     
+    async def get_by_id_for_update(self, match_id: int) -> Optional[Match]:
+        result = await self._session.execute(
+            select(Match)
+            .where(Match.id == match_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        return result.scalars().first()
+
+    async def commit(self) -> None:
+        await self._session.commit()
+
     async def get_all(
         self,
         skip: int = 0,
