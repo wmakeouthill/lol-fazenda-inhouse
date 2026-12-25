@@ -10,7 +10,7 @@
     "dev": "electron . --dev",
     "electron:angular": "cross-env ELECTRON_FRONTEND_URL=http://localhost:4200 ELECTRON_FRONTEND_NAME=Angular ELECTRON_DEV=1 electron . --dev",
     "electron:react": "cross-env ELECTRON_FRONTEND_URL=http://localhost:3000 ELECTRON_FRONTEND_NAME=React ELECTRON_DEV=1 electron . --dev",
-    "build:win": "electron-builder --win --x64"
+    "build:win": "electron-builder --win --x64 --publish never"
   },
   "build": {
     "appId": "com.lol.fazenda-inhouse",
@@ -64,8 +64,8 @@
   },
   "devDependencies": {
     "cross-env": "^7.0.3",
-    "electron": "^28.0.0",
-    "electron-builder": "^24.13.3"
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0"
   },
   "dependencies": {
     "@grpc/grpc-js": "^1.14.3",
