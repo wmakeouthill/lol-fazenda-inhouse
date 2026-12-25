@@ -1,15 +1,18 @@
 from __future__ import annotations
 
+import asyncio
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
 
-from app.application.services.queue_service import QueueService
+from app.application.services.queue_service import QueueService, publish_queue_update
 from app.domain.entities.player import Player
 from app.domain.entities.queue_player import QueuePlayer
 from app.domain.enums.lane import Lane
 from app.domain.enums.player_state import PlayerState
 from app.domain.schemas.queue_schema import JoinQueueRequest
+from app.infrastructure.cache.concurrency import event_bus
 
 
 class FakePlayerRepository:
@@ -92,3 +95,108 @@ async def test_join_queue_persists_player_custom_rating_snapshot() -> None:
     assert queue_repo.saved_players[0].custom_lp == 80
     assert queue_repo.saved_players[0].custom_mmr == 1580
     assert player_repo.updated_states == [("Player#BR1", PlayerState.IN_QUEUE)]
+
+
+@pytest.mark.asyncio
+async def test_retrato_velho_da_fila_publicado_depois_nao_traz_de_volta_quem_saiu(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fila = [
+        SimpleNamespace(
+            summoner_name=nome,
+            primary_lane_enum=Lane.TOP,
+            secondary_lane_enum=Lane.MID,
+            is_fill=False,
+            custom_lp=0,
+            custom_mmr=1200,
+            join_time=None,
+            wait_time_seconds=0,
+            custom_session_id=f"sessao-{nome}",
+        )
+        for nome in ("Ana#BR1", "Bia#BR1")
+    ]
+    service = QueueService(
+        SimpleNamespace(get_by_summoner_names=AsyncMock(return_value={})),
+        SimpleNamespace(
+            get_all_in_queue=AsyncMock(side_effect=lambda: list(fila)),
+            get_average_wait_time_seconds=AsyncMock(return_value=0),
+        ),
+    )
+    publicar = AsyncMock()
+    monkeypatch.setattr(event_bus, "publish", publicar)
+
+    antes = await service.get_queue_state()  # alguém entrou e leu a fila
+    del fila[0]  # Ana saiu para a partida
+    depois = await service.get_queue_state()
+    await publish_queue_update(depois, ["Bia#BR1"])
+    await publish_queue_update(antes, ["Ana#BR1", "Bia#BR1"])  # o aviso de antes chega atrasado
+
+    ultimo = publicar.await_args.args[1]
+    assert [jogador["summonerName"] for jogador in ultimo["playersList"]] == ["Bia#BR1"]
+    assert ultimo["customSessionIds"] == ["sessao-Bia#BR1"]
+
+
+def _na_fila(nome: str) -> SimpleNamespace:
+    return SimpleNamespace(
+        summoner_name=nome, primary_lane_enum=Lane.TOP, secondary_lane_enum=Lane.MID,
+        is_fill=False, custom_lp=0, custom_mmr=1200, join_time=None, wait_time_seconds=0,
+        custom_session_id=f"sessao-{nome}",
+    )
+
+
+@pytest.mark.asyncio
+async def test_duas_leituras_da_fila_juntas_numeram_na_ordem_do_que_leram() -> None:
+    fila = [_na_fila("Ana#BR1"), _na_fila("Bia#BR1")]
+    soltar, leituras = asyncio.Event(), []
+
+    async def ler() -> list:
+        visto = list(fila)
+        leituras.append(visto)
+        if len(leituras) == 1:
+            await soltar.wait()  # a primeira consulta demora a voltar
+        return visto
+
+    service = QueueService(
+        SimpleNamespace(get_by_summoner_names=AsyncMock(return_value={})),
+        SimpleNamespace(get_all_in_queue=ler, get_average_wait_time_seconds=AsyncMock(return_value=0)),
+    )
+    primeira = asyncio.create_task(service.get_queue_state())
+    for _ in range(5):
+        await asyncio.sleep(0)
+    del fila[0]  # Ana saiu
+    segunda = asyncio.create_task(service.get_queue_state())
+    for _ in range(5):
+        await asyncio.sleep(0)
+    soltar.set()
+    antes, depois = await asyncio.gather(primeira, segunda)
+
+    assert depois._retrato > antes._retrato, "o retrato com o dado novo ficou com número velho"
+    assert [jogador.summoner_name for jogador in depois.players] == ["Bia#BR1"]
+
+
+@pytest.mark.asyncio
+async def test_estado_sem_numero_nao_apaga_a_memoria_do_retrato_mais_novo(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fila = [_na_fila("Ana#BR1"), _na_fila("Bia#BR1")]
+    service = QueueService(
+        SimpleNamespace(get_by_summoner_names=AsyncMock(return_value={})),
+        SimpleNamespace(
+            get_all_in_queue=AsyncMock(side_effect=lambda: list(fila)),
+            get_average_wait_time_seconds=AsyncMock(return_value=0),
+        ),
+    )
+    publicar = AsyncMock()
+    monkeypatch.setattr(event_bus, "publish", publicar)
+
+    antes = await service.get_queue_state()
+    del fila[0]
+    depois = await service.get_queue_state()
+    await publish_queue_update(depois, ["Bia#BR1"])
+    sem_numero = depois.model_copy()
+    sem_numero._retrato = 0
+    await publish_queue_update(sem_numero, ["Bia#BR1"])
+    await publish_queue_update(antes, ["Ana#BR1"])
+
+    ultimo = publicar.await_args.args[1]
+    assert [jogador["summonerName"] for jogador in ultimo["playersList"]] == ["Bia#BR1"]

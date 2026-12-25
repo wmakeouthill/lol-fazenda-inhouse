@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 
 import pytest
 
@@ -145,3 +146,53 @@ async def test_event_targets_custom_session_id_not_summoner_fallback() -> None:
 
     with pytest.raises(asyncio.QueueEmpty):
         other_queue.get_nowait()
+
+
+@pytest.mark.asyncio
+async def test_avisos_da_mesma_partida_saem_na_ordem_em_que_foram_publicados(monkeypatch) -> None:
+    emitter = GrpcEventEmitter()
+    queue: asyncio.Queue = asyncio.Queue()
+    await emitter.register_listener("Blue1#BR1", queue, "session-blue1")
+    soltar = asyncio.Event()
+    normalizar = emitter._normalize_event
+
+    async def primeiro_demora(event_type, payload):
+        if payload["revision"] == 1:
+            await soltar.wait()  # a consulta ao banco do primeiro aviso ainda não voltou
+        return await normalizar(event_type, payload)
+
+    monkeypatch.setattr(emitter, "_normalize_event", primeiro_demora)
+
+    def emitir(match_id: int, revision: int) -> asyncio.Task:
+        aviso = {
+            "matchId": match_id,
+            "revision": revision,
+            "recipients": ["Blue1#BR1"],
+            "customSessionIds": ["session-blue1"],
+        }
+        return asyncio.create_task(emitter.emit("match_vote_progress", aviso))
+
+    da_partida = [emitir(910, 1), emitir(910, 2)]
+    await asyncio.wait_for(emitir(911, 3), 1)  # outra partida não espera por esta
+    soltar.set()
+    await asyncio.gather(*da_partida)
+
+    recebidos = [json.loads(queue.get_nowait().payload_json) for _ in range(queue.qsize())]
+    assert [aviso["revision"] for aviso in recebidos] == [3, 1, 2]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("event_type", ["discord.spectator_muted", "discord.spectator_unmuted"])
+async def test_aviso_de_espectador_chega_a_quem_esta_na_partida(monkeypatch, event_type) -> None:
+    emitter = GrpcEventEmitter()
+    queue: asyncio.Queue = asyncio.Queue()
+    await emitter.register_listener("Blue1#BR1", queue, "session-blue1")
+
+    async def da_partida(payload, with_draft=True):  # sem banco: as sessões dos dez
+        return {**payload, "customSessionIds": ["session-blue1"]}
+
+    monkeypatch.setattr(emitter, "_attach_match_recipients", da_partida)
+
+    await emitter.emit(event_type, {"matchId": 920, "discordId": "1", "recipients": ["Blue1#BR1"]})
+
+    assert queue.qsize() == 1

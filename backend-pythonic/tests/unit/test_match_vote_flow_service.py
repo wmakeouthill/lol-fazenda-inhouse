@@ -1,10 +1,15 @@
 from __future__ import annotations
 
+import asyncio
+import json
+
 import pytest
 
 from app.application.services.match_vote_flow_service import MatchVoteFlowService
 from app.domain.entities.match import Match
 from app.domain.entities.match_vote import MatchVote
+from app.infrastructure.cache.concurrency import EventBus
+from app.interfaces.grpc.event_emitter import GrpcEventEmitter
 
 
 class FakeMatchRepository:
@@ -378,3 +383,62 @@ async def test_consensus_without_lcu_data_does_not_enable_should_link(monkeypatc
     assert vote_update_payload["status"] == "voted"
     assert vote_update_payload["votedCount"] == 6
     assert vote_update_payload["totalPlayers"] == 10
+
+
+class LockedMatchRepository(FakeMatchRepository):
+    """A linha fica presa até o commit, como no banco."""
+
+    def __init__(self, match: Match) -> None:
+        super().__init__(match)
+        self.row = asyncio.Lock()
+
+    async def get_by_id_for_update(self, id: int) -> Match | None:
+        await self.row.acquire()
+        return await self.get_by_id(id)
+
+    async def commit(self) -> None:
+        await asyncio.sleep(0)
+        self.row.release()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("delays", [(0.05, 0.05, 0.05), (0.08, 0.08, 0.0)])
+async def test_relatos_juntos_nunca_fazem_a_contagem_voltar_atras(monkeypatch, delays) -> None:
+    """E513: entre os dois avisos de um voto, a ponte consulta o banco e o voto seguinte passava."""
+    match = _build_match(custom_session_id="")  # sessão session-<n> para todos
+    bus, emitter = EventBus(), GrpcEventEmitter()
+    screen: asyncio.Queue = asyncio.Queue()
+    await emitter.register_listener("Player1#BR1", screen, "session-1")
+
+    async def normalize(event_type, payload):  # sem banco: só quem recebe
+        return event_type, {**payload, "customSessionIds": ["session-1"]}
+
+    monkeypatch.setattr(emitter, "_normalize_event", normalize)
+    pending = iter(delays)
+
+    async def slow_bridge(data):  # a ponte do WebSocket vem depois do emissor e busca no banco
+        await asyncio.sleep(next(pending, 0))
+
+    for event_type in ("match_vote_update", "match_vote_progress"):
+        bus.subscribe(event_type, emitter._create_handler(event_type))
+        bus.subscribe(event_type, slow_bridge)
+    monkeypatch.setattr("app.application.services.match_vote_flow_service.event_bus", bus)
+
+    service = MatchVoteFlowService(
+        match_repository=LockedMatchRepository(match),
+        vote_repository=FakeVoteRepository(),
+        special_user_service=FakeSpecialUserService(),
+        monitoring_service=FakeMonitoringService(),
+        completion_service=None,
+        player_repository=None,
+    )
+    await asyncio.gather(*[
+        service.submit_vote(
+            77, f"Player{i}#BR1", 555,
+            custom_session_id=f"session-{i}", game=_game(555), automatic=True,
+        )
+        for i in (1, 2, 3)
+    ])
+
+    counts = [json.loads(screen.get_nowait().payload_json)["votedCount"] for _ in range(screen.qsize())]
+    assert counts == sorted(counts) and counts[-1] == 3, counts

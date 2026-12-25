@@ -10,6 +10,7 @@ Orquestra o fluxo de voto de vinculacao de partida:
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from collections.abc import Sequence
@@ -189,8 +190,11 @@ class MatchVoteFlowService:
             should_link=should_link,
         )
         event_payload["decisionVotes"] = board
-        await event_bus.publish("match_vote_update", event_payload)
-        await event_bus.publish("match_vote_progress", event_payload)
+        # juntos: entram na vez da partida antes do voto seguinte, sem esperar a ponte do outro (E513)
+        await asyncio.gather(
+            event_bus.publish("match_vote_update", event_payload),
+            event_bus.publish("match_vote_progress", event_payload),
+        )
 
         if link_result.linked and link_result.winner:
             await event_bus.publish(

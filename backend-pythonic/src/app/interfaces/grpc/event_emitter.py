@@ -3,6 +3,7 @@ import json
 import logging
 import sys
 import time
+import weakref
 from pathlib import Path
 from typing import Dict, Set
 from uuid import uuid4
@@ -71,6 +72,8 @@ class GrpcEventEmitter:
         self._grace_until = 0.0
         self._saving = asyncio.Lock()
         self._lock = asyncio.Lock()
+        # uma trava por partida; some sozinha quando ninguém a segura nem espera
+        self._vez: weakref.WeakValueDictionary[str, asyncio.Lock] = weakref.WeakValueDictionary()
         self._subscribed_events = False
 
     async def register_listener(
@@ -232,7 +235,20 @@ class GrpcEventEmitter:
         return handler
 
     async def emit(self, event_type: str, payload: dict):
-        """Emite evento para os streams apropriados."""
+        """
+        Emite evento para os streams apropriados.
+
+        Os avisos de uma partida entram nas filas na ordem em que foram publicados: completar
+        um deles consulta o banco, e sem a vez o seguinte passava à frente.
+        """
+        partida = str((payload or {}).get("match_id") or (payload or {}).get("matchId") or "")
+        vez = self._vez.get(partida)
+        if vez is None:
+            vez = self._vez[partida] = asyncio.Lock()
+        async with vez:
+            await self._entregar(event_type, payload)
+
+    async def _entregar(self, event_type: str, payload: dict):
         normalized_event_type, normalized_payload = await self._normalize_event(
             event_type,
             payload,
@@ -373,6 +389,11 @@ class GrpcEventEmitter:
             "match_linked",
         }:
             normalized_payload = await self._attach_match_recipients(normalized_payload)
+        elif event_type.startswith("discord.spectator_"):
+            # sem isto o aviso saía sem sessão e era descartado: a lista de ninguém atualizava
+            normalized_payload = await self._attach_match_recipients(
+                normalized_payload, with_draft=False
+            )
         elif event_type.startswith("draft.") or event_type in {
             "game.started",
             "game.ended",

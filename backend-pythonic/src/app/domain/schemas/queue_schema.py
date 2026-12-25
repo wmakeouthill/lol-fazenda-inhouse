@@ -8,7 +8,7 @@ from datetime import datetime
 from enum import Enum
 from typing import Optional
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator
 from pydantic_core import PydanticCustomError
 
 from app.domain.enums import Lane
@@ -168,3 +168,5 @@ class QueueStateResponse(BaseModel):
     players_needed: int
     status: QueueStatus
     average_wait_time_seconds: int = 0
+    # ordem em que a fila foi lida; não vai para as telas
+    _retrato: int = PrivateAttr(default=0)

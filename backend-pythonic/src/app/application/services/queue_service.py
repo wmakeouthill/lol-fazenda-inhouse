@@ -5,6 +5,7 @@ Serviço de gerenciamento da fila de jogadores.
 Equivalente simplificado do QueueManagementService do Java.
 """
 
+import itertools
 import time
 from datetime import datetime, timedelta, timezone
 from typing import Awaitable, Callable, Optional
@@ -41,6 +42,8 @@ ABSENCE_LIMIT = 60.0  # quem sai do canal de voz tem este tempo para voltar (D3)
 _now = time.monotonic
 # fora do canal desde quando, por pessoa. Só em memória: religou, a conta recomeça
 _absent_since: dict[str, float] = {}
+_retratos = itertools.count(1)
+_publicado: Optional[QueueStateResponse] = None  # o mais novo que já saiu
 
 
 class QueueService:
@@ -356,6 +359,13 @@ class QueueService:
     
     async def get_queue_state(self) -> QueueStateResponse:
         """Retorna estado atual da fila."""
+        # um retrato por vez: o número dele segue a ordem do que foi lido
+        async with DistributedLock("queue:retrato").acquire():
+            state = await self._read_queue_state()
+            state._retrato = next(_retratos)
+        return state
+
+    async def _read_queue_state(self) -> QueueStateResponse:
         players = await self._queue_repo.get_all_in_queue()
         # o MMR mostrado é o do cadastro agora: o elo pode ter chegado depois da entrada (E230)
         registered = await self._player_repo.get_by_summoner_names(
@@ -589,6 +599,12 @@ async def publish_queue_update(
     state: QueueStateResponse, recipients: list[str], removed: list[dict[str, str]] | None = None
 ) -> None:
     """Manda a fila atual para as telas de quem está nela (e dos `recipients`)."""
+    global _publicado
+    # o retrato é lido antes de publicar: um mais velho não pode passar por cima de um mais novo
+    if _publicado is not None and 0 < state._retrato < _publicado._retrato:
+        state = _publicado
+    elif state._retrato:  # sem número (montado à mão) não apaga a memória do mais novo
+        _publicado = state
     players = [
         {
             "summonerName": player.summoner_name,

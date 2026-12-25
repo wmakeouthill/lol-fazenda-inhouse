@@ -321,4 +321,7 @@ def waiting_reason(match: Match, votes: Sequence[MatchVote], game_id: int) -> st
         )
     if len({_fingerprint(v.winner_team, v.result["game"]) for v in closing}) > 1:
         return "Os relatos do jogo não batem entre si: a partida não encerra sozinha"
-    return f"Aguardando relatos iguais do resultado ({len(closing)} de {required_votes(match)})"
+    return (
+        "Os votos já bastam. Falta confirmar o resultado do jogo: "
+        f"{len(closing)} de {required_votes(match)} jogadores confirmaram"
+    )
