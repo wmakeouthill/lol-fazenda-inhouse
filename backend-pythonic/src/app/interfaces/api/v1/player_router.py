@@ -8,11 +8,12 @@ import logging
 from contextlib import suppress
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
 
 from app.interfaces.api.v1.dependencies.admin import require_admin
 from app.domain.exceptions import PlayerNotFoundError
 from app.domain.names import normalize_identity
+from app.interfaces.admin_access import AccessDenied, session_player
 from app.interfaces.api.v1.dependencies.names import summoner_name_header
 from app.application.services.player_service import PlayerService
 from app.infrastructure.external.riot_api_service import get_riot_api_service
@@ -72,6 +73,7 @@ router = APIRouter()
 @router.post("/player/save-on-login")
 async def save_player_on_login(
     data: PlayerLoginData,
+    session_id: Optional[str] = Header(None, alias="X-Custom-Session-Id"),
     service: PlayerService = Depends(get_player_service),
 ):
     """
@@ -79,7 +81,14 @@ async def save_player_on_login(
     Recebe dados do summoner + ranked e persiste current_mmr no banco.
     Se o PUUID recebido for inválido (< 50 chars ou ausente), tenta buscá-lo
     via Riot Account-V1 API pelo gameName#tagLine.
+    Só com a sessão do app, e o nome gravado é o dela (E313).
     """
+    # antes de gravar e de usar a chave da Riot
+    try:
+        summoner_name = session_player(session_id, data.summoner_name)
+    except AccessDenied as denied:
+        raise HTTPException(status_code=denied.status, detail=denied.message) from denied
+
     current_mmr = _read_mmr(data.tier, data.division, data.lp)
 
     # Validar/resolver PUUID: PUUIDs reais da Riot têm 78 chars
@@ -88,8 +97,7 @@ async def save_player_on_login(
     if not puuid or len(puuid) < 50:
         # PUUID inválido ou ausente — tentar Riot Account API
         try:
-            name = data.summoner_name
-            game_name, _, tag_line = name.partition("#")
+            game_name, _, tag_line = summoner_name.partition("#")
             # sem a tag não há conta certa: a região no lugar dela acharia a de outra pessoa (E227)
             account = (
                 await get_riot_api_service().get_account_by_riot_id(game_name, tag_line)
@@ -98,21 +106,21 @@ async def save_player_on_login(
             if account and account.puuid:
                 puuid = account.puuid
                 puuid_source = "riot_api"
-                logger.info("[SaveOnLogin] PUUID resolvido via Riot API: %s → %s", name, puuid[:20])
+                logger.info("[SaveOnLogin] PUUID resolvido via Riot API: %s → %s", summoner_name, puuid[:20])
             else:
-                logger.warning("[SaveOnLogin] PUUID não encontrado na Riot API para %s", name)
+                logger.warning("[SaveOnLogin] PUUID não encontrado na Riot API para %s", summoner_name)
         except Exception:
-            logger.warning("[SaveOnLogin] Falha ao buscar PUUID da Riot API para %s", data.summoner_name)
+            logger.warning("[SaveOnLogin] Falha ao buscar PUUID da Riot API para %s", summoner_name)
 
     logger.info(
         "[SaveOnLogin] %s tier=%s %s lp=%s → current_mmr=%s puuid_source=%s puuid_len=%s",
-        data.summoner_name, data.tier, data.division, data.lp, current_mmr,
+        summoner_name, data.tier, data.division, data.lp, current_mmr,
         puuid_source, len(puuid) if puuid else 0,
     )
 
     try:
         player = await service.create_or_update_on_login(
-            summoner_name=data.summoner_name,
+            summoner_name=summoner_name,
             current_mmr=current_mmr,
             summoner_id=data.summoner_id,
             puuid=puuid,
@@ -121,13 +129,14 @@ async def save_player_on_login(
         )
         return {"success": True, "player": player.model_dump(), "current_mmr": player.current_mmr, "puuid_source": puuid_source}
     except Exception:
-        logger.exception("[SaveOnLogin] Erro ao salvar %s", data.summoner_name)
+        logger.exception("[SaveOnLogin] Erro ao salvar %s", summoner_name)
         return {"success": False, "error": "Falha ao salvar dados do jogador"}
 
 
 @router.get("/player/current-details")
 async def get_current_player_details(
     x_summoner_name: Optional[str] = Depends(summoner_name_header),
+    session_id: Optional[str] = Header(None, alias="X-Custom-Session-Id"),
     lcu_service: LcuService = Depends(get_lcu_service),
     service: PlayerService = Depends(get_player_service),
 ):
@@ -135,7 +144,8 @@ async def get_current_player_details(
     Retorna detalhes do jogador atual via LCU e salva/atualiza no banco.
 
     Equivalente ao Spring GET /api/player/current-details.
-    Calcula current_mmr a partir do rank (Tier + Division + LP) e persiste.
+    Calcula current_mmr a partir do rank (Tier + Division + LP) e persiste
+    só com a sessão do próprio jogador; sem ela, só lê (E313).
     """
     try:
         summoner = await lcu_service.get_current_summoner()
@@ -192,19 +202,24 @@ async def get_current_player_details(
         summoner_name, tier, rank, lp, current_mmr,
     )
 
+    dono = None
+    with suppress(AccessDenied):
+        dono = session_player(session_id, summoner_name)
+
     try:
         # sem o LoL de quem pediu não há elo: o cadastro que existe fica como está
         player = None
-        if not summoner:
+        if not summoner or not dono:
             with suppress(PlayerNotFoundError):
                 player = await service.get_by_summoner_name(summoner_name)
-        player = player or await service.create_or_update_on_login(
-            summoner_name=summoner_name,
-            current_mmr=current_mmr,
-            summoner_id=summoner_id,
-            puuid=puuid,
-            profile_icon_id=profile_icon_id,
-        )
+        if dono and not player:
+            player = await service.create_or_update_on_login(
+                summoner_name=dono,
+                current_mmr=current_mmr,
+                summoner_id=summoner_id,
+                puuid=puuid,
+                profile_icon_id=profile_icon_id,
+            )
     except Exception:
         logger.exception("[CurrentDetails] Erro ao salvar jogador %s", summoner_name)
         player = None

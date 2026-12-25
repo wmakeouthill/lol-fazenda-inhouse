@@ -864,3 +864,81 @@ test("P19b: o aviso de espectador chega à tela, também de quem não está nos 
     ["spectator-unmuted", "7"],
   ]);
 });
+
+// E313: o servidor só grava com o canal aberto, e o app pede o canal logo antes de cadastrar
+function cadastroRecusando(recusas) {
+  const app = comLol();
+  app.pedidos = [];
+  app.contexto.fetch = async (url, opcoes) => {
+    app.pedidos.push({ url: String(url), cabecalhos: opcoes.headers, corpo: JSON.parse(opcoes.body) });
+    const status = app.pedidos.length <= recusas ? 401 : 200;
+    return { status, json: async () => ({ success: status === 200 }) };
+  };
+  return app;
+}
+
+test("E313: o cadastro vai com a sessão e o nome da própria conta", async () => {
+  const app = cadastroRecusando(0);
+  app.lol.conta = "Ωmega";
+  await app.ligar();
+
+  assert.strictEqual(app.pedidos.length, 1);
+  assert.match(app.pedidos[0].url, /\/api\/player\/save-on-login$/);
+  assert.strictEqual(app.pedidos[0].cabecalhos["X-Custom-Session-Id"], "player_Ωmega#BR1__inst__proc");
+  assert.strictEqual(app.pedidos[0].cabecalhos["X-Summoner-Name"], "utf-8''%CE%A9mega%23BR1");
+});
+
+test("E313: canal ainda fechado, o cadastro tenta de novo sem segurar a identificação", async () => {
+  const app = cadastroRecusando(2);
+  app.lol.conta = "Eu";
+  await app.ligar();
+
+  // identificado e na tela antes de o servidor aceitar o cadastro
+  assert.deepStrictEqual(contasNaTela(app), [["aceita", "Eu#BR1"]]);
+  assert.strictEqual(app.pedidos.length, 1);
+
+  await app.passo();
+  await app.passo();
+  assert.strictEqual(app.pedidos.length, 3);
+  await app.passo(); // aceito: não repete
+  assert.strictEqual(app.pedidos.length, 3);
+});
+
+test("E313: o canal que nunca abre não vira repetição sem fim", async () => {
+  const app = cadastroRecusando(Infinity);
+  app.lol.conta = "Eu";
+  await app.ligar();
+  for (let i = 0; i < 12; i++) await app.passo();
+
+  assert.strictEqual(app.pedidos.length, 6);
+});
+
+test("E313: trocar de conta na espera não manda mais nada da conta antiga", async () => {
+  const app = cadastroRecusando(1);
+  app.lol.conta = "Antiga";
+  await app.ligar();
+  app.lol.conta = "Nova";
+  const [ciclo, espera] = [3000, 500].map((ms) => app.esperas.find((um) => um.ms === ms));
+  app.esperas.length = 0;
+  ciclo.fn(); // o app passa para a conta nova
+  await assentar();
+  espera.fn(); // e só então vence a espera da antiga
+  await assentar();
+
+  const enviados = app.pedidos.map((p) => [p.corpo.summoner_name, p.cabecalhos["X-Custom-Session-Id"]]);
+  assert.deepStrictEqual(enviados, [
+    ["Antiga#BR1", "player_Antiga#BR1__inst__proc"],
+    ["Nova#BR1", "player_Nova#BR1__inst__proc"],
+  ]);
+});
+
+test("E314: o app não executa no LoL o que chegar pelo canal", async () => {
+  const pedidosAoLol = [];
+  const app = carregar({ lcu: async (metodo, caminho) => pedidosAoLol.push([metodo, caminho]) });
+
+  await app.contexto.dispatchGrpcGatewayEvent(
+    evento("lcu_request", { id: "1", method: "POST", path: "/lol-lobby/v2/lobby" })
+  );
+
+  assert.deepStrictEqual(pedidosAoLol, []);
+});

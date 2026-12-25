@@ -232,6 +232,7 @@ async def test_e228_conta_de_quem_joga_no_sea_nao_vai_para_rota_que_nao_existe(
 
 
 async def test_e227_nome_sem_tag_nao_pega_o_puuid_de_outra_pessoa(api: Api, falsa: RiotFalsa) -> None:
+    await _conectar("SemTag")  # o cadastro por HTTP só vale com a sessão do app (E313)
     resposta = await api.pedir("/player/save-on-login", {"summoner_name": "SemTag"}, "SemTag")
 
     assert resposta.json()["success"] is True, resposta.text

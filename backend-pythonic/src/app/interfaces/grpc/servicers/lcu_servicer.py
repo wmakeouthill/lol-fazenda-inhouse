@@ -9,10 +9,9 @@ logger = logging.getLogger(__name__)
 
 class LcuProxyServicer(lcu_pb2_grpc.LcuProxyServiceServicer):
     """
-    Implementação do serviço de proxy LCU gRPC.
+    Serviço de proxy LCU gRPC, mantido só para o app antigo.
 
-    Requisições LCU são enviadas via eventos no stream (lcu_request).
-    O Electron executa localmente e envia a resposta via SendLcuResponse.
+    O servidor não envia lcu_request, e o app novo não o atende (E314).
     """
 
     async def Request(self, request, context):
@@ -23,8 +22,7 @@ class LcuProxyServicer(lcu_pb2_grpc.LcuProxyServiceServicer):
 
     async def SendLcuResponse(self, request, context):
         """
-        Recebe resposta de uma requisição LCU executada pelo Electron.
-        Chamado pelo Electron após executar lcu_request recebido no stream.
+        Recebe a resposta que o app antigo mandaria a um lcu_request; só registra.
         """
         try:
             logger.info(

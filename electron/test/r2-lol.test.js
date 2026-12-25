@@ -187,3 +187,19 @@ test("E225: o pedido ao LoL só aceita certificado emitido pela raiz da Riot", a
     assert.doesNotMatch(ler(arquivo), /rejectUnauthorized:\s*false/, arquivo);
   }
 });
+
+test("LoL reaberto com outra porta e outra senha: o pedido seguinte usa as novas", async (t) => {
+  const pasta = instalar(temporaria(t), process.pid, "primeira");
+  const usados = [];
+  const pedir = pedidoAoLol([pasta], (url, opcoes) =>
+    usados.push({ url: String(url), senha: JSON.stringify(opcoes.headers) })
+  );
+
+  await assert.rejects(pedir("GET", "/x"));
+  fs.writeFileSync(path.join(pasta, "lockfile"), `LeagueClient:${process.pid}:6000:segunda:https`);
+  await assert.rejects(pedir("GET", "/x"));
+
+  assert.match(usados[0].url, /:5000\//);
+  assert.match(usados[1].url, /:6000\//);
+  assert.notStrictEqual(usados[0].senha, usados[1].senha);
+});

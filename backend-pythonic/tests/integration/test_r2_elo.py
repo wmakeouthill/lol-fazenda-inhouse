@@ -12,6 +12,10 @@ OURO = {"tier": "GOLD", "division": "IV", "lp": 0}  # 1400
 
 
 async def _login(api: Api, nome: str, **elo) -> int:
+    from app.interfaces.grpc.event_emitter import grpc_event_emitter
+
+    # o cadastro por HTTP só vale com o canal do app aberto (E313)
+    await grpc_event_emitter.register_listener(nome, asyncio.Queue(), sessao_de(nome))
     resposta = await api.pedir(
         "/player/save-on-login", {"summoner_name": nome, "puuid": "p" * 78, **elo}, nome
     )

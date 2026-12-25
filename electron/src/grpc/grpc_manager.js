@@ -42,8 +42,7 @@ class GrpcManager {
         path.join(this.protoBaseDir, 'match.proto'),
         path.join(this.protoBaseDir, 'draft.proto'),
         path.join(this.protoBaseDir, 'game.proto'),
-        path.join(this.protoBaseDir, 'discord.proto'),
-        path.join(this.protoBaseDir, 'lcu.proto')
+        path.join(this.protoBaseDir, 'discord.proto')
       ];
 
       this.definitions = protoLoader.loadSync(protoFiles, {
@@ -118,13 +117,6 @@ class GrpcManager {
 
     const DiscordService = this.protoDescriptor.lol_fazenda.gateway.v1.DiscordService;
     this.discordClient = new DiscordService(
-      this.backendUrl,
-      grpc.credentials.createInsecure(),
-      CHANNEL_OPTIONS
-    );
-
-    const LcuProxyService = this.protoDescriptor.lol_fazenda.gateway.v1.LcuProxyService;
-    this.lcuClient = new LcuProxyService(
       this.backendUrl,
       grpc.credentials.createInsecure(),
       CHANNEL_OPTIONS
@@ -634,28 +626,6 @@ class GrpcManager {
       const request = {};
 
       this.discordClient.GetVoiceChannels(request, (error, response) => {
-        if (error) return reject(error);
-        resolve(response);
-      });
-    });
-  }
-
-  // === LCU Proxy Service Methods ===
-
-  /**
-   * Envia a resposta de uma requisição LCU (solicitada via evento lcu_request no stream).
-   * requestId = id do evento; statusCode/bodyJson/errorMessage = resultado da execução local.
-   */
-  sendLcuResponseToBackend(requestId, statusCode, bodyJson, errorMessage) {
-    return new Promise((resolve, reject) => {
-      if (!this.lcuClient) return reject(new Error("LCU Client not initialized"));
-      const request = {
-        request_id: String(requestId || ""),
-        status_code: Number(statusCode) || 200,
-        body_json: typeof bodyJson === "string" ? bodyJson : JSON.stringify(bodyJson || {}),
-        error_message: String(errorMessage || "")
-      };
-      this.lcuClient.SendLcuResponse(request, (error, response) => {
         if (error) return reject(error);
         resolve(response);
       });

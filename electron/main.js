@@ -1404,43 +1404,6 @@ const IGNORED_IDENTITY_EVENTS = {
     "   Motivo: Backend NÃO DEVE solicitar identificação - Electron gerencia proativamente",
 };
 
-async function handleLcuRequestMessage(json) {
-  console.log(
-    "[electron] 🎯 [MAIN] LCU REQUEST recebido!",
-    json.id,
-    json.method,
-    json.path
-  );
-  safeLog("ws gateway received lcu_request", json.id, json.method, json.path);
-  try {
-    safeLog("ws gateway calling performLcuRequest for", json.path);
-    const result = await performLcuRequest(
-      json.method || "GET",
-      json.path || json.endpoint,
-      json.body || json.body_json
-    );
-    safeLog(
-      "ws gateway performLcuRequest success for",
-      json.path || json.endpoint,
-      "result type:",
-      typeof result
-    );
-    
-    // Fase 7: enviar resposta LCU via gRPC
-    const bodyJson = typeof result === "string" ? result : JSON.stringify(result || {});
-    await GrpcManager.sendLcuResponseToBackend(json.id, 200, bodyJson, "");
-    safeLog("lcu_response enviada via gRPC para", json.id);
-  } catch (err) {
-    safeLog("lcu_request handler error", String(err));
-    await GrpcManager.sendLcuResponseToBackend(
-      json.id,
-      500,
-      "{}",
-      String(err)
-    ).catch((e) => safeLog("sendLcuResponseToBackend error", e));
-  }
-}
-
 async function handleConfirmIdentityMessage(json, isCritical) {
   const logPrefix = isCritical
     ? "confirm_identity_critical:"
@@ -1596,7 +1559,6 @@ function handleLcuSummonerUpdatedMessage(json) {
 }
 
 const WEB_SOCKET_HANDLERS = new Map([
-  ["lcu_request", handleLcuRequestMessage],
   ["confirm_identity", (json) => handleConfirmIdentityMessage(json, false)],
   ["confirm_identity_critical", (json) => handleConfirmIdentityMessage(json, true)],
   ["session_migrated", handleSessionMigratedMessage],
@@ -3513,7 +3475,7 @@ async function identifyPlayerToBackend() {
   const lol = readLockfileInfo()?.password; // senha nova a cada vez que o LoL abre; fora do registro
   const conta = { summonerName: fullName, summoner, pendente: true, solo: null, lol, tentativas: 0, proxima: Infinity };
   eloDaConta = conta;
-  void saveLoginOnBackend(fullName, summoner).then(() => {
+  void saveLoginOnBackend(fullName, summoner, null, [500, 1000, 2000, 4000, 8000]).then(() => {
     conta.proxima = 0;
     avisarElo(conta);
     return lerElo();
@@ -3536,7 +3498,7 @@ async function lerElo() {
   try {
     const ranked = await performLcuRequest("GET", `/lol-ranked/v1/ranked-stats/${conta.summoner.puuid}`, undefined, ELO_PRAZO_MS);
     if (conta !== eloDaConta) return; // a conta do LoL mudou na espera
-    // formato não conferido no LoL real: o que não se reconhece é "não lido", nunca "sem elo"
+    // formato conferido no LoL 16.24; o que não se reconhece é "não lido", nunca "sem elo"
     const solo = ranked?.queueMap?.RANKED_SOLO_5x5
       ?? ranked?.queues?.find?.((q) => q?.queueType === "RANKED_SOLO_5x5");
     const semElo = ["", "NONE", "UNRANKED"].includes(solo?.tier);
@@ -3558,12 +3520,17 @@ async function lerElo() {
 }
 
 // Dados de login no banco, com o elo quando já lido; falhar aqui não impede de jogar.
-async function saveLoginOnBackend(fullName, summoner, soloQueue) {
+async function saveLoginOnBackend(fullName, summoner, soloQueue, esperas = []) {
+  const customSessionId = buildCustomSessionId(fullName);
   try {
     const backendUrl = currentBackendBaseUrl || "http://204.216.170.224";
-    const res = await fetch(`${backendUrl}/api/player/save-on-login`, {
+    const pedir = () => fetch(`${backendUrl}/api/player/save-on-login`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        "X-Custom-Session-Id": customSessionId,
+        "X-Summoner-Name": encodeNameHeader(fullName),
+      },
       body: JSON.stringify({
         summoner_name: fullName,
         puuid: summoner.puuid || null,
@@ -3576,6 +3543,15 @@ async function saveLoginOnBackend(fullName, summoner, soloQueue) {
         region: "br1",
       }),
     });
+    let res = await pedir();
+    // o servidor só grava com o canal aberto, e ele pode ainda estar abrindo (E313)
+    for (const espera of esperas) {
+      if (res.status !== 401) break;
+      await new Promise((resolve) => setTimeout(resolve, espera));
+      // trocou de conta na espera: nada mais da anterior (E69, E212)
+      if (contaAceita()?.customSessionId !== customSessionId) return false;
+      res = await pedir();
+    }
     const result = await res.json().catch(() => ({}));
     safeLog(`✅ [Electron] save-on-login: ${fullName}`, result.success);
     return result.success === true;
