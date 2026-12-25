@@ -7,6 +7,7 @@ Processa ações relacionadas à fila de matchmaking.
 from __future__ import annotations
 
 import logging
+from functools import partial
 from typing import Any, TYPE_CHECKING, Callable, Awaitable, TypeVar
 
 from app.domain.names import normalize_identity
@@ -21,7 +22,7 @@ from app.infrastructure.repositories.discord_lol_link_repository_impl import (
 from app.infrastructure.repositories.queue_player_repository_impl import (
     SQLAlchemyQueuePlayerRepository,
 )
-from app.infrastructure.config.settings import settings
+from app.infrastructure.external.discord_setup import discord_is_configured
 
 from app.interfaces.websocket.handlers.base import BaseHandler, IncomingMessage
 
@@ -61,6 +62,7 @@ class QueueHandler(BaseHandler):
                 SQLAlchemyPlayerRepository(session),
                 SQLAlchemyQueuePlayerRepository(session),
                 SQLAlchemyDiscordLolLinkRepository(session),
+                partial(discord_is_configured, session),
             )
             try:
                 result = await action(service)
@@ -125,15 +127,7 @@ class QueueHandler(BaseHandler):
             region=message.data.get("region") or "br1",
         )
 
-        require_discord = bool(
-            settings.DISCORD_BOT_TOKEN
-            or settings.DISCORD_GUILD_ID
-            or settings.DISCORD_QUEUE_CHANNEL_ID
-        )
-
-        await self._run_with_queue_service(
-            lambda service: service.join_queue(request, require_discord=require_discord)
-        )
+        await self._run_with_queue_service(lambda service: service.join_queue(request))
         state = await self._run_with_queue_service(lambda service: service.get_queue_state())
         position = next(
             (

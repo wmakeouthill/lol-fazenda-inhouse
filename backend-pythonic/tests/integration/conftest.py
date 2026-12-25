@@ -116,7 +116,7 @@ class Api:
 
     async def entrar(self, nome: str, **extra: Any) -> httpx.Response:
         return await self.pedir(
-            "/queue/join?require_discord=false",
+            "/queue/join",
             {"summonerName": nome, "customSessionId": sessao_de(nome)}, nome, **extra,
         )
 

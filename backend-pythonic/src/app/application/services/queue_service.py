@@ -6,7 +6,7 @@ Equivalente simplificado do QueueManagementService do Java.
 """
 
 from datetime import datetime, timedelta, timezone
-from typing import Optional
+from typing import Awaitable, Callable, Optional
 
 from app.domain.bots import BOT_NAME_PREFIX
 from app.domain.entities.player import Player
@@ -56,10 +56,12 @@ class QueueService:
         player_repo: PlayerRepository,
         queue_repo: QueuePlayerRepository,
         discord_link_repo: DiscordLolLinkRepository | None = None,
+        link_required: Callable[[], Awaitable[bool]] | None = None,
     ):
         self._player_repo = player_repo
         self._queue_repo = queue_repo
         self._discord_link_repo = discord_link_repo
+        self._link_required = link_required  # sem ela, o vínculo é sempre exigido
     
     async def join_queue(
         self,
@@ -104,7 +106,8 @@ class QueueService:
             # Validação final: verifica se está na fila (apenas ativos)
             await self._ensure_not_in_queue(request.summoner_name)
 
-            if require_discord:
+            # a regra do vínculo mora aqui: nenhum caminho de entrada decide por conta própria
+            if require_discord and (not self._link_required or await self._link_required()):
                 await self._validate_discord_link(request.summoner_name)
 
             custom_lp, custom_mmr = self._build_queue_rating_snapshot(player)
@@ -386,7 +389,7 @@ class QueueService:
         custom_lp = int(player.custom_lp or 0)
         if player.custom_mmr:
             return custom_lp, int(player.custom_mmr)
-        current_mmr = int(player.current_mmr or 1000)
+        current_mmr = int(player.current_mmr or 1200)
         return custom_lp, current_mmr + custom_lp
 
     async def add_bot_to_queue(self, region: str = "br1") -> dict:

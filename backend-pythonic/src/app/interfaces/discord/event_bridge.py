@@ -18,20 +18,13 @@ from typing import Awaitable, Callable, Optional, cast
 
 from app.domain.enums.match_status import MatchStatus
 from app.infrastructure.cache.concurrency import event_bus
-from app.infrastructure.config.settings import settings
 from app.infrastructure.database.session import AsyncSessionLocal
-from app.infrastructure.external import (
-    BotStatus,
-    DiscordConfig as ExternalDiscordConfig,
-    get_discord_service,
-    get_null_discord_service,
-)
+from app.infrastructure.external.discord_setup import load_discord_setup
 from app.infrastructure.repositories import (
-    SQLAlchemyDiscordConfigRepository,
     SQLAlchemyDiscordLolLinkRepository,
     SQLAlchemyMatchRepository,
-    SQLAlchemySettingRepository,
 )
+from app.interfaces.discord import runtime
 
 logger = logging.getLogger(__name__)
 
@@ -114,55 +107,8 @@ def register_discord_event_bridges() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Helpers internos (mesmo padrão do discord_servicer.py)
+# Helpers internos
 # ---------------------------------------------------------------------------
-
-async def _get_discord_runtime():
-    """Obtém instância ativa do DiscordService."""
-    async with AsyncSessionLocal() as session:
-        config_repo = SQLAlchemyDiscordConfigRepository(session)
-        setting_repo = SQLAlchemySettingRepository(session)
-        configs = await config_repo.get_active_configs()
-
-        token: Optional[str] = await setting_repo.get_value("discord_token")
-        if settings.DISCORD_BOT_TOKEN:
-            token = settings.DISCORD_BOT_TOKEN
-
-        for config in configs:
-            config_token = cast(Optional[str], config.bot_token)
-            if config_token:
-                token = config_token
-                break
-
-        if not token:
-            return get_null_discord_service()
-
-        guild_configs: dict[str, ExternalDiscordConfig] = {
-            cast(str, config.guild_id): ExternalDiscordConfig(
-                guild_id=cast(str, config.guild_id),
-                lobby_voice_channel_id=cast(Optional[str], config.queue_channel_id),
-                notification_channel_id=cast(Optional[str], config.matches_channel_id),
-            )
-            for config in configs
-        }
-
-        if not guild_configs and settings.DISCORD_GUILD_ID:
-            guild_configs[settings.DISCORD_GUILD_ID] = ExternalDiscordConfig(
-                guild_id=settings.DISCORD_GUILD_ID,
-                lobby_voice_channel_id=settings.DISCORD_QUEUE_CHANNEL_ID or None,
-            )
-
-    # ligar o bot leva até 30 s: a conexão do banco já voltou ao pool
-    try:
-        service = await get_discord_service(token, guild_configs)
-        if service.status == BotStatus.DISCONNECTED:
-            await service.start()
-        for cfg in guild_configs.values():
-            service.set_guild_config(cfg)
-        return service
-    except Exception:
-        return get_null_discord_service()
-
 
 async def _is_over(match_id: int) -> bool:
     async with AsyncSessionLocal() as session:
@@ -171,18 +117,8 @@ async def _is_over(match_id: int) -> bool:
 
 
 async def _resolve_guild_id() -> Optional[str]:
-    if settings.DISCORD_GUILD_ID:
-        return settings.DISCORD_GUILD_ID
-
     async with AsyncSessionLocal() as session:
-        setting_repo = SQLAlchemySettingRepository(session)
-        stored = await setting_repo.get_value("discord_guild_id")
-        if stored:
-            return stored
-
-        config_repo = SQLAlchemyDiscordConfigRepository(session)
-        configs = await config_repo.get_active_configs()
-        return cast(str, configs[0].guild_id) if configs else None
+        return (await load_discord_setup(session)).guild_id
 
 
 # ---------------------------------------------------------------------------
@@ -201,7 +137,7 @@ async def _handle_match_all_accepted(data: dict) -> None:
             logger.debug("[DiscordBridge] guild_id não configurado — ignorando criação de canais")
             return
 
-        service = await _get_discord_runtime()
+        service = await runtime.connected(_SLOW_SECONDS)
         if not service.is_connected:
             logger.debug("[DiscordBridge] Discord não conectado — ignorando criação de canais")
             return
@@ -281,7 +217,7 @@ async def _cleanup_match_channels(match_id: int) -> None:
             logger.warning("[DiscordBridge] Cleanup abortado: guild_id não configurado (match=%s)", match_id)
             return
 
-        service = await _get_discord_runtime()
+        service = await runtime.connected(_SLOW_SECONDS)
         if not service.is_connected:
             logger.warning("[DiscordBridge] Cleanup abortado: Discord não conectado (match=%s)", match_id)
             return

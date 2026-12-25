@@ -73,7 +73,8 @@ class Player(Base):
     )
     
     # === Stats Ranqueadas (Riot) ===
-    current_mmr: Mapped[int] = mapped_column(Integer, default=0, comment="MMR atual ranqueada")
+    # 1200 é o provisório de quem ainda não teve o elo lido, por onde quer que seja cadastrado
+    current_mmr: Mapped[int] = mapped_column(Integer, default=1200, comment="MMR atual ranqueada")
     peak_mmr: Mapped[int] = mapped_column(Integer, default=0, comment="MMR máximo histórico")
     games_played: Mapped[int] = mapped_column(Integer, default=0, comment="Partidas ranqueadas")
     wins: Mapped[int] = mapped_column(Integer, default=0, comment="Vitórias ranqueadas")
@@ -81,8 +82,8 @@ class Player(Base):
     win_streak: Mapped[int] = mapped_column(Integer, default=0, comment="Sequência de vitórias")
     
     # === Stats Customizadas (Sistema) ===
-    custom_mmr: Mapped[int] = mapped_column(Integer, default=1000, comment="MMR customizado")
-    custom_peak_mmr: Mapped[int] = mapped_column(Integer, default=1000, comment="MMR máximo customizado")
+    custom_mmr: Mapped[int] = mapped_column(Integer, default=1200, comment="MMR customizado")
+    custom_peak_mmr: Mapped[int] = mapped_column(Integer, default=1200, comment="MMR máximo customizado")
     custom_games_played: Mapped[int] = mapped_column(Integer, default=0, comment="Partidas customizadas")
     custom_wins: Mapped[int] = mapped_column(Integer, default=0, comment="Vitórias customizadas")
     custom_losses: Mapped[int] = mapped_column(Integer, default=0, comment="Derrotas customizadas")
@@ -271,9 +272,14 @@ class Player(Base):
         Args:
             title: Dict com dados do título (nome, data, etc)
         """
-        if self.championship_titles is None:
-            self.championship_titles = []
-        self.championship_titles.append(title)
+        # lista nova: o banco não percebe mudança dentro da mesma coluna JSON
+        self.championship_titles = [*(self.championship_titles or []), title]
+
+    @property
+    def granted_lp(self) -> int:
+        """LP dado por administrador (ajuste ou título), que não vem de partida (E260)."""
+        titles = self.championship_titles or []
+        return sum(int(title.get("lp", 0)) for title in titles if isinstance(title, dict))
     
     def to_leaderboard_dict(self) -> dict[str, Any]:
         """Retorna dados para exibição no leaderboard."""

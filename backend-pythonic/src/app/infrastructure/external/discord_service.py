@@ -16,7 +16,7 @@ import logging
 from dataclasses import dataclass, field
 from datetime import datetime, UTC
 from enum import Enum
-from typing import Protocol, Callable, Any, cast
+from typing import Callable, Any, cast
 
 try:
     import discord
@@ -100,27 +100,6 @@ class BotStatus(str, Enum):
 
 
 # ============================================================================
-# PROTOCOLS
-# ============================================================================
-
-class DiscordEventHandler(Protocol):
-    """Interface para handlers de eventos Discord."""
-    
-    async def on_voice_state_update(
-        self,
-        user_id: str,
-        before_channel_id: str | None,
-        after_channel_id: str | None
-    ) -> None:
-        """Chamado quando usuário entra/sai de canal de voz."""
-        ...
-    
-    async def on_member_join(self, user: DiscordUser, guild_id: str) -> None:
-        """Chamado quando membro entra no servidor."""
-        ...
-
-
-# ============================================================================
 # DISCORD SERVICE
 # ============================================================================
 
@@ -135,6 +114,8 @@ class DiscordService:
     - Vincular contas Discord ↔ LoL
     """
     
+    START_TIMEOUT = 30.0
+
     def __init__(
         self,
         bot_token: str,
@@ -143,13 +124,14 @@ class DiscordService:
         if not DISCORD_AVAILABLE:
             raise DiscordError("discord.py não está instalado. Execute: pip install discord.py")
         
-        self._token = bot_token
+        self.token = bot_token
+        self.token_rejected = False  # o Discord recusou: só um token novo tenta de novo (E183)
+        self._commands_synced = False
         self._guild_configs = guild_configs or {}
         self._links: dict[str, DiscordLolLink] = {}  # discord_id -> link
         self._status = BotStatus.DISCONNECTED
         self._bot: Any | None = None
         self._bot_task: asyncio.Task | None = None
-        self._event_handlers: list[DiscordEventHandler] = []
         self._lock = asyncio.Lock()
         self._ready_event = asyncio.Event()
 
@@ -177,87 +159,82 @@ class DiscordService:
     # ------------------------------------------------------------------------
     
     async def start(self) -> None:
-        """Inicia o bot Discord."""
+        """Liga o bot. Se não der, fecha o que abriu e diz por quê."""
         async with self._lock:
-            if self._status == BotStatus.CONNECTED:
-                return
-            
+            if self._bot_task and not self._bot_task.done() and self._ready_event.is_set():
+                return  # caiu depois de pronto: a biblioteca religa sozinha
+
+            await self._close_bot()
             self._status = BotStatus.CONNECTING
-            
             try:
-                # Configurar intents
-                # NOTA: presences é um "Privileged Gateway Intent" — deve estar habilitado em
-                # Discord Developer Portal → Bot → Privileged Gateway Intents → Presence Intent.
-                # Sem ele, member.status aparece sempre como offline (não há erro, só status errado).
+                # presences e members são "Privileged Gateway Intents": sem ligá-los no
+                # Developer Portal o bot não conecta (o Discord recusa a ligação).
                 intents = discord.Intents.default()
-                intents.message_content = True
                 intents.voice_states = True
                 intents.guilds = True
                 intents.members = True
                 intents.presences = True
-                
-                # Criar bot
-                self._bot = commands.Bot(
-                    command_prefix="!",
-                    intents=intents,
-                    help_command=None
-                )
-                
-                # Registrar eventos
+
+                self._bot = commands.Bot(command_prefix="!", intents=intents, help_command=None)
                 self._setup_events()
-                
-                # Registrar slash commands
                 self._setup_commands()
-                
-                # Iniciar em background
                 self._bot_task = asyncio.create_task(self._run_bot())
 
-                # Aguardar conexão (timeout 30s) ou falha do bot
-                ready_task = asyncio.create_task(self._ready_event.wait())
+                ready = asyncio.create_task(self._ready_event.wait())
                 try:
-                    done, _ = await asyncio.wait(
-                        {ready_task, self._bot_task},
-                        timeout=30.0,
+                    await asyncio.wait(
+                        {ready, self._bot_task},
+                        timeout=self.START_TIMEOUT,
                         return_when=asyncio.FIRST_COMPLETED,
                     )
-
-                    if ready_task in done and self._ready_event.is_set():
-                        self._status = BotStatus.CONNECTED
-                        logger.info("Bot Discord conectado com sucesso")
-                        return
-
-                    if self._bot_task in done:
-                        error = self._bot_task.exception()
-                        self._status = BotStatus.ERROR
-                        raise DiscordError(
-                            f"Erro ao iniciar bot Discord: {error}"
-                        )
-
-                    self._status = BotStatus.ERROR
-                    raise DiscordError("Timeout ao conectar bot Discord")
                 finally:
-                    if not ready_task.done():
-                        ready_task.cancel()
-                    
-            except Exception as e:
+                    ready.cancel()
+
+                if self._ready_event.is_set():
+                    self._status = BotStatus.CONNECTED
+                    logger.info("Bot Discord conectado com sucesso")
+                    return
+                if not self._bot_task.done():
+                    raise DiscordError("Timeout ao conectar bot Discord")
+                error = self._bot_task.exception()
+                if isinstance(error, discord.LoginFailure):
+                    self.token_rejected = True
+                    raise DiscordError("O Discord recusou o token do bot")
+                raise DiscordError(f"Erro ao iniciar bot Discord: {error}")
+            except BaseException as error:
+                # inclui o cancelamento (servidor encerrando): nenhum bot fica aberto (E182)
+                await self._close_bot()
                 self._status = BotStatus.ERROR
-                logger.error(f"Erro ao iniciar bot Discord: {e}")
-                raise DiscordError(f"Erro ao iniciar bot: {e}") from e
-    
+                if not isinstance(error, Exception):
+                    raise
+                logger.error("Erro ao iniciar bot Discord: %s", error)
+                if isinstance(error, DiscordError):
+                    raise
+                raise DiscordError(f"Erro ao iniciar bot: {error}") from error
+
     async def stop(self) -> None:
         """Para o bot Discord."""
         async with self._lock:
-            if self._bot and not self._bot.is_closed():
-                await self._bot.close()
+            await self._close_bot()
             self._status = BotStatus.DISCONNECTED
-            self._ready_event.clear()
             logger.info("Bot Discord desconectado")
-    
+
+    async def _close_bot(self) -> None:
+        task, self._bot_task = self._bot_task, None
+        if self._bot and not self._bot.is_closed():
+            await self._bot.close()
+        if task:
+            task.cancel()
+            await asyncio.wait({task})
+            if not task.cancelled():
+                task.exception()  # já registrado em _run_bot
+        self._ready_event.clear()
+
     async def _run_bot(self) -> None:
         """Executa o bot (bloqueante)."""
         try:
             bot = self._require_bot()
-            await bot.start(self._token)
+            await bot.start(self.token)
         except Exception:
             logger.exception("Bot Discord encerrou com erro")
             self._status = BotStatus.ERROR
@@ -276,6 +253,15 @@ class DiscordService:
             await self._handle_ready()
 
         @bot.event
+        async def on_disconnect():
+            if self._status == BotStatus.CONNECTED:
+                self._status = BotStatus.DISCONNECTED
+
+        @bot.event
+        async def on_resumed():
+            self._status = BotStatus.CONNECTED
+
+        @bot.event
         async def on_voice_state_update(
             member: Any,
             before: Any,
@@ -287,11 +273,14 @@ class DiscordService:
         """Handler para evento on_ready."""
         bot = self._require_bot()
         logger.info(f"Bot logado como {bot.user}")
-        try:
-            synced = await bot.tree.sync()
-            logger.info(f"Sincronizados {len(synced)} slash commands")
-        except Exception as e:
-            logger.error(f"Erro ao sincronizar commands: {e}")
+        if not self._commands_synced:  # on_ready repete a cada religação (E200)
+            try:
+                synced = await bot.tree.sync()
+                self._commands_synced = True
+                logger.info(f"Sincronizados {len(synced)} slash commands")
+            except Exception as e:
+                logger.error(f"Erro ao sincronizar commands: {e}")
+        self._status = BotStatus.CONNECTED
         self._ready_event.set()
 
     async def _handle_voice_state_update(
@@ -303,24 +292,7 @@ class DiscordService:
         """Handler para entrada/saída de canal de voz."""
         before_id = str(before.channel.id) if before.channel else None
         after_id = str(after.channel.id) if after.channel else None
-        await self._notify_voice_handlers(member, before_id, after_id)
         await self._handle_lobby_transitions(member, before_id, after_id)
-
-    async def _notify_voice_handlers(
-        self,
-        member: Any,
-        before_id: str | None,
-        after_id: str | None,
-    ) -> None:
-        for handler in self._event_handlers:
-            try:
-                await handler.on_voice_state_update(
-                    str(member.id),
-                    before_id,
-                    after_id,
-                )
-            except Exception as e:
-                logger.error(f"Erro em handler de voice_state: {e}")
 
     async def _handle_lobby_transitions(
         self,
@@ -580,9 +552,9 @@ class DiscordService:
         verified: bool,
     ) -> bool:
         """Persiste vínculo no banco. Retorna True se sucesso."""
-        if not self._on_link_create_callback:
-            return True
         try:
+            if not self._on_link_create_callback:
+                raise DiscordError("sem onde gravar o vínculo")
             await self._on_link_create_callback(discord_id, discord_username, summoner, verified)
             logger.info("✅ Vínculo salvo no banco: discord_id=%s, summoner=%s", discord_id, summoner)
             return True
@@ -608,9 +580,9 @@ class DiscordService:
 
     async def _delete_link_from_db(self, interaction: Any, discord_id: str) -> bool:
         """Remove vínculo do banco. Retorna True se sucesso."""
-        if not self._on_link_delete_callback:
-            return True
         try:
+            if not self._on_link_delete_callback:
+                raise DiscordError("sem onde apagar o vínculo")
             await self._on_link_delete_callback(discord_id)
             logger.info("✅ Vínculo removido do banco: discord_id=%s", discord_id)
             return True
@@ -631,9 +603,9 @@ class DiscordService:
         verified: bool,
     ) -> bool:
         """Atualiza vínculo no banco (delete + create). Retorna True se sucesso."""
-        if not (self._on_link_delete_callback and self._on_link_create_callback):
-            return True
         try:
+            if not (self._on_link_delete_callback and self._on_link_create_callback):
+                raise DiscordError("sem onde gravar o vínculo")
             await self._on_link_delete_callback(discord_id)
             await self._on_link_create_callback(discord_id, discord_username, summoner, verified)
             logger.info("✅ Vínculo alterado no banco: discord_id=%s", discord_id)
@@ -1123,14 +1095,6 @@ class DiscordService:
         """Busca vinculação por Discord ID."""
         return self._links.get(discord_id)
     
-    def get_link_by_summoner(self, summoner_name: str) -> DiscordLolLink | None:
-        """Busca vinculação por nome de invocador."""
-        summoner_lower = summoner_name.lower()
-        for link in self._links.values():
-            if link.summoner_name.lower() == summoner_lower:
-                return link
-        return None
-    
     def add_link(self, link: DiscordLolLink) -> None:
         """Adiciona vinculação."""
         self._links[link.discord_id] = link
@@ -1142,36 +1106,18 @@ class DiscordService:
             return True
         return False
     
-    def verify_link(self, discord_id: str, puuid: str) -> bool:
-        """Verifica vinculação com PUUID."""
-        link = self._links.get(discord_id)
-        if link:
-            self._links[discord_id] = DiscordLolLink(
-                discord_id=link.discord_id,
-                summoner_name=link.summoner_name,
-                puuid=puuid,
-                linked_at=link.linked_at,
-                verified=True
-            )
-            return True
-        return False
-    
     # ------------------------------------------------------------------------
     # CONFIGURATION
     # ------------------------------------------------------------------------
     
-    def set_guild_config(self, config: DiscordConfig) -> None:
-        """Define configuração de um servidor."""
-        self._guild_configs[config.guild_id] = config
-    
-    def get_guild_config(self, guild_id: str) -> DiscordConfig | None:
-        """Busca configuração de um servidor."""
-        return self._guild_configs.get(guild_id)
-    
-    def register_event_handler(self, handler: DiscordEventHandler) -> None:
-        """Registra handler de eventos."""
-        self._event_handlers.append(handler)
-    
+    def set_guild_configs(self, configs: dict[str, DiscordConfig]) -> None:
+        """Troca a configuração inteira: servidor que saiu dela sai do bot."""
+        self._guild_configs = configs
+
+    def has_voice_channel(self, guild_id: str, channel_id: str) -> bool:
+        guild = self._bot.get_guild(int(guild_id)) if self._bot else None
+        return bool(guild) and isinstance(guild.get_channel(int(channel_id)), discord.VoiceChannel)
+
     def set_queue_callbacks(
         self,
         on_join: Callable[[str, str], Any] | None = None,
@@ -1340,46 +1286,20 @@ class DiscordService:
         return result
 
 
-# ============================================================================
-# FACTORY / SINGLETON
-# ============================================================================
-
-_discord_service: DiscordService | None = None
-_service_lock = asyncio.Lock()
-
-
-async def get_discord_service(
-    bot_token: str | None = None,
-    guild_configs: dict[str, DiscordConfig] | None = None
-) -> DiscordService:
-    """
-    Factory para obter instância do DiscordService.
-    
-    Singleton - retorna mesma instância após primeira criação.
-    """
-    global _discord_service
-    
-    async with _service_lock:
-        if _discord_service is None:
-            if not bot_token:
-                raise DiscordError("Bot token é necessário para criar DiscordService")
-            
-            _discord_service = DiscordService(
-                bot_token=bot_token,
-                guild_configs=guild_configs
-            )
-        
-        return _discord_service
-
-
-async def shutdown_discord_service() -> None:
-    """Desliga o serviço Discord."""
-    global _discord_service
-    
-    async with _service_lock:
-        if _discord_service:
-            await _discord_service.stop()
-            _discord_service = None
+async def token_is_rejected(token: str) -> bool:
+    """O Discord recusa este token? Sem resposta dele não se sabe, e não é recusa."""
+    if not DISCORD_AVAILABLE:
+        return False
+    client = discord.Client(intents=discord.Intents.none())
+    try:
+        await client.login(token)
+    except discord.LoginFailure:
+        return True
+    except Exception as error:
+        logger.warning("Não foi possível conferir o token no Discord: %s", error)
+    finally:
+        await client.close()
+    return False
 
 
 # ============================================================================
@@ -1490,26 +1410,11 @@ class NullDiscordService:
     def get_link(self, _discord_id: str) -> DiscordLolLink | None:
         return None
     
-    def get_link_by_summoner(self, _summoner_name: str) -> DiscordLolLink | None:
-        return None
-    
     def add_link(self, _link: DiscordLolLink) -> None:
         return None
     
     def remove_link(self, _discord_id: str) -> bool:
         return False
-    
-    def verify_link(self, _discord_id: str, _puuid: str) -> bool:
-        return False
-    
-    def set_guild_config(self, _config: DiscordConfig) -> None:
-        return None
-    
-    def get_guild_config(self, _guild_id: str) -> DiscordConfig | None:
-        return None
-    
-    def register_event_handler(self, _handler: DiscordEventHandler) -> None:
-        return None
     
     def set_queue_callbacks(
         self,

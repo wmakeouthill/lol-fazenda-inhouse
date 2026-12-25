@@ -369,6 +369,7 @@ async def test_e168_discord_lento_nao_atrasa_o_jogo(
     from app.infrastructure.config.settings import settings
     from app.infrastructure.external import BotStatus
     from app.interfaces.discord import event_bridge as ponte
+    from app.interfaces.discord import runtime
 
     chamadas: list[tuple[str, int]] = []
     entrou, solta = asyncio.Event(), asyncio.Event()
@@ -398,9 +399,8 @@ async def test_e168_discord_lento_nao_atrasa_o_jogo(
     async def obter(*_, **__):
         return servico
 
-    monkeypatch.setattr(ponte, "get_discord_service", obter)
+    monkeypatch.setattr(runtime, "connected", obter)
     monkeypatch.setattr(ponte, "_BRIDGES_REGISTERED", False)
-    monkeypatch.setattr(settings, "DISCORD_BOT_TOKEN", "ficticio")
     monkeypatch.setattr(settings, "DISCORD_GUILD_ID", "1")
     monkeypatch.setattr(
         event_bus, "_subscribers", {k: list(v) for k, v in event_bus._subscribers.items()}
@@ -508,6 +508,7 @@ async def guilda(api: Api, monkeypatch: pytest.MonkeyPatch):
     from app.infrastructure.external import BotStatus
     from app.infrastructure.external.discord_service import DiscordService
     from app.interfaces.discord import event_bridge as ponte
+    from app.interfaces.discord import runtime
 
     servidor = _Guilda()
     servico = DiscordService("ficticio", {})
@@ -518,9 +519,8 @@ async def guilda(api: Api, monkeypatch: pytest.MonkeyPatch):
         servidor.conexoes_presas = sessao_do_app.AsyncSessionLocal.kw["bind"].pool.checkedout()
         return servico
 
-    monkeypatch.setattr(ponte, "get_discord_service", obter)
+    monkeypatch.setattr(runtime, "connected", obter)
     monkeypatch.setattr(ponte, "_BRIDGES_REGISTERED", False)
-    monkeypatch.setattr(settings, "DISCORD_BOT_TOKEN", "ficticio")
     monkeypatch.setattr(settings, "DISCORD_GUILD_ID", "1")
     monkeypatch.setattr(
         event_bus, "_subscribers", {k: list(v) for k, v in event_bus._subscribers.items()}

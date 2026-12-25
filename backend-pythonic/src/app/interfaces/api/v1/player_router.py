@@ -24,7 +24,8 @@ from app.domain.schemas.player_schema import (
 )
 from app.infrastructure.external.champion_service import ChampionService, get_champion_service
 from app.infrastructure.external.lcu_service import LcuService, get_lcu_service
-from app.interfaces.api.v1.dependencies.services import get_player_service
+from app.interfaces.api.v1.dependencies.services import get_player_repository, get_player_service
+from app.infrastructure.repositories import SQLAlchemyPlayerRepository
 
 logger = logging.getLogger(__name__)
 
@@ -239,6 +240,21 @@ async def list_players(
     if search:
         return await service.search(search, limit=page_size)
     return await service.get_all(skip=skip, limit=page_size, active_only=active_only)
+
+
+@router.get("/player/all", dependencies=[Depends(require_admin)])
+async def list_players_for_admin(
+    player_repo: SQLAlchemyPlayerRepository = Depends(get_player_repository),
+) -> dict:
+    """Quem a tela de administrador pode escolher (E260)."""
+    players = await player_repo.get_all(limit=1000)
+    return {
+        "success": True,
+        "players": [
+            {"summonerName": player.summoner_name, "customLp": player.custom_lp or 0}
+            for player in players
+        ],
+    }
 
 
 @router.get("/{summoner_name}", response_model=PlayerResponse)

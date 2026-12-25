@@ -4,6 +4,8 @@ API v1 Dependencies
 Factories de injeção para repositórios e serviços.
 """
 
+from functools import partial
+
 from fastapi import Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -34,6 +36,7 @@ from app.application.services.unified_log_service import (
 )
 from app.infrastructure.database.session import get_session
 from app.infrastructure.external.champion_service import get_champion_service
+from app.infrastructure.external.discord_setup import discord_is_configured
 from app.infrastructure.external.lcu_service import get_lcu_service
 from app.infrastructure.repositories import (
     SQLAlchemyDiscordConfigRepository,
@@ -121,9 +124,12 @@ def get_queue_service(
     player_repo: SQLAlchemyPlayerRepository = Depends(get_player_repository),
     queue_repo: SQLAlchemyQueuePlayerRepository = Depends(get_queue_repository),
     discord_link_repo: SQLAlchemyDiscordLolLinkRepository = Depends(get_discord_link_repository),
+    session: AsyncSession = Depends(get_session),
 ) -> QueueService:
     """Retorna QueueService."""
-    return QueueService(player_repo, queue_repo, discord_link_repo)
+    return QueueService(
+        player_repo, queue_repo, discord_link_repo, partial(discord_is_configured, session)
+    )
 
 
 def get_match_service(

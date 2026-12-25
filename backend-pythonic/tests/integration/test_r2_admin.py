@@ -6,7 +6,6 @@ Nomes, tokens e chaves daqui são fictícios.
 """
 
 import asyncio
-import importlib
 import json
 import unicodedata
 from datetime import UTC, datetime, timedelta
@@ -334,14 +333,15 @@ async def test_e171_grpc_mover_no_discord_e_listar_sessoes_so_para_a_lista(
     api: Api, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from app.interfaces.grpc.generated.lol_fazenda.gateway.v1 import discord_pb2
+    from app.interfaces.discord import runtime
     from app.interfaces.grpc.servicers import discord_servicer
     from app.interfaces.grpc.servicers.session_servicer import SessionServicer
 
-    async def nao_ligar_o_bot(*_: Any, **__: Any) -> None:
+    def nao_ligar_o_bot(*_: Any, **__: Any) -> None:
         raise AssertionError("o bot foi chamado por quem não podia")
 
-    for funcao in ("_get_discord_runtime", "_resolve_guild_id"):
-        monkeypatch.setattr(discord_servicer, funcao, nao_ligar_o_bot)
+    monkeypatch.setattr(discord_servicer, "_resolve_guild_id", nao_ligar_o_bot)
+    monkeypatch.setattr(runtime, "current", nao_ligar_o_bot)
     await _lista(CHEFE)
     await _conectar(COMUM)
 
@@ -480,13 +480,11 @@ class _Bot:
 async def test_e171_auto_link_vincula_so_o_jogador_da_sessao_com_id_valido(
     api: Api, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    discord_router = importlib.import_module("app.interfaces.api.v1.discord_router")
+    from app.interfaces.discord import runtime
+
     bot = _Bot()
 
-    async def sem_bot(*_: Any) -> _Bot:
-        return bot
-
-    monkeypatch.setattr(discord_router, "_get_discord_runtime", sem_bot)
+    monkeypatch.setattr(runtime, "current", lambda: bot)
     await _conectar(COMUM)
 
     def url(discord_id: str) -> str:

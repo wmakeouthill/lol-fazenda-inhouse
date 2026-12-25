@@ -549,10 +549,10 @@
                   font-weight: bold;
                   margin-bottom: 0.5rem;
                 ">
-                Canal do Discord:
+                ID do canal de voz:
               </label>
               <input type="text" id="discordChannel" [(ngModel)]="settingsForm.discordChannel" name="discordChannel"
-                placeholder="lol-matchmaking" style="
+                placeholder="123456789012345678" style="
                   width: 100%;
                   padding: 12px;
                   border: 2px solid #463714;
@@ -564,7 +564,7 @@
                   transition: border-color 0.3s ease;
                 " onfocus="this.style.borderColor='#c9aa71'" onblur="this.style.borderColor='#463714'" />
               <small style="color: #a09b8c; font-size: 0.8rem">
-                Nome do canal de voz que será monitorado para matchmaking
+                ID do canal de voz que será monitorado para matchmaking
               </small>
             </div>
 
@@ -605,6 +605,8 @@
                 transition: all 0.3s ease;
                 box-shadow: 0 4px 12px rgba(88, 101, 242, 0.3);
                 display: flex;
+                width: 100%;
+                justify-content: center;
                 align-items: center;
                 gap: 0.5rem;
                 font-size: 1rem;
@@ -624,6 +626,8 @@
                 transition: all 0.3s ease;
                 box-shadow: 0 4px 12px rgba(88, 101, 242, 0.3);
                 display: flex;
+                width: 100%;
+                justify-content: center;
                 align-items: center;
                 gap: 0.5rem;
                 font-size: 1rem;
@@ -642,6 +646,8 @@
                 transition: all 0.3s ease;
                 box-shadow: 0 4px 12px rgba(88, 101, 242, 0.3);
                 display: flex;
+                width: 100%;
+                justify-content: center;
                 align-items: center;
                 gap: 0.5rem;
                 font-size: 1rem;
@@ -661,11 +667,12 @@
               <p style="color: #5865f2; margin: 0 0 0.5rem 0; font-weight: bold">
                 ✅ Discord Bot conectado
               </p>
+              @if (discordStatus.botUsername) {
               <p style="color: #cdbe91; margin: 0">
                 Bot:
-                <strong style="color: #c9aa71">{{ discordStatus.botUsername || 'LoL Matchmaking Bot'
-                  }}</strong>
+                <strong style="color: #c9aa71">{{ discordStatus.botUsername }}</strong>
               </p>
+              }
             </div>
             }
           </div>

@@ -4,20 +4,11 @@ import grpc
 from typing import cast, Optional
 from app.interfaces.admin_access import deny_grpc_non_admin
 from app.interfaces.grpc.errors import fail
-from app.infrastructure.config.settings import settings
 from app.infrastructure.database.session import AsyncSessionLocal
-from app.infrastructure.external import (
-    BotStatus,
-    DiscordService,
-    NullDiscordService,
-    get_discord_service,
-    get_null_discord_service,
-    DiscordConfig as ExternalDiscordConfig,
-)
+from app.infrastructure.external.discord_setup import load_discord_setup
+from app.interfaces.discord import runtime
 from app.infrastructure.repositories import (
-    SQLAlchemyDiscordConfigRepository,
     SQLAlchemyDiscordLolLinkRepository,
-    SQLAlchemySettingRepository,
 )
 from app.application.services.match_service import MatchService
 from app.infrastructure.repositories.match_repository_impl import SQLAlchemyMatchRepository
@@ -29,76 +20,9 @@ from app.interfaces.grpc.generated.lol_fazenda.gateway.v1 import discord_pb2_grp
 logger = logging.getLogger(__name__)
 
 
-async def _get_discord_runtime() -> DiscordService | NullDiscordService:
-    """Obtém instância do DiscordService."""
-    async with AsyncSessionLocal() as session:
-        config_repo = SQLAlchemyDiscordConfigRepository(session)
-        configs = await config_repo.get_active_configs()
-        setting_repo = SQLAlchemySettingRepository(session)
-        
-        # Busca token
-        stored_settings = {
-            "token": await setting_repo.get_value("discord_token"),
-            "guild_id": await setting_repo.get_value("discord_guild_id"),
-            "queue_channel_id": await setting_repo.get_value("discord_channel_id"),
-        }
-        
-        token = stored_settings.get("token")
-        if settings.DISCORD_BOT_TOKEN:
-            token = settings.DISCORD_BOT_TOKEN
-        
-        for config in configs:
-            config_token = cast(Optional[str], config.bot_token)
-            if config_token:
-                token = config_token
-                break
-        
-        if not token:
-            return get_null_discord_service()
-        
-        guild_configs: dict[str, ExternalDiscordConfig] = {
-            cast(str, config.guild_id): ExternalDiscordConfig(
-                guild_id=cast(str, config.guild_id),
-                lobby_voice_channel_id=cast(Optional[str], config.queue_channel_id),
-                notification_channel_id=cast(Optional[str], config.matches_channel_id),
-            )
-            for config in configs
-        }
-        
-        if not guild_configs and settings.DISCORD_GUILD_ID:
-            guild_configs[settings.DISCORD_GUILD_ID] = ExternalDiscordConfig(
-                guild_id=settings.DISCORD_GUILD_ID,
-                lobby_voice_channel_id=settings.DISCORD_QUEUE_CHANNEL_ID or None,
-            )
-        
-        try:
-            service = await get_discord_service(token, guild_configs)
-            if service.status != BotStatus.DISCONNECTED:
-                await service.start()
-            
-            for cfg in guild_configs.values():
-                service.set_guild_config(cfg)
-            
-            return service
-        except DiscordError:
-            return get_null_discord_service()
-
-
 async def _resolve_guild_id() -> Optional[str]:
-    """Resolve guild_id das configurações."""
-    if settings.DISCORD_GUILD_ID:
-        return settings.DISCORD_GUILD_ID
-    
     async with AsyncSessionLocal() as session:
-        config_repo = SQLAlchemyDiscordConfigRepository(session)
-        setting_repo = SQLAlchemySettingRepository(session)
-        
-        stored_guild_id = await setting_repo.get_value("discord_guild_id")
-        if stored_guild_id:
-            return stored_guild_id
-        
-        configs = await config_repo.get_active_configs()
-        return cast(str, configs[0].guild_id) if configs else None
+        return (await load_discord_setup(session)).guild_id
 
 
 class DiscordServicer(discord_pb2_grpc.DiscordServiceServicer):
@@ -109,13 +33,13 @@ class DiscordServicer(discord_pb2_grpc.DiscordServiceServicer):
     async def GetStatus(self, request, context):
         """Retorna status do bot Discord."""
         try:
-            service = await _get_discord_runtime()
+            service = runtime.current()
             
             if service.is_connected:
                 info = await service.get_bot_info()
                 return discord_pb2.GetDiscordStatusResponse(
                     ready=True,
-                    bot_name=info.get("name", "Unknown")
+                    bot_name=info.get("username", "")
                 )
             else:
                 return discord_pb2.GetDiscordStatusResponse(
@@ -133,7 +57,7 @@ class DiscordServicer(discord_pb2_grpc.DiscordServiceServicer):
             if not guild_id:
                 return discord_pb2.GetDiscordOnlineUsersResponse(users=[])
             
-            service = await _get_discord_runtime()
+            service = runtime.current()
             if not service.is_connected:
                 return discord_pb2.GetDiscordOnlineUsersResponse(users=[])
             
@@ -202,9 +126,7 @@ class DiscordServicer(discord_pb2_grpc.DiscordServiceServicer):
                         red_ids.append(cast(str, link.discord_id))
             
             # Move jogadores
-            service = await _get_discord_runtime()
-            if service.status == BotStatus.DISCONNECTED:
-                await service.start()
+            service = runtime.current()
             
             results = await service.move_teams_to_channels(guild_id, blue_ids, red_ids)
             moved_count = sum(1 for success in results.values() if success)
@@ -262,9 +184,7 @@ class DiscordServicer(discord_pb2_grpc.DiscordServiceServicer):
                 link_repo = SQLAlchemyDiscordLolLinkRepository(session)
                 
                 moved_count = 0
-                service = await _get_discord_runtime()
-                if service.status == BotStatus.DISCONNECTED:
-                    await service.start()
+                service = runtime.current()
                 
                 # Move cada jogador para o lobby
                 for summoner_name in match.team1_players + match.team2_players:
@@ -301,9 +221,7 @@ class DiscordServicer(discord_pb2_grpc.DiscordServiceServicer):
             if not guild_id:
                 return discord_pb2.GetVoiceChannelsResponse(channels=[])
             
-            service = await _get_discord_runtime()
-            if service.status == BotStatus.DISCONNECTED:
-                await service.start()
+            service = runtime.current()
             
             channels = await service.get_voice_channels(guild_id)
             

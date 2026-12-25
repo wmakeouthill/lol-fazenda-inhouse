@@ -62,6 +62,12 @@ async def test_e212_e230_novo_comeca_em_1200_e_o_elo_lido_vale_na_fila(api: Api)
     assert mmr[dez[0]] == 1400, mmr
 
 
+async def test_e212_quem_a_fila_cadastra_tambem_comeca_em_1200(api: Api) -> None:
+    await api.enfileirar(["Novato#BR1"])  # sem save-on-login antes
+
+    assert await _cadastro("Novato#BR1") == (1200, 1200, 1200)
+
+
 async def test_e232_zerar_estatisticas_volta_ao_elo_salvo(api: Api) -> None:
     for nome in (CHEFE, "Ouro#BR1"):
         await _login(api, nome, **OURO)

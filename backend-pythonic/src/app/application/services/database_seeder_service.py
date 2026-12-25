@@ -92,9 +92,6 @@ class DatabaseSeederService:
             "system.maintenance_mode": "false",
             "system.max_queue_size": "50",
             
-            # Special users (JSON array format para compatibilidade com Spring)
-            "special_users": '["FZD Ratoso#fzd"]',
-            
             # Rate limits
             "ratelimit.riot_api_per_second": "20",
             "ratelimit.lcu_per_second": "10",

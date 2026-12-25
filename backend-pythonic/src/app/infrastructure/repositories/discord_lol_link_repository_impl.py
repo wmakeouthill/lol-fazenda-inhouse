@@ -95,18 +95,6 @@ class SQLAlchemyDiscordLolLinkRepository(DiscordLolLinkRepository):
         )
         return result.scalars().all()
     
-    async def get_verified_links(self) -> Sequence[DiscordLolLink]:
-        """Retorna todos os vínculos verificados e ativos."""
-        result = await self._session.execute(
-            select(DiscordLolLink)
-            .where(
-                DiscordLolLink.verified.is_(True),
-                DiscordLolLink.active.is_(True),
-            )
-            .order_by(DiscordLolLink.summoner_name)
-        )
-        return result.scalars().all()
-    
     async def verify(self, discord_id: str) -> bool:
         """Marca vínculo como verificado."""
         result = cast(CursorResult[Any], await self._session.execute(

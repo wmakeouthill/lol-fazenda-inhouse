@@ -3282,11 +3282,7 @@ export class App implements OnInit, OnDestroy {
       console.log(`🤖 [App] Discord status atualizado:`, isConnected);
       this.discordStatus.isConnected = isConnected;
 
-      if (isConnected) {
-        this.discordStatus.botUsername = 'LoL Matchmaking Bot';
-      } else {
-        this.discordStatus.botUsername = '';
-      }
+      this.discordStatus.botUsername = isConnected ? this.discordService.botName : '';
     });
 
     // Solicitar status inicial UMA VEZ apenas
@@ -3716,24 +3712,24 @@ export class App implements OnInit, OnDestroy {
     this.apiService.setDiscordBotToken(this.settingsForm.discordBotToken.trim()).subscribe({
       next: (response) => {
         console.log('✅ [App] Token do Discord Bot configurado:', response);
-        this.addNotification('success', 'Token Configurado', 'Token do Discord Bot foi configurado com sucesso');
+        this.addNotification('success', 'Token Configurado', response.message);
         this.loadDiscordSettings(); // Recarregar configurações
       },
       error: (error) => {
         console.error('❌ [App] Erro ao configurar token do Discord Bot:', error);
-        this.addNotification('error', 'Erro na Configuração', 'Falha ao configurar token do Discord Bot');
+        this.addNotification('error', 'Erro na Configuração', error.message);
       }
     });
   }
 
   updateDiscordChannel(): void {
-    if (!this.settingsForm.discordChannel?.trim()) {
-      this.addNotification('warning', 'Canal Vazio', 'Por favor, insira um nome de canal válido');
+    if (!this.settingsForm.discordGuildId?.trim()) {
+      this.addNotification('warning', 'Servidor vazio', 'Por favor, insira o ID do servidor do Discord');
       return;
     }
 
-    if (!this.settingsForm.discordGuildId?.trim()) {
-      this.addNotification('warning', 'Guild ID vazio', 'Por favor, insira o ID do servidor (guild) do Discord');
+    if (!this.settingsForm.discordChannel?.trim()) {
+      this.addNotification('warning', 'Canal Vazio', 'Por favor, insira o ID do canal de voz');
       return;
     }
 
@@ -3745,44 +3741,12 @@ export class App implements OnInit, OnDestroy {
     ).subscribe({
       next: (response) => {
         console.log('✅ [App] Canal do Discord configurado:', response);
-        this.addNotification('success', 'Canal Configurado', 'Canal do Discord foi configurado com sucesso');
+        this.addNotification('success', 'Canal Configurado', response.message);
         this.loadDiscordSettings(); // Recarregar configurações
       },
       error: (error) => {
         console.error('❌ [App] Erro ao configurar canal do Discord:', error);
-
-        // Verificar se o erro é um 500 - pode ser um "falso positivo" se o dado foi salvo
-        if (error.status === 500) {
-          console.log('🔄 [App] Erro 500 - verificando se canal foi salvo no banco...');
-
-          // Salvar o valor que tentamos enviar para comparação
-          const attemptedChannelId = this.settingsForm.discordChannel.trim();
-
-          // Aguardar um pouco e tentar recarregar as configurações
-          setTimeout(() => {
-            this.loadDiscordSettings();
-
-            // Verificar se o canal foi carregado corretamente
-            setTimeout(() => {
-              const currentChannelId = this.settingsForm.discordChannel;
-              console.log('🔍 [App] Verificação pós-erro 500:', {
-                attempted: attemptedChannelId,
-                loaded: currentChannelId,
-                match: attemptedChannelId === currentChannelId
-              });
-
-              if (currentChannelId && currentChannelId === attemptedChannelId) {
-                console.log('✅ [App] Canal foi salvo corretamente apesar do erro 500');
-                this.addNotification('success', 'Canal Configurado', 'Canal foi configurado com sucesso (salvo no banco)');
-              } else {
-                console.log('❌ [App] Canal não foi salvo - erro real');
-                this.addNotification('error', 'Erro na Configuração', 'Falha ao configurar canal do Discord. Tente novamente.');
-              }
-            }, 1500);
-          }, 1000);
-        } else {
-          this.addNotification('error', 'Erro na Configuração', 'Falha ao configurar canal do Discord');
-        }
+        this.addNotification('error', 'Erro na Configuração', error.message);
       }
     });
   }

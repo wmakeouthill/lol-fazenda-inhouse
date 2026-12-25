@@ -34,11 +34,6 @@ class DiscordLolLinkRepository(BaseRepository[DiscordLolLink]):
         ...
     
     @abstractmethod
-    async def get_verified_links(self) -> Sequence[DiscordLolLink]:
-        """Retorna todos os vínculos verificados."""
-        ...
-    
-    @abstractmethod
     async def verify(self, discord_id: str) -> bool:
         """
         Marca vínculo como verificado.

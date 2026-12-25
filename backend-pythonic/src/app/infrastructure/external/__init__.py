@@ -34,9 +34,7 @@ from app.infrastructure.external.discord_service import (
     VoiceChannelInfo,
     GuildInfo,
     BotStatus,
-    get_discord_service,
     get_null_discord_service,
-    shutdown_discord_service,
 )
 
 __all__ = [
@@ -67,7 +65,5 @@ __all__ = [
     "VoiceChannelInfo",
     "GuildInfo",
     "BotStatus",
-    "get_discord_service",
     "get_null_discord_service",
-    "shutdown_discord_service",
 ]

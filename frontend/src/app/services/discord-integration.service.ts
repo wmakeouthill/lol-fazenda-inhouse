@@ -7,6 +7,8 @@ import { ApiService } from './api';
 })
 export class DiscordIntegrationService {
   private isBackendConnected = false;
+  /** Nome do bot como o servidor informa; vazio até ele dizer. */
+  botName = '';
   private discordUsersOnline: any[] = [];
   private currentDiscordUser: any = null;
   private isInDiscordChannel = false;
@@ -193,6 +195,7 @@ export class DiscordIntegrationService {
         next: (status: any) => {
           console.log(`🎮 [DiscordService #${this.instanceId}] Status do Discord recebido via backend:`, status);
           this.isBackendConnected = status.isConnected || false;
+          this.botName = status.username ?? '';
           this.connectionSubject.next(this.isBackendConnected);
 
           // Solicitar usuários também

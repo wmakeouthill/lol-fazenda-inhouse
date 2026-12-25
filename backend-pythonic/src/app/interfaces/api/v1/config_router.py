@@ -5,16 +5,20 @@ Endpoints para configurações administrativas do sistema.
 Compatível com endpoints do Spring ConfigController.
 """
 
+import re
 from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
 
+from app.infrastructure.external.discord_service import token_is_rejected
+from app.infrastructure.external.discord_setup import load_discord_setup
 from app.infrastructure.repositories import SQLAlchemySettingRepository
 from app.interfaces.admin_access import PLAYER_SETTING_KEYS, is_secret_setting, redact
 from app.interfaces.api.v1.dependencies.admin import is_admin_request, open_to_player, require_admin
 from app.interfaces.api.v1.dependencies.services import get_setting_repository
+from app.interfaces.discord import runtime
 
 router = APIRouter(dependencies=[Depends(require_admin)])
 
@@ -44,6 +48,17 @@ class SettingValueRequest(BaseModel):
     value: str
 
 
+def _refuse(detail: str) -> HTTPException:
+    return HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=detail)
+
+
+def _saved(what: str, overridden: bool) -> str:
+    """Quem grava precisa saber quando o que vale é a variável de ambiente (E240)."""
+    if overridden:
+        return f"{what} gravado, mas o servidor usa o da variável de ambiente"
+    return f"{what} configurado com sucesso"
+
+
 # === Endpoints ===
 
 @router.post("/discord-token")
@@ -62,11 +77,17 @@ async def set_discord_token(
             detail="Token do Discord é obrigatório",
         )
 
-    await setting_repo.set_value("discord_token", request.token.strip())
+    token = request.token.strip()
+    if await token_is_rejected(token):
+        raise _refuse("O Discord recusou este token. Nada foi gravado.")
+    await setting_repo.set_value("discord_token", token)
+    await setting_repo._session.commit()
+    runtime.wake()
 
+    setup = await load_discord_setup(setting_repo._session)
     return {
         "success": True,
-        "message": "Token do Discord configurado com sucesso",
+        "message": _saved("Token do Discord", setup.token != token),
     }
 
 
@@ -86,17 +107,35 @@ async def set_discord_channel(
             detail="ID do canal é obrigatório",
         )
 
+    channel_id = request.channelId.strip()
+    guild_id = (request.guildId or "").strip()
+    for value, name in ((channel_id, "do canal"), (guild_id, "do servidor")):
+        if value and not re.fullmatch(r"[0-9]{17,20}", value):
+            raise _refuse(f"ID {name} inválido: são de 17 a 20 números.")
+
+    service = runtime.current()
+    if service.is_connected:
+        target = guild_id or (await load_discord_setup(setting_repo._session)).guild_id
+        if target and not service.has_voice_channel(target, channel_id):
+            raise _refuse("O bot não encontrou esse canal de voz nesse servidor.")
+
     # Salvar canal
-    await setting_repo.set_value("discord_channel_id", request.channelId.strip())
+    await setting_repo.set_value("discord_channel_id", channel_id)
 
     # Salvar guild se fornecido
-    guild_id = request.guildId
-    if guild_id and guild_id.strip():
-        await setting_repo.set_value("discord_guild_id", guild_id.strip())
+    if guild_id:
+        await setting_repo.set_value("discord_guild_id", guild_id)
+    await setting_repo._session.commit()
+    runtime.wake()
 
+    setup = await load_discord_setup(setting_repo._session)
+    used = setup.guilds[setup.guild_id].lobby_voice_channel_id if setup.guild_id else None
     return {
         "success": True,
-        "message": "Canal do Discord configurado com sucesso",
+        "message": _saved(
+            "Canal do Discord",
+            used != channel_id or bool(guild_id) and setup.guild_id != guild_id,
+        ),
         "channelId": request.channelId,
         "guildId": guild_id,
     }

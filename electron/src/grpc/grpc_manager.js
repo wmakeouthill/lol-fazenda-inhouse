@@ -620,36 +620,6 @@ class GrpcManager {
     });
   }
 
-  moveDiscordToTeams(matchId) {
-    return new Promise((resolve, reject) => {
-      if (!this.discordClient) return reject(new Error("Discord Client not initialized"));
-
-      const request = {
-        match_id: matchId
-      };
-
-      this.discordClient.MoveToTeams(request, (error, response) => {
-        if (error) return reject(error);
-        resolve(response);
-      });
-    });
-  }
-
-  moveDiscordToLobby(matchId) {
-    return new Promise((resolve, reject) => {
-      if (!this.discordClient) return reject(new Error("Discord Client not initialized"));
-
-      const request = {
-        match_id: matchId
-      };
-
-      this.discordClient.MoveToLobby(request, (error, response) => {
-        if (error) return reject(error);
-        resolve(response);
-      });
-    });
-  }
-
   getDiscordVoiceChannels() {
     return new Promise((resolve, reject) => {
       if (!this.discordClient) return reject(new Error("Discord Client not initialized"));

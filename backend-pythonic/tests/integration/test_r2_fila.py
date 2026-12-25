@@ -67,7 +67,7 @@ async def test_e88_com_estado_errado_a_partida_ativa_ainda_impede_de_entrar(api:
 
 async def test_e105_entrar_sem_sessao_e_recusado(api: Api) -> None:
     resposta = await api.http.post(
-        "/queue/join?require_discord=false",
+        "/queue/join",
         json={"summonerName": "Ana#BR1"},
         headers={"X-Summoner-Name": "Ana#BR1", "Idempotency-Key": "k1"},
     )

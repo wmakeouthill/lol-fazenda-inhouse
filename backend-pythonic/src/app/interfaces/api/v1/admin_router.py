@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import csv
 import io
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Optional
 
@@ -31,6 +32,7 @@ from app.infrastructure.cache import memory_store
 from app.infrastructure.cache.concurrency import event_bus
 from app.infrastructure.config.settings import settings
 from app.infrastructure.database.session import get_session
+from app.infrastructure.external.discord_setup import discord_is_configured
 from app.infrastructure.repositories import (
     SQLAlchemyEventInboxRepository,
     SQLAlchemyPlayerRepository,
@@ -83,7 +85,7 @@ async def get_detailed_health(
         db_status = "error"
 
     discord_status = "not_configured"
-    if settings.DISCORD_BOT_TOKEN:
+    if db_status == "connected" and await discord_is_configured(session):
         discord_status = "configured"
 
     lcu_status = "enabled" if settings.LCU_GATEWAY_ENABLED else "disabled"
@@ -387,6 +389,78 @@ async def reset_all_player_stats(
         page += 1
 
     return {"updated": processed}
+
+
+# === LP e títulos (E260) ===
+
+CHAMPIONSHIP_TITLES = [
+    {
+        "id": "campeao",
+        "name": "Campeão",
+        "description": "Vencedor de campeonato da casa",
+        "defaultLp": 100,
+    }
+]
+
+
+class AdjustLpRequest(BaseModel):
+    summonerName: str
+    lpAdjustment: int = Field(ge=-10000, le=10000)
+    reason: str = Field("", max_length=200)
+
+
+class AwardChampionshipRequest(BaseModel):
+    summonerName: str
+    championshipTitle: str = Field(min_length=1, max_length=100)
+    lpBonus: int = Field(ge=1, le=10000)
+
+
+async def _grant_lp(
+    player_repo: SQLAlchemyPlayerRepository, summoner_name: str, delta: int, **record: str
+) -> tuple[int, int]:
+    """Soma LP e guarda o que foi dado, para o recálculo das estatísticas não apagar."""
+    player = await player_repo.get_by_summoner_name(summoner_name)
+    if not player:
+        raise HTTPException(status_code=404, detail=f"Jogador {summoner_name} não encontrado")
+    previous = player.custom_lp or 0
+    # o ajuste não leva abaixo de zero; quem já estava abaixo não desce mais
+    new = max(min(previous, 0), previous + delta)
+    player.custom_lp = new
+    player.add_championship_title(
+        {**record, "lp": new - previous, "at": datetime.now(UTC).isoformat()}
+    )
+    player.recalculate_custom_mmr()
+    await player_repo.update(player)
+    return previous, new
+
+
+@router.get("/championship-titles")
+async def list_championship_titles() -> dict:
+    return {"titles": CHAMPIONSHIP_TITLES}
+
+
+@router.post("/adjust-player-lp")
+async def adjust_player_lp(
+    request: AdjustLpRequest,
+    player_repo: SQLAlchemyPlayerRepository = Depends(get_player_repository),
+) -> dict:
+    if request.lpAdjustment == 0:
+        raise HTTPException(status_code=400, detail="Informe um valor diferente de zero")
+    previous, new = await _grant_lp(
+        player_repo, request.summonerName, request.lpAdjustment, reason=request.reason
+    )
+    return {"success": True, "previousLp": previous, "newLp": new}
+
+
+@router.post("/award-championship")
+async def award_championship(
+    request: AwardChampionshipRequest,
+    player_repo: SQLAlchemyPlayerRepository = Depends(get_player_repository),
+) -> dict:
+    previous, new = await _grant_lp(
+        player_repo, request.summonerName, request.lpBonus, title=request.championshipTitle
+    )
+    return {"success": True, "previousLp": previous, "newLp": new}
 
 
 # === Matches ===

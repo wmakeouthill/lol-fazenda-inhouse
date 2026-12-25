@@ -18,7 +18,6 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, 
 from app.interfaces.api.v1.dependencies.admin import require_admin
 from app.interfaces.api.v1.dependencies.names import required_summoner_name_header, summoner_name_header
 from app.domain.names import normalize_identity
-from app.infrastructure.config.settings import settings
 from app.application.services.active_match_payload_builder import (
     build_active_match_payload,
 )
@@ -123,10 +122,6 @@ async def join_queue(
     x_summoner_name: str = Depends(required_summoner_name_header),
     idempotency_key: str = Header(..., alias="Idempotency-Key", max_length=100),
     x_custom_session_id: Optional[str] = Header(None, alias="X-Custom-Session-Id"),
-    require_discord: bool = Query(
-        bool(settings.DISCORD_BOT_TOKEN or settings.DISCORD_GUILD_ID or settings.DISCORD_QUEUE_CHANNEL_ID),
-        description="Validar vínculo Discord",
-    ),
     service: QueueService = Depends(get_queue_service),
     idempotency_service: IdempotencyService = Depends(get_idempotency_service),
 ) -> dict:
@@ -186,7 +181,7 @@ async def join_queue(
         return idempotency_result.response_body
 
     try:
-        await service.join_queue(request, require_discord=require_discord)
+        await service.join_queue(request)
     except DiscordLinkRequiredError as exc:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,

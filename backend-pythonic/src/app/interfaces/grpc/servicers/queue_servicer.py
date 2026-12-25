@@ -1,4 +1,5 @@
 import logging
+from functools import partial
 
 import grpc
 
@@ -17,7 +18,7 @@ from app.domain.schemas.queue_schema import (
     JoinQueueRequest as DomainJoinQueueRequest,
     QueueStateResponse,
 )
-from app.infrastructure.config.settings import settings
+from app.infrastructure.external.discord_setup import discord_is_configured
 from app.infrastructure.database.session import AsyncSessionLocal
 from app.infrastructure.repositories.discord_lol_link_repository_impl import (
     SQLAlchemyDiscordLolLinkRepository,
@@ -42,7 +43,6 @@ class QueueServicer(queue_pb2_grpc.QueueServiceServicer):
         """Entra na fila."""
         summoner_name = request.summoner_name
         custom_session_id = get_custom_session_id(context)
-        require_discord = _require_discord_validation()
         if not custom_session_id:
             context.set_code(grpc.StatusCode.INVALID_ARGUMENT)
             context.set_details("Reabra o aplicativo: a sessão dele não foi enviada.")
@@ -57,6 +57,7 @@ class QueueServicer(queue_pb2_grpc.QueueServiceServicer):
                     SQLAlchemyPlayerRepository(session),
                     SQLAlchemyQueuePlayerRepository(session),
                     SQLAlchemyDiscordLolLinkRepository(session),
+                    partial(discord_is_configured, session),
                 )
                 await service.join_queue(
                     DomainJoinQueueRequest(
@@ -65,8 +66,7 @@ class QueueServicer(queue_pb2_grpc.QueueServiceServicer):
                         secondaryLane=_parse_lane(request.secondary_lane),
                         region=request.region or "br1",
                         customSessionId=custom_session_id,
-                    ),
-                    require_discord=require_discord,
+                    )
                 )
                 state = await service.get_queue_state()
                 position = next(
@@ -163,11 +163,3 @@ def _parse_lane(raw_lane: str) -> Lane:
         return Lane(raw_lane)
     except ValueError:
         return Lane.FILL
-
-
-def _require_discord_validation() -> bool:
-    return bool(
-        settings.DISCORD_BOT_TOKEN
-        or settings.DISCORD_GUILD_ID
-        or settings.DISCORD_QUEUE_CHANNEL_ID
-    )
