@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Dict, Set
 from uuid import uuid4
 
+from app.domain.session_identity import without_sessions
 from app.infrastructure.cache.concurrency import event_bus
 from app.infrastructure.cache.state_manager import state_manager
 from app.infrastructure.database.session import AsyncSessionLocal
@@ -209,7 +210,8 @@ class GrpcEventEmitter:
             event_type=normalized_event_type,
             timestamp_ms=now_ms,
             message_id=str(uuid4()),
-            payload_json=json.dumps(normalized_payload, default=str),
+            # as sessões só escolhem quem recebe; não vão no conteúdo
+            payload_json=json.dumps(without_sessions(normalized_payload), default=str),
             match_id=int(match_id) if str(match_id or "").isdigit() else None,
         )
 
@@ -329,7 +331,10 @@ class GrpcEventEmitter:
             "game.lp_update",
             "game.loading",
         }:
-            normalized_payload = await self._attach_match_recipients(normalized_payload)
+            # o tique de 1s não leva o draft junto: a tela só usa o tempo
+            normalized_payload = await self._attach_match_recipients(
+                normalized_payload, with_draft=event_type != "draft.timer"
+            )
 
         return event_type, normalized_payload
 
@@ -489,7 +494,7 @@ class GrpcEventEmitter:
         normalized_payload.setdefault("allAccepted", state.all_accepted)
         return normalized_payload
 
-    async def _attach_match_recipients(self, payload: dict) -> dict:
+    async def _attach_match_recipients(self, payload: dict, with_draft: bool = True) -> dict:
         """Enriquece eventos de match/draft/game com jogadores persistidos."""
         if self._resolve_session_recipients(payload):
             return payload
@@ -520,6 +525,7 @@ class GrpcEventEmitter:
         custom_session_ids = self._extract_custom_session_ids(match.participants_data)
         if isinstance(match.pick_ban_data, dict):
             custom_session_ids.update(self._extract_custom_session_ids(match.pick_ban_data))
+        if with_draft and isinstance(match.pick_ban_data, dict):
             normalized_payload.setdefault("teams", match.pick_ban_data.get("teams"))
             normalized_payload.setdefault("pickBanData", match.pick_ban_data)
         normalized_payload.setdefault("customSessionIds", sorted(custom_session_ids))

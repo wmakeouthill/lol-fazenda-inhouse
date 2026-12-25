@@ -2,6 +2,7 @@
 import logging
 import grpc
 from typing import cast, Optional
+from app.interfaces.grpc.errors import fail
 from app.infrastructure.config.settings import settings
 from app.infrastructure.database.session import AsyncSessionLocal
 from app.infrastructure.external import (
@@ -151,8 +152,7 @@ class DiscordServicer(discord_pb2_grpc.DiscordServiceServicer):
             
         except Exception as e:
             logger.error(f"Erro ao obter usuários online Discord: {e}", exc_info=True)
-            context.set_code(grpc.StatusCode.INTERNAL)
-            context.set_details(str(e))
+            fail(context, e)
             return discord_pb2.GetDiscordOnlineUsersResponse(users=[])
 
     async def MoveToTeams(self, request, context):
@@ -222,8 +222,7 @@ class DiscordServicer(discord_pb2_grpc.DiscordServiceServicer):
             return discord_pb2.MoveDiscordToTeamsResponse(success=False, moved_count=0)
         except Exception as e:
             logger.error(f"Erro ao mover jogadores para times: {e}", exc_info=True)
-            context.set_code(grpc.StatusCode.INTERNAL)
-            context.set_details(str(e))
+            fail(context, e)
             return discord_pb2.MoveDiscordToTeamsResponse(success=False, moved_count=0)
 
     async def MoveToLobby(self, request, context):
@@ -285,8 +284,7 @@ class DiscordServicer(discord_pb2_grpc.DiscordServiceServicer):
             return discord_pb2.MoveDiscordToLobbyResponse(success=False, moved_count=0)
         except Exception as e:
             logger.error(f"Erro ao mover jogadores para lobby: {e}", exc_info=True)
-            context.set_code(grpc.StatusCode.INTERNAL)
-            context.set_details(str(e))
+            fail(context, e)
             return discord_pb2.MoveDiscordToLobbyResponse(success=False, moved_count=0)
 
     async def GetVoiceChannels(self, request, context):
@@ -316,6 +314,5 @@ class DiscordServicer(discord_pb2_grpc.DiscordServiceServicer):
             
         except Exception as e:
             logger.error(f"Erro ao obter canais de voz: {e}", exc_info=True)
-            context.set_code(grpc.StatusCode.INTERNAL)
-            context.set_details(str(e))
+            fail(context, e)
             return discord_pb2.GetVoiceChannelsResponse(channels=[])

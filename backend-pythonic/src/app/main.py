@@ -44,6 +44,7 @@ from app.infrastructure.tasks.draft_timeout_task import DraftTimeoutTask
 from app.infrastructure.tasks.game_monitoring_task import GameMonitoringTask
 from app.infrastructure.tasks.match_acceptance_timeout_task import MatchAcceptanceTimeoutTask
 from app.infrastructure.tasks.match_recovery_task import MatchRecoveryTask
+from app.interfaces.api.sessionless_response import SessionlessJSONResponse
 from app.infrastructure.tasks.matchmaking_orchestrator_task import MatchmakingOrchestratorTask
 from app.infrastructure.tasks.queue_broadcast_task import QueueBroadcastTask
 from app.application.services.database_seeder_service import DatabaseSeederService
@@ -274,6 +275,7 @@ def create_app() -> FastAPI:
         redoc_url="/redoc",
         openapi_url="/openapi.json",
         lifespan=lifespan,
+        default_response_class=SessionlessJSONResponse,
     )
     
     # === CORS ===

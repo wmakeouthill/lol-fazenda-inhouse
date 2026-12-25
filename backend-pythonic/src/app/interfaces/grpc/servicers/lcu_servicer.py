@@ -1,5 +1,6 @@
 import logging
 import grpc
+from app.interfaces.grpc.errors import fail
 from app.interfaces.grpc.generated.lol_fazenda.gateway.v1 import lcu_pb2
 from app.interfaces.grpc.generated.lol_fazenda.gateway.v1 import lcu_pb2_grpc
 
@@ -34,6 +35,5 @@ class LcuProxyServicer(lcu_pb2_grpc.LcuProxyServiceServicer):
             return lcu_pb2.SendLcuResponseResponse(received=True)
         except Exception as e:
             logger.error("Erro ao processar SendLcuResponse: %s", e, exc_info=True)
-            context.set_code(grpc.StatusCode.INTERNAL)
-            context.set_details(str(e))
+            fail(context, e)
             return lcu_pb2.SendLcuResponseResponse(received=False)

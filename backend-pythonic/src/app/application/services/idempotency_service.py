@@ -23,7 +23,7 @@ class IdempotencyConflictError(ConflictError):
 
     def __init__(self, scope: str, key: str):
         super().__init__(
-            f"Idempotency-Key reutilizada com payload diferente: {scope}:{key}",
+            "Este pedido repetido não confere com o primeiro. Tente de novo.",
             code="IDEMPOTENCY_CONFLICT",
         )
 

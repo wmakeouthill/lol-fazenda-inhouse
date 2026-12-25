@@ -1,6 +1,7 @@
 
 import logging
 import grpc
+from app.interfaces.grpc.errors import fail
 from app.infrastructure.cache.concurrency import event_bus
 from app.infrastructure.database.session import AsyncSessionLocal
 from app.infrastructure.repositories.match_repository_impl import SQLAlchemyMatchRepository
@@ -38,7 +39,7 @@ class MatchServicer(match_pb2_grpc.MatchServiceServicer):
         custom_session_id = get_custom_session_id(context)
         if not custom_session_id:
             context.set_code(grpc.StatusCode.INVALID_ARGUMENT)
-            context.set_details("custom_session_id required")
+            context.set_details("Reabra o aplicativo: a sessão dele não foi enviada.")
             return match_pb2.AcceptMatchResponse(success=False)
         
         try:
@@ -73,8 +74,7 @@ class MatchServicer(match_pb2_grpc.MatchServiceServicer):
              return match_pb2.AcceptMatchResponse(success=False)
         except Exception as e:
             logger.error(f"Erro ao aceitar partida: {e}", exc_info=True)
-            context.set_code(grpc.StatusCode.INTERNAL)
-            context.set_details(str(e))
+            fail(context, e)
             return match_pb2.AcceptMatchResponse(success=False)
 
     async def DeclineMatch(self, request, context):
@@ -84,7 +84,7 @@ class MatchServicer(match_pb2_grpc.MatchServiceServicer):
         custom_session_id = get_custom_session_id(context)
         if not custom_session_id:
             context.set_code(grpc.StatusCode.INVALID_ARGUMENT)
-            context.set_details("custom_session_id required")
+            context.set_details("Reabra o aplicativo: a sessão dele não foi enviada.")
             return match_pb2.DeclineMatchResponse(success=False)
         
         try:
@@ -107,8 +107,7 @@ class MatchServicer(match_pb2_grpc.MatchServiceServicer):
              return match_pb2.DeclineMatchResponse(success=False)
         except Exception as e:
             logger.error(f"Erro ao recusar partida: {e}", exc_info=True)
-            context.set_code(grpc.StatusCode.INTERNAL)
-            context.set_details(str(e))
+            fail(context, e)
             return match_pb2.DeclineMatchResponse(success=False)
 
     async def CancelMatch(self, request, context):
@@ -119,7 +118,7 @@ class MatchServicer(match_pb2_grpc.MatchServiceServicer):
         custom_session_id = get_custom_session_id(context)
         if not custom_session_id:
             context.set_code(grpc.StatusCode.INVALID_ARGUMENT)
-            context.set_details("custom_session_id required")
+            context.set_details("Reabra o aplicativo: a sessão dele não foi enviada.")
             return match_pb2.CancelMatchResponse(success=False)
 
         async with AsyncSessionLocal() as session:
@@ -127,11 +126,11 @@ class MatchServicer(match_pb2_grpc.MatchServiceServicer):
             match = await match_repository.get_by_id(match_id)
             if not match:
                 context.set_code(grpc.StatusCode.NOT_FOUND)
-                context.set_details(f"Partida {match_id} nao encontrada")
+                context.set_details(f"Partida {match_id} não encontrada")
                 return match_pb2.CancelMatchResponse(success=False)
             if not is_custom_session_owner(match, summoner_name, custom_session_id):
                 context.set_code(grpc.StatusCode.PERMISSION_DENIED)
-                context.set_details("custom_session_id nao pertence ao jogador da partida")
+                context.set_details("Esta sessão do app não é de um jogador da partida.")
                 return match_pb2.CancelMatchResponse(success=False)
 
             service = MatchService(
@@ -151,8 +150,7 @@ class MatchServicer(match_pb2_grpc.MatchServiceServicer):
             except Exception as e:
                 await session.rollback()
                 logger.error(f"Erro ao cancelar partida: {e}", exc_info=True)
-                context.set_code(grpc.StatusCode.INTERNAL)
-                context.set_details(str(e))
+                fail(context, e)
                 return match_pb2.CancelMatchResponse(success=False)
 
     async def VoteGameId(self, request, context):
@@ -163,7 +161,7 @@ class MatchServicer(match_pb2_grpc.MatchServiceServicer):
         custom_session_id = get_custom_session_id(context)
         if not custom_session_id:
             context.set_code(grpc.StatusCode.INVALID_ARGUMENT)
-            context.set_details("custom_session_id required")
+            context.set_details("Reabra o aplicativo: a sessão dele não foi enviada.")
             return match_pb2.VoteGameIdResponse(success=False)
         
         try:
@@ -226,6 +224,5 @@ class MatchServicer(match_pb2_grpc.MatchServiceServicer):
              return match_pb2.VoteGameIdResponse(success=False)
         except Exception as e:
             logger.error(f"Erro ao votar: {e}", exc_info=True)
-            context.set_code(grpc.StatusCode.INTERNAL)
-            context.set_details(str(e))
+            fail(context, e)
             return match_pb2.VoteGameIdResponse(success=False)

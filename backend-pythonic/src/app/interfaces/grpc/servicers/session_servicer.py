@@ -18,6 +18,7 @@ try:
 except ImportError:
     pass
 
+from app.interfaces.grpc.errors import fail
 from app.application.services.session_takeover_service import take_over_session
 from app.interfaces.grpc.event_emitter import grpc_event_emitter
 from app.interfaces.grpc.session_metadata import get_custom_session_id
@@ -167,11 +168,10 @@ class SessionServicer(session_pb2_grpc.SessionServiceServicer):
             
         except Exception as e:
             logger.error(f"Erro ao confirmar identidade: {e}", exc_info=True)
-            context.set_code(grpc.StatusCode.INTERNAL)
-            context.set_details(str(e))
+            message = fail(context, e)
             return session_pb2.ConfirmIdentityResponse(
                 success=False,
-                message=f"Error: {str(e)}"
+                message=message
             )
     
     async def GetActiveSessions(
@@ -188,7 +188,7 @@ class SessionServicer(session_pb2_grpc.SessionServiceServicer):
             for session in sessions:
                 session_info = session_pb2.SessionInfo(
                     summoner_name=session["summoner_name"],
-                    custom_session_id=session.get("custom_session_id") or "",
+                    custom_session_id="",  # a sessão de cada um não vai para os outros
                     connected_at_ms=session.get("connected_at_ms", 0),
                     last_activity_ms=session.get("last_activity_ms", 0),
                 )
@@ -201,8 +201,7 @@ class SessionServicer(session_pb2_grpc.SessionServiceServicer):
             
         except Exception as e:
             logger.error(f"Erro ao obter sessões ativas: {e}", exc_info=True)
-            context.set_code(grpc.StatusCode.INTERNAL)
-            context.set_details(str(e))
+            fail(context, e)
             return session_pb2.GetActiveSessionsResponse(
                 sessions=[],
                 total_count=0

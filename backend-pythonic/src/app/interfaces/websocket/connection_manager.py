@@ -15,6 +15,7 @@ from uuid import uuid4
 
 from fastapi import WebSocket
 
+from app.domain.session_identity import without_sessions
 from app.interfaces.websocket.handlers.base import IncomingMessage
 
 
@@ -89,7 +90,7 @@ class WebSocketMessage:
         """Serializa para JSON."""
         return json.dumps({
             "type": self.type.value,
-            "data": self.data,
+            "data": without_sessions(self.data),
             "timestamp": self.timestamp.isoformat(),
             "messageId": self.message_id,
         })

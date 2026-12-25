@@ -647,7 +647,7 @@ async def process_draft_action(
         )
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Erro interno ao processar ação: {str(exc)}"
+            detail="Não foi possível registrar a ação. Tente de novo."
         ) from exc
 
 

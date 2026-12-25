@@ -1,6 +1,7 @@
 
 import logging
 import grpc
+from app.interfaces.grpc.errors import fail
 from app.application.services.draft_service import get_draft_service
 from app.infrastructure.external.champion_service import get_champion_service
 from app.application.services.draft_confirmation_service import DraftConfirmationService
@@ -55,8 +56,8 @@ class DraftServicer(draft_pb2_grpc.DraftServiceServicer):
 
         if not custom_session_id:
             context.set_code(grpc.StatusCode.INVALID_ARGUMENT)
-            context.set_details("custom_session_id required")
-            return draft_pb2.PickChampionResponse(success=False, message="custom_session_id required")
+            context.set_details("Reabra o aplicativo: a sessão dele não foi enviada.")
+            return draft_pb2.PickChampionResponse(success=False, message="Reabra o aplicativo: a sessão dele não foi enviada.")
 
         try:
             await self._ensure_player_session_owner(
@@ -93,21 +94,20 @@ class DraftServicer(draft_pb2_grpc.DraftServiceServicer):
             return draft_pb2.PickChampionResponse(success=False, message="Draft não encontrado")
         except MatchNotFoundError:
             context.set_code(grpc.StatusCode.NOT_FOUND)
-            context.set_details(f"Partida {match_id} nao encontrada")
-            return draft_pb2.PickChampionResponse(success=False, message="Partida nao encontrada")
+            context.set_details(f"Partida {match_id} não encontrada")
+            return draft_pb2.PickChampionResponse(success=False, message="Partida não encontrada")
         except PlayerNotInMatchError:
             context.set_code(grpc.StatusCode.PERMISSION_DENIED)
-            context.set_details("custom_session_id nao pertence ao jogador da partida")
-            return draft_pb2.PickChampionResponse(success=False, message="custom_session_id invalido")
+            context.set_details("Esta sessão do app não é de um jogador da partida.")
+            return draft_pb2.PickChampionResponse(success=False, message="Esta sessão do app não é de um jogador da partida.")
         except InvalidDraftActionError as e:
             context.set_code(grpc.StatusCode.FAILED_PRECONDITION)
             context.set_details(str(e))
             return draft_pb2.PickChampionResponse(success=False, message=str(e))
         except Exception as e:
             logger.error(f"Erro ao escolher campeão: {e}", exc_info=True)
-            context.set_code(grpc.StatusCode.INTERNAL)
-            context.set_details(str(e))
-            return draft_pb2.PickChampionResponse(success=False, message=f"Erro interno: {str(e)}")
+            message = fail(context, e)
+            return draft_pb2.PickChampionResponse(success=False, message=message)
 
     async def BanChampion(self, request, context):
         """Bane um campeão no draft."""
@@ -133,8 +133,8 @@ class DraftServicer(draft_pb2_grpc.DraftServiceServicer):
 
         if not custom_session_id:
             context.set_code(grpc.StatusCode.INVALID_ARGUMENT)
-            context.set_details("custom_session_id required")
-            return draft_pb2.BanChampionResponse(success=False, message="custom_session_id required")
+            context.set_details("Reabra o aplicativo: a sessão dele não foi enviada.")
+            return draft_pb2.BanChampionResponse(success=False, message="Reabra o aplicativo: a sessão dele não foi enviada.")
 
         try:
             await self._ensure_player_session_owner(
@@ -175,23 +175,22 @@ class DraftServicer(draft_pb2_grpc.DraftServiceServicer):
             return draft_pb2.BanChampionResponse(success=False, message="Partida não encontrada")
         except PlayerNotInMatchError:
             context.set_code(grpc.StatusCode.PERMISSION_DENIED)
-            context.set_details("custom_session_id não pertence ao jogador da partida")
-            return draft_pb2.BanChampionResponse(success=False, message="custom_session_id inválido")
+            context.set_details("Esta sessão do app não é de um jogador da partida.")
+            return draft_pb2.BanChampionResponse(success=False, message="Esta sessão do app não é de um jogador da partida.")
         except InvalidDraftActionError as e:
             context.set_code(grpc.StatusCode.FAILED_PRECONDITION)
             context.set_details(str(e))
             return draft_pb2.BanChampionResponse(success=False, message=str(e))
         except Exception as e:
             logger.error(f"Erro ao banir campeão: {e}", exc_info=True)
-            context.set_code(grpc.StatusCode.INTERNAL)
-            context.set_details(str(e))
-            return draft_pb2.BanChampionResponse(success=False, message=f"Erro interno: {str(e)}")
+            message = fail(context, e)
+            return draft_pb2.BanChampionResponse(success=False, message=message)
 
     async def SelectLane(self, request, context):
         """RPC legado sem uso no fluxo atual."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details(
-            "SelectLane nao faz parte do fluxo atual; as lanes sao escolhidas antes da fila"
+            "SelectLane não faz parte do fluxo atual; as lanes são escolhidas antes da fila"
         )
         return draft_pb2.SelectLaneResponse(success=False)
 
@@ -213,7 +212,7 @@ class DraftServicer(draft_pb2_grpc.DraftServiceServicer):
 
         if not custom_session_id:
             context.set_code(grpc.StatusCode.INVALID_ARGUMENT)
-            context.set_details("custom_session_id required")
+            context.set_details("Reabra o aplicativo: a sessão dele não foi enviada.")
             return draft_pb2.ConfirmDraftResponse(success=False)
 
         try:
@@ -250,12 +249,11 @@ class DraftServicer(draft_pb2_grpc.DraftServiceServicer):
             return draft_pb2.ConfirmDraftResponse(success=False)
         except PlayerNotInMatchError:
             context.set_code(grpc.StatusCode.PERMISSION_DENIED)
-            context.set_details("custom_session_id não pertence ao jogador da partida")
+            context.set_details("Esta sessão do app não é de um jogador da partida.")
             return draft_pb2.ConfirmDraftResponse(success=False)
         except Exception as e:
             logger.error(f"Erro ao confirmar draft: {e}", exc_info=True)
-            context.set_code(grpc.StatusCode.INTERNAL)
-            context.set_details(str(e))
+            fail(context, e)
             return draft_pb2.ConfirmDraftResponse(success=False)
 
     async def _ensure_player_session_owner(

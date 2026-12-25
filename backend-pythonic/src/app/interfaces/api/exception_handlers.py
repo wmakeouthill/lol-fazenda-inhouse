@@ -16,6 +16,7 @@ from app.domain.exceptions import (
     ValidationError,
     ConflictError,
     UnauthorizedError,
+    PlayerNotInMatchError,
 )
 from app.infrastructure.config.settings import settings
 
@@ -111,6 +112,15 @@ def setup_exception_handlers(app: FastAPI) -> None:
         )
         return _add_cors_headers(response, origin)
     
+    @app.exception_handler(PlayerNotInMatchError)
+    async def not_in_match_handler(request: Request, exc: PlayerNotInMatchError) -> JSONResponse:
+        """Quem não é da partida (ou usa a sessão de outro) recebe 403."""
+        response = JSONResponse(
+            status_code=status.HTTP_403_FORBIDDEN,
+            content={"detail": exc.message, "code": exc.code},
+        )
+        return _add_cors_headers(response, request.headers.get("origin"))
+
     @app.exception_handler(ValidationError)
     async def validation_handler(request: Request, exc: ValidationError) -> JSONResponse:
         """Handler para erros de validação de domínio."""

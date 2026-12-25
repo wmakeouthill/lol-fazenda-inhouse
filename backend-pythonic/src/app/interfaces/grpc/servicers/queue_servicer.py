@@ -2,6 +2,7 @@ import logging
 
 import grpc
 
+from app.interfaces.grpc.errors import fail
 from app.domain.names import normalize_identity
 from app.application.services.queue_service import QueueService, publish_queue_events
 from app.domain.enums.lane import Lane
@@ -44,10 +45,10 @@ class QueueServicer(queue_pb2_grpc.QueueServiceServicer):
         require_discord = _require_discord_validation()
         if not custom_session_id:
             context.set_code(grpc.StatusCode.INVALID_ARGUMENT)
-            context.set_details("custom_session_id required")
+            context.set_details("Reabra o aplicativo: a sessão dele não foi enviada.")
             return queue_pb2.JoinQueueResponse(
                 success=False,
-                message="custom_session_id required",
+                message="Reabra o aplicativo: a sessão dele não foi enviada.",
             )
 
         try:
@@ -94,15 +95,15 @@ class QueueServicer(queue_pb2_grpc.QueueServiceServicer):
             )
         except PlayerNotFoundError:
             context.set_code(grpc.StatusCode.NOT_FOUND)
-            context.set_details(f"Invocador {summoner_name} nao encontrado")
+            context.set_details(f"Invocador {summoner_name} não encontrado")
             return queue_pb2.JoinQueueResponse(success=False)
         except PlayerAlreadyInQueueError:
             context.set_code(grpc.StatusCode.ALREADY_EXISTS)
-            context.set_details(f"Invocador {summoner_name} ja esta na fila")
+            context.set_details(f"Invocador {summoner_name} já está na fila")
             return queue_pb2.JoinQueueResponse(success=False)
         except PlayerBusyError:
             context.set_code(grpc.StatusCode.FAILED_PRECONDITION)
-            context.set_details(f"Invocador {summoner_name} esta em partida")
+            context.set_details(f"Invocador {summoner_name} está em partida")
             return queue_pb2.JoinQueueResponse(success=False)
         except DiscordLinkRequiredError:
             context.set_code(grpc.StatusCode.PERMISSION_DENIED)
@@ -112,8 +113,7 @@ class QueueServicer(queue_pb2_grpc.QueueServiceServicer):
             return queue_pb2.JoinQueueResponse(success=False)
         except Exception as exc:
             logger.error("Erro ao entrar na fila: %s", exc, exc_info=True)
-            context.set_code(grpc.StatusCode.INTERNAL)
-            context.set_details(str(exc))
+            fail(context, exc)
             return queue_pb2.JoinQueueResponse(success=False)
 
     async def LeaveQueue(self, request, context):
@@ -122,10 +122,10 @@ class QueueServicer(queue_pb2_grpc.QueueServiceServicer):
         custom_session_id = get_custom_session_id(context)
         if not custom_session_id:
             context.set_code(grpc.StatusCode.INVALID_ARGUMENT)
-            context.set_details("custom_session_id required")
+            context.set_details("Reabra o aplicativo: a sessão dele não foi enviada.")
             return queue_pb2.LeaveQueueResponse(
                 success=False,
-                message="custom_session_id required",
+                message="Reabra o aplicativo: a sessão dele não foi enviada.",
             )
 
         try:
@@ -155,12 +155,11 @@ class QueueServicer(queue_pb2_grpc.QueueServiceServicer):
             )
         except PlayerNotInQueueError:
             context.set_code(grpc.StatusCode.FAILED_PRECONDITION)
-            context.set_details(f"Invocador {summoner_name} nao estava na fila")
+            context.set_details(f"Invocador {summoner_name} não estava na fila")
             return queue_pb2.LeaveQueueResponse(success=False)
         except Exception as exc:
             logger.error("Erro ao sair da fila: %s", exc, exc_info=True)
-            context.set_code(grpc.StatusCode.INTERNAL)
-            context.set_details(str(exc))
+            fail(context, exc)
             return queue_pb2.LeaveQueueResponse(success=False)
 
 

@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 from app.application.services.draft_service import DraftService
 from app.application.services.idempotency_service import IdempotencyService
 from app.domain.enums.draft_action_type import DraftActionType, TeamSide
-from app.domain.exceptions import PlayerNotInMatchError
+from app.domain.exceptions import DomainError, PlayerNotInMatchError
 from app.domain.schemas.draft_schema import (
     DraftAction,
     DraftPlayerState,
@@ -279,8 +279,8 @@ async def change_pick(
             champion_id=payload.championId,
             custom_session_id=x_custom_session_id,
         )
-    except PlayerNotInMatchError as exc:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+    except DomainError:
+        raise  # cada erro do domínio já tem o seu código
     except Exception as exc:
         logger.error(
             f"[DraftChangePick] Erro ao editar pick: match_id={match_id} "
@@ -288,8 +288,8 @@ async def change_pick(
             exc_info=True
         )
         raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Erro ao editar pick: {str(exc)}"
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Não foi possível salvar a troca. Tente de novo."
         ) from exc
 
     response_body = result

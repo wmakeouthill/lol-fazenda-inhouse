@@ -2,6 +2,7 @@ import logging
 
 import grpc
 
+from app.interfaces.grpc.errors import fail
 from app.application.services.game_monitoring_service import get_game_monitoring_service
 from app.application.services.match_completion_service import MatchCompletionService
 from app.application.services.session_ownership_service import is_custom_session_owner
@@ -46,7 +47,7 @@ class GameServicer(game_pb2_grpc.GameServiceServicer):
         """RPC legado sem uso no fluxo atual."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details(
-            "Surrender nao faz parte do fluxo atual; use cancelamento de partida em progresso"
+            "Surrender não faz parte do fluxo atual; use cancelamento de partida em progresso"
         )
         return game_pb2.SurrenderResponse(success=False)
 
@@ -58,12 +59,12 @@ class GameServicer(game_pb2_grpc.GameServiceServicer):
 
         if not summoner_name:
             context.set_code(grpc.StatusCode.INVALID_ARGUMENT)
-            context.set_details("Nome de invocador nao informado")
+            context.set_details("Nome de invocador não informado")
             return response_type(success=False)
 
         if not match_id:
             context.set_code(grpc.StatusCode.INVALID_ARGUMENT)
-            context.set_details("ID da partida nao informado")
+            context.set_details("ID da partida não informado")
             return response_type(success=False)
 
         if winner not in ("blue", "red"):
@@ -73,7 +74,7 @@ class GameServicer(game_pb2_grpc.GameServiceServicer):
 
         if not custom_session_id:
             context.set_code(grpc.StatusCode.INVALID_ARGUMENT)
-            context.set_details("custom_session_id required")
+            context.set_details("Reabra o aplicativo: a sessão dele não foi enviada.")
             return response_type(success=False)
 
         try:
@@ -108,11 +109,11 @@ class GameServicer(game_pb2_grpc.GameServiceServicer):
             return response_type(success=True)
         except MatchNotFoundError:
             context.set_code(grpc.StatusCode.NOT_FOUND)
-            context.set_details(f"Partida {match_id} nao encontrada")
+            context.set_details(f"Partida {match_id} não encontrada")
             return response_type(success=False)
         except PlayerNotInMatchError:
             context.set_code(grpc.StatusCode.PERMISSION_DENIED)
-            context.set_details("custom_session_id nao pertence ao jogador da partida")
+            context.set_details("Esta sessão do app não é de um jogador da partida.")
             return response_type(success=False)
         except InvalidMatchStatusError as exc:
             context.set_code(grpc.StatusCode.FAILED_PRECONDITION)
@@ -124,6 +125,5 @@ class GameServicer(game_pb2_grpc.GameServiceServicer):
             return response_type(success=False)
         except Exception as exc:
             logger.error("Erro ao concluir partida: %s", exc, exc_info=True)
-            context.set_code(grpc.StatusCode.INTERNAL)
-            context.set_details(str(exc))
+            fail(context, exc)
             return response_type(success=False)

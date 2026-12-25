@@ -78,10 +78,17 @@ class PlayerNotInQueueError(NotFoundError):
 
 class PlayerBusyError(ConflictError):
     """Jogador está ocupado (em partida, draft, etc)."""
+
+    _PHRASES = {
+        "accepting_match": "está com uma partida para aceitar",
+        "in_draft": "está no draft de uma partida",
+        "in_game": "está em jogo",
+    }
     
     def __init__(self, summoner_name: str, state: str):
+        frase = self._PHRASES.get(str(getattr(state, "value", state)), "está em uma partida")
         super().__init__(
-            f"Jogador {summoner_name} está ocupado: {state}",
+            f"Jogador {summoner_name} {frase}",
             code="PLAYER_BUSY"
         )
 
@@ -142,7 +149,7 @@ class InvalidMatchStatusError(ConflictError):
     
     def __init__(self, match_id: int, current_status: str, expected_status: str):
         super().__init__(
-            f"Partida {match_id} está em '{current_status}', esperado '{expected_status}'",
+            "Essa ação não vale na etapa atual da partida.",
             code="INVALID_MATCH_STATUS"
         )
 
@@ -218,7 +225,8 @@ class AcceptanceAlreadyProcessedError(ConflictError):
     
     def __init__(self, summoner_name: str, action: str):
         super().__init__(
-            f"Jogador {summoner_name} já {action} a partida",
+            f"Jogador {summoner_name} já "
+            f"{ {'accepted': 'aceitou', 'declined': 'recusou'}.get(action, action) } a partida",
             code="ACCEPTANCE_ALREADY_PROCESSED"
         )
 
@@ -247,7 +255,7 @@ class ChampionNotAvailableError(ValidationError):
     
     def __init__(self, champion_id: int):
         super().__init__(
-            f"Campeão {champion_id} não está disponível",
+            "Esse campeão já foi escolhido ou banido.",
             code="CHAMPION_NOT_AVAILABLE"
         )
 

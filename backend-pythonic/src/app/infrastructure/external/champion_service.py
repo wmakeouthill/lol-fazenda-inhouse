@@ -176,6 +176,10 @@ class ChampionService:
         """Alias para refresh - usado pelas tasks."""
         return await self.refresh()
     
+    def is_unknown(self, champion_id: int) -> bool:
+        """A lista está carregada e este id não está nela."""
+        return bool(self._champions) and champion_id not in self._champions
+
     async def get_by_id(self, champion_id: int) -> Optional[Champion]:
         """Busca campeão por ID."""
         await self._ensure_loaded()

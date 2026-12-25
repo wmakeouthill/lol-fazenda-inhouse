@@ -505,9 +505,14 @@ class DraftService:
 
                 current_slot = DRAFT_ORDER[current_index]
                 if action_type != current_slot.action_type:
-                    raise InvalidDraftActionError(
-                        f"Expected {current_slot.action_type.value}, got {action_type.value}"
+                    vez = "banir" if current_slot.action_type == DraftActionType.BAN else "escolher"
+                    logger.info(
+                        "Partida %s: esperado %s, veio %s",
+                        match_id,
+                        current_slot.action_type.value,
+                        action_type.value,
                     )
+                    raise InvalidDraftActionError(f"Agora é a vez de {vez}.")
 
                 expected_player = pick_ban_data.get(
                     "currentPlayer"
@@ -518,6 +523,8 @@ class DraftService:
                 ) != normalize_identity(expected_player):
                     raise NotYourTurnError(summoner_name)
 
+                if get_champion_service().is_unknown(champion_id):
+                    raise InvalidDraftActionError("Esse campeão não existe.")
                 taken = {a.get("championId") for a in pick_ban_data.get("actions") or []}
                 if champion_id in taken:
                     raise ChampionNotAvailableError(champion_id)
@@ -720,6 +727,8 @@ class DraftService:
                     raise InvalidDraftActionError(f"Jogador {summoner_name} não tem pick para editar")
                 summoner_name = player_action["byPlayer"]  # como está gravado
 
+                if get_champion_service().is_unknown(champion_id):
+                    raise InvalidDraftActionError("Esse campeão não existe.")
                 # Valida campeão disponível (não pode estar banido ou pickado por outro)
                 old_champion_id = player_action.get("championId")
                 if any(
