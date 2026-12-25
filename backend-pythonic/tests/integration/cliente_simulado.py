@@ -102,12 +102,18 @@ class Cliente:
             if t == tipo and (match_id is None or p.get("matchId") == match_id)
         ]
 
-    async def confirmar_identidade(self) -> Any:
-        """O que o Electron faz ao abrir; devolve True ou o código de erro."""
+    async def confirmar_identidade(self, *, entrou_no_lol: bool = False) -> Any:
+        """
+        O que o Electron pede; devolve True ou o código de erro.
+        `entrou_no_lol`: o primeiro pedido depois de o LoL entrar na conta (E293).
+        """
         stub = session_pb2_grpc.SessionServiceStub(self._canal)
         pedido = session_pb2.ConfirmIdentityRequest(summoner_name=self.nome, token=self.sid)
         try:
-            resposta = await stub.ConfirmIdentity(pedido, metadata=self._metadados, timeout=10)
+            marca = (("x-lol-login", "1"),) if entrou_no_lol else ()
+            resposta = await stub.ConfirmIdentity(
+                pedido, metadata=self._metadados + marca, timeout=10
+            )
         except grpc.aio.AioRpcError as erro:
             return erro.code()
         return resposta.success

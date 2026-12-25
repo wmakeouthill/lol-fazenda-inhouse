@@ -16,6 +16,7 @@ from datetime import datetime, timezone
 import logging
 from typing import Any, Optional
 
+from app.domain.names import normalize_identity
 from app.application.services.game_monitoring_service import GameMonitoringService
 from app.application.services.lp_calculation_service import (
     LpCalculationService,
@@ -209,7 +210,7 @@ class MatchCompletionService:
         )
 
         player_index = {
-            player.summoner_name.lower(): player
+            normalize_identity(player.summoner_name): player
             for player in [*blue_players, *red_players]
         }
         lp_changes: dict[str, int] = {}
@@ -221,7 +222,7 @@ class MatchCompletionService:
             ("red", lp_result.red_team),
         ):
             for player_result in team_result.players:
-                player = player_index.get(player_result.summoner_name.lower())
+                player = player_index.get(normalize_identity(player_result.summoner_name))
                 if not player:
                     continue
 
@@ -235,7 +236,7 @@ class MatchCompletionService:
 
                 player.recalculate_custom_mmr()
                 mmr_change = int(player.custom_mmr) - old_mmr
-                self._apply_player_kda(player, stats_index.get(player.summoner_name.lower()))
+                self._apply_player_kda(player, stats_index.get(normalize_identity(player.summoner_name)))
                 await self._player_repository.update(player)
 
                 lp_changes[player.summoner_name] = player_result.lp_change
@@ -275,7 +276,7 @@ class MatchCompletionService:
                 player.add_win(0)
             else:
                 player.add_loss(0)
-            self._apply_player_kda(player, stats_index.get(player.summoner_name.lower()))
+            self._apply_player_kda(player, stats_index.get(normalize_identity(player.summoner_name)))
             await self._player_repository.update(player)
 
         for player in red_players:
@@ -283,7 +284,7 @@ class MatchCompletionService:
                 player.add_win(0)
             else:
                 player.add_loss(0)
-            self._apply_player_kda(player, stats_index.get(player.summoner_name.lower()))
+            self._apply_player_kda(player, stats_index.get(normalize_identity(player.summoner_name)))
             await self._player_repository.update(player)
 
     async def _load_players(self, summoner_names: list[str]) -> list[Player]:
@@ -360,7 +361,7 @@ class MatchCompletionService:
         merged: list[dict[str, Any]] = []
         for participant in participants_data:
             name = participant.get("summonerName")
-            stats = player_stats.get(str(name).lower()) if name else None
+            stats = player_stats.get(normalize_identity(str(name))) if name else None
             if not stats:
                 merged.append(participant)
                 continue
@@ -386,7 +387,7 @@ class MatchCompletionService:
                 name = player.get("summonerName")
                 if not name:
                     continue
-                indexed[str(name).lower()] = {
+                indexed[normalize_identity(str(name))] = {
                     key: value
                     for key, value in player.items()
                     if key in {
@@ -555,7 +556,7 @@ class MatchCompletionService:
             summoner_name = participant.get("summonerName")
             if not summoner_name:
                 continue
-            indexed[str(summoner_name).lower()] = participant
+            indexed[normalize_identity(str(summoner_name))] = participant
         return indexed
 
     @staticmethod
@@ -580,7 +581,7 @@ class MatchCompletionService:
             return participants_data
 
         updates_by_name = {
-            update["summonerName"].lower(): update
+            normalize_identity(update["summonerName"]): update
             for update in updates
         }
         merged: list[dict[str, Any]] = []
@@ -590,7 +591,7 @@ class MatchCompletionService:
                 merged.append(participant)
                 continue
 
-            update = updates_by_name.get(str(summoner_name).lower())
+            update = updates_by_name.get(normalize_identity(str(summoner_name)))
             if not update:
                 merged.append(participant)
                 continue
@@ -615,14 +616,14 @@ class MatchCompletionService:
         mmr_changes = match.mmr_changes or {}
         participants = match.participants_data or []
         participants_by_name = {
-            str(participant.get("summonerName")).lower(): participant
+            normalize_identity(str(participant.get("summonerName"))): participant
             for participant in participants
             if participant.get("summonerName")
         }
 
         updates: list[dict[str, Any]] = []
         for summoner_name, lp_change in lp_changes.items():
-            participant = participants_by_name.get(str(summoner_name).lower(), {})
+            participant = participants_by_name.get(normalize_identity(str(summoner_name)), {})
             updates.append(
                 {
                     "summonerName": summoner_name,

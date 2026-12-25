@@ -89,8 +89,8 @@
               >
                 <div class="player-info">
                   <span class="player-name">
-                    {{ slot.player.summonerName || slot.player.name || 'Jogador'
-                    }}
+                    @let nome = slot.player.summonerName || slot.player.name || 'Jogador';
+                    {{ nome.split('#')[0] }}@if (nome.includes('#')) {<span class="player-tag">#{{ nome.split('#')[1] }}</span>}
                     <span
                       class="you-indicator"
                       *ngIf="isCurrentUser(slot.player)"
@@ -167,8 +167,8 @@
               >
                 <div class="player-info">
                   <span class="player-name">
-                    {{ slot.player.summonerName || slot.player.name || 'Jogador'
-                    }}
+                    @let nome = slot.player.summonerName || slot.player.name || 'Jogador';
+                    {{ nome.split('#')[0] }}@if (nome.includes('#')) {<span class="player-tag">#{{ nome.split('#')[1] }}</span>}
                     <span
                       class="you-indicator"
                       *ngIf="isCurrentUser(slot.player)"
@@ -222,7 +222,7 @@
       <button
         class="btn btn-success btn-lg btn-confirm"
         (click)="confirmFinalDraft()"
-        [disabled]="isConfirming() || isMeConfirmed()"
+        [disabled]="isConfirming() || isMeConfirmed() || expired()"
         [class.loading]="isConfirming()"
       >
         <span *ngIf="!isConfirming()">{{ isMeConfirmed() ? '✅ Confirmado' : '✅ Confirmar Draft Final' }}</span>

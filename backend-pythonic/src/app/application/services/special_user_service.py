@@ -267,7 +267,7 @@ class SpecialUserService:
 
     @staticmethod
     def _normalize_summoner_name(summoner_name: str) -> str:
-        return summoner_name.strip().lower()
+        return normalize_identity(summoner_name)
 
 
 # Factory function

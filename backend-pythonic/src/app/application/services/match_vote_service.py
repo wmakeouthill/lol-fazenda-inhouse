@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Optional
 
+from app.domain.names import normalize_identity
 from app.domain.enums.team_side import TeamSide
 from app.domain.exceptions import (
     MatchNotFoundError,
@@ -445,9 +446,9 @@ class MatchVoteService:
         if summoner_name in session.players:
             return summoner_name
 
-        normalized = summoner_name.strip().lower()
+        normalized = normalize_identity(summoner_name)
         for player_name in session.players:
-            if player_name.strip().lower() == normalized:
+            if normalize_identity(player_name) == normalized:
                 return player_name
         return None
 

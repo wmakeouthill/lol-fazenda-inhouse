@@ -22,7 +22,7 @@ from app.interfaces.admin_access import deny_grpc_non_admin
 from app.interfaces.grpc.errors import fail
 from app.application.services.session_takeover_service import take_over_session
 from app.interfaces.grpc.event_emitter import ACCOUNT_TAKEN, grpc_event_emitter
-from app.interfaces.grpc.session_metadata import get_custom_session_id
+from app.interfaces.grpc.session_metadata import get_custom_session_id, lol_just_logged_in
 
 logger = logging.getLogger(__name__)
 
@@ -153,6 +153,11 @@ class SessionServicer(session_pb2_grpc.SessionServiceServicer):
                     message="Reabra o aplicativo: a sessão dele não foi enviada."
                 )
             
+            # sem a marca vale a lembrança de quem perdeu; a vaga na fila ou em partida
+            # continua protegida pelo take_over_session nos dois casos
+            if lol_just_logged_in(context):
+                grpc_event_emitter.lift_eviction(summoner_name, custom_session_id)
+
             # o app chama isto ao abrir: é aqui que o mesmo PC retoma a vaga (RF7)
             if grpc_event_emitter.held_elsewhere(
                 summoner_name, custom_session_id

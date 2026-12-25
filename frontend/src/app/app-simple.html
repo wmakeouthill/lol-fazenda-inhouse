@@ -5,12 +5,17 @@
   <header class="app-header">
     <h1>⚔️ Fazenda INHOUSE 🐄</h1>
     <div class="status-indicators">
-      <span class="status" [class.connected]="isConnected" [class.disconnected]="!isConnected">
-        🔗 {{ isConnected ? 'Conectado' : 'Desconectado' }}
+      <span class="status" [class.connected]="isConnected" [class.disconnected]="isConnected === false">
+        🔗 {{ isConnected ? 'Conectado' : isConnected === null ? 'Conectando…' : 'Desconectado' }}
       </span>
-      <span class="status" [class.connected]="lcuStatus.isConnected" [class.disconnected]="!lcuStatus.isConnected">
-        🎮 {{ lcuStatus.isConnected ? 'LoL Cliente' : 'LoL Offline' }}
+      @if (switchingAccount) {
+      <span class="status">🔄 Trocando de conta</span>
+      } @else {
+      <span class="status" [class.connected]="lcuStatus.isConnected"
+        [class.disconnected]="lcuAnswered && !lcuStatus.isConnected">
+        🎮 {{ lcuStatus.isConnected ? 'LoL Cliente' : lcuAnswered ? 'LoL Offline' : 'Procurando o LoL…' }}
       </span>
+      }
       <span class="status" [class.connected]="discordStatus.isConnected === true"
         [class.disconnected]="discordStatus.isConnected === false">
         🤖 {{ discordStatus.isConnected === null ? 'Discord…' : discordStatus.isConnected ? 'Discord Bot' : 'Discord Off' }}
@@ -37,9 +42,14 @@
   </nav>
   <!-- Content -->
   <main class="content">
+    @if (accountSituation() === 'recusada') {
+    <p class="aviso-conta" role="alert" style="margin: 0 0 0.75rem; font-size: 0.9rem; color: #f0b232">
+      Esta conta já está aberta em outro computador. Para usar aqui, feche o app lá ou entre nela de novo no LoL deste PC.
+    </p>
+    }
     @if (currentPlayer?.eloPendente) {
     <p class="aviso-elo" role="status" style="margin: 0 0 0.75rem; font-size: 0.85rem; color: #cdbe91">
-      Elo não lido do LoL. {{ currentPlayer?.eloSalvo === 1200 ? 'Usando 1200 por enquanto.' : 'Usando o valor salvo.' }}
+      Elo não lido do LoL. {{ currentPlayer?.eloSalvo ? 'Usando ' + currentPlayer?.eloSalvo + ' por enquanto.' : '' }}
     </p>
     }
     <!-- Draft Phase -->
@@ -73,7 +83,7 @@
     }<!-- Queue -->
     @case ('queue') {
     <div class="view-container">
-      <app-queue [isInQueue]="_isInQueueSignal()" [checkingQueue]="!queueMembershipKnown() && !_isInQueueSignal()"
+      <app-queue [accountRefused]="accountSituation() === 'recusada'" [isInQueue]="_isInQueueSignal()" [checkingQueue]="!queueMembershipKnown() && !_isInQueueSignal()"
         [queueStatus]="queueStatus" [currentPlayer]="currentPlayer"
         [inDraftPhase]="inDraftPhase" [inGamePhase]="inGamePhase" (joinQueue)="joinQueue($event)"
         (leaveQueue)="leaveQueue()" (joinDiscordQueueWithFullData)="joinDiscordQueueWithFullData($event)"

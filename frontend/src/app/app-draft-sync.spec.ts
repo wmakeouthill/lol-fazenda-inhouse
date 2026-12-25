@@ -51,7 +51,7 @@ describe('App: sincronia do draft', () => {
   });
 
   const polling = (answer: any, extra: any = {}) => Object.defineProperty(draftApp({
-    apiService: { getCurrentCustomSessionId: () => 'sessao', getMyActiveMatch: () => of(answer) },
+    apiService: { getCurrentCustomSessionId: () => 'sessao', getMyActiveMatch: () => of(answer), getMatch: () => of({ status: 'cancelled' }) },
     checkAndRestoreActiveMatch: jasmine.createSpy('restore').and.resolveTo(),
     clearActiveStates: jasmine.createSpy('clear'),
     recheckQueue: jasmine.createSpy('recheck'),

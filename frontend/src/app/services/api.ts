@@ -770,6 +770,12 @@ export class ApiService {
       .pipe(catchError(this.handleError));
   }
 
+  /** A partida como está gravada: diz se a que sumiu terminou ou foi cancelada. */
+  getMatch(matchId: number): Observable<any> {
+    return this.http.get<any>(`${this.baseUrl}/match/${matchId}`, { headers: this.getAuthenticatedHeaders() })
+      .pipe(catchError(this.handleError));
+  }
+
   // Match endpoints (accept/decline)
   acceptMatch(matchId: number, playerId: number | null, playerName: string): Observable<any> {
     const payload = { matchId, summonerName: playerName }; // ✅ CORRIGIDO: Backend espera 'summonerName', não 'playerName'

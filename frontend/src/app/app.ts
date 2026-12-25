@@ -55,7 +55,7 @@ export class App implements OnInit, OnDestroy {
   // ✅ MANTIDO: Estado da aplicação (interface)
   currentView: 'dashboard' | 'queue' | 'history' | 'leaderboard' | 'settings' = 'dashboard';
   isElectron = false;
-  isConnected = false;
+  isConnected: boolean | null = null; // null: o servidor ainda não respondeu
 
   // ✅ REFATORADO: isInQueue agora é signal para performance otimizada
   protected _isInQueueSignal = signal<boolean>(false);
@@ -92,6 +92,10 @@ export class App implements OnInit, OnDestroy {
     isActive: true
   };
   lcuStatus: LCUStatus = { isConnected: false };
+  lcuAnswered = false; // antes da primeira leitura o topo não diz "Offline" (E305)
+  // o app recarrega para abrir a outra conta: até o LoL responder, o topo diz "Trocando de conta"
+  switchingAccount = sessionStorage.getItem('trocandoConta') === '1';
+  accountSituation = signal<string | null>(null);
 
   // ✅ MANTIDO: Estados das fases (interface)
   matchFoundData: MatchFoundData | null = null;
@@ -666,6 +670,10 @@ export class App implements OnInit, OnDestroy {
   }
 
   private showAccount(account: any): void {
+    const situation: string | undefined = account?.situacao;
+    this.accountSituation.set(situation ?? null);
+    if (situation === 'confirmando') this.switchingAccount = !!this.lolAccount;
+    if (situation === 'recusada' || situation === 'sem-lol') this.endAccountSwitch();
     const name = account?.recusada || account?.summonerName;
     if (!name) return;
     this.lolAccount = name;
@@ -673,12 +681,26 @@ export class App implements OnInit, OnDestroy {
       ? `${this.currentPlayer.gameName}#${this.currentPlayer.tagLine}`
       : this.currentPlayer?.summonerName;
     if (current && !sameName(current, name)) {
+      sessionStorage.setItem('trocandoConta', '1');
+      this.switchingAccount = true;
       this.reloadApp();
       return;
     }
+    if (current && situation === 'aceita') this.endAccountSwitch();
     if (account.recusada) this.warnAccountInUse();
     // identificado ou recusado: a fila já pode responder "sou eu" (botão e rotas)
     if (this.currentPlayer) this.refreshQueueStatus();
+  }
+
+  private endAccountSwitch(): void {
+    this.switchingAccount = false;
+    sessionStorage.removeItem('trocandoConta');
+  }
+
+  private lolRespondeu(status: LCUStatus): void {
+    this.lcuStatus = status;
+    this.lcuAnswered = true;
+    if (status.isConnected) this.endAccountSwitch();
   }
 
   private warnAccountInUse(): void {
@@ -692,11 +714,7 @@ export class App implements OnInit, OnDestroy {
     if (matchId && current && Number(matchId) !== Number(current)) return;
 
     const shown = this._showMatchFoundSignal() || this.inDraftPhase || this.inGamePhase;
-    this.audioService.stopDraftMusic();
-    this.audioService.stopMatchFound();
-    this.clearActiveStates();
-    this.currentView = 'queue';
-    this.recheckQueue();
+    this.leaveMatch();
 
     const declinedBy = data.declined_by || data.declinedBy || /^declined_by_(.+)$/.exec(data.reason ?? '')?.[1];
     // quem recusou já é avisado pela própria recusa
@@ -708,6 +726,17 @@ export class App implements OnInit, OnDestroy {
       this.addNotification('warning', 'Partida cancelada', reason);
     }
     this.cdr.detectChanges();
+  }
+
+  private leaveMatch(): void {
+    const gone = Number(this.currentMatchId);
+    // o app esquece o aviso guardado desta partida (E301)
+    if (gone) void (globalThis as any).window?.electronAPI?.forgetCriticalEvent?.(gone);
+    this.audioService.stopDraftMusic();
+    this.audioService.stopMatchFound();
+    this.clearActiveStates();
+    this.currentView = 'queue';
+    this.recheckQueue();
   }
 
   /** A partida caiu: quem volta à fila só o servidor sabe. Até a resposta, "Verificando a fila". */
@@ -1244,12 +1273,12 @@ export class App implements OnInit, OnDestroy {
         };
 
         // Atualizar localmente o status do LCU para a UI
-        this.lcuStatus = {
+        this.lolRespondeu({
           isConnected: !!(summoner || session || phase),
           gameflowPhase: phase,
           summoner: payload.summoner,
           lobby: undefined
-        } as any;
+        } as any);
 
         this.apiService.sendWebSocketMessage({ type: 'lcu_status', data: payload });
       } catch (e) {
@@ -1488,7 +1517,7 @@ export class App implements OnInit, OnDestroy {
 
         // ✅ CRÍTICO: Se JÁ estamos no jogo, NÃO recarregar!
         // Isso evita "expulsar" o jogador do jogo ao verificar estado
-        if (this.inGamePhase && this.gameData?.matchId === (activeMatch.matchId || activeMatch.id)) {
+        if (this.inGamePhase && Number(this.currentMatchId) === Number(activeMatch.matchId || activeMatch.id)) {
           console.log('✅ [App] JÁ estamos no jogo desta partida - ignorando restauração');
           console.log('🔍 [App] matchId atual:', this.gameData.matchId, '| matchId do backend:', activeMatch.matchId || activeMatch.id);
           return;
@@ -2887,6 +2916,8 @@ export class App implements OnInit, OnDestroy {
       }
       if (attempt === 3) {
         this.identifyingPlayer = false;
+        this.lolRespondeu({ isConnected: false });
+        this.endAccountSwitch(); // o LoL não responde de verdade: "Trocando de conta" não vale mais
         this.addNotification('error', 'League of Legends fechado', 'Abra o League of Legends e entre na sua conta.');
       }
       await this.sleep(Math.min(500 * attempt, 5000));
@@ -3042,6 +3073,7 @@ export class App implements OnInit, OnDestroy {
 
           // o cadastro manda, para cima ou para baixo
           const mmr = p.custom_mmr ?? p.customMmr;
+          updatedPlayer.customPeakMmr = p.custom_peak_mmr ?? p.customPeakMmr ?? updatedPlayer.customPeakMmr;
           updatedPlayer.eloSalvo = p.current_mmr ?? updatedPlayer.eloSalvo;
           if (mmr) {
             updatedPlayer.customLp = mmr;
@@ -3841,12 +3873,11 @@ export class App implements OnInit, OnDestroy {
       return; // Sem jogador identificado
     }
 
-    // no aceite e no draft vale o retrato do servidor; no jogo não há o que corrigir
-    if (this.inDraftPhase || this._showMatchFoundSignal()) {
+    // com partida na tela, em qualquer etapa, vale o que o servidor disser
+    if (this.inDraftPhase || this.inGamePhase || this._showMatchFoundSignal()) {
       await this.reconcileActiveMatch();
       return;
     }
-    if (this.inGamePhase) return;
 
     // ✅ NOVO: Verificar se há ação recente do backend
     const now = Date.now();
@@ -3963,27 +3994,47 @@ export class App implements OnInit, OnDestroy {
     this.cdr.detectChanges();
   }
 
-  /** Rede de segurança do aceite e do draft: recupera o que um evento perdido deixou de fazer (E28). */
+  /** Em qualquer etapa, quem diz se há partida é o servidor: recupera o que um aviso perdido deixou de fazer (E28, E300). */
   private async reconcileActiveMatch(): Promise<void> {
     const me = this.currentPlayer;
     const name = me?.gameName && me?.tagLine ? `${me.gameName}#${me.tagLine}` : me?.displayName || me?.summonerName;
     if (!name || !this.apiService.getCurrentCustomSessionId()) return;
 
+    const shown = this.currentMatchId;
     try {
       const active: any = await firstValueFrom(this.apiService.getMyActiveMatch(name));
+      if (this.currentMatchId !== shown) return; // um aviso chegou enquanto a resposta vinha
       if (active) {
         this.missingMatchCount = 0;
+        if (shown && Number(active.matchId || active.id) !== Number(shown)) this.clearActiveStates();
         if (active.status === 'draft' || active.status === 'in_progress') await this.checkAndRestoreActiveMatch();
         else if (active.status === 'accepting' || active.status === 'match_found') this.applyAcceptanceSnapshot(active);
         return;
       }
-      // duas respostas seguidas sem partida: o cancelamento se perdeu
-      if (++this.missingMatchCount >= 2) {
-        this.missingMatchCount = 0;
-        this.handleCancelled({});
+      // duas respostas seguidas sem partida: o aviso de fim ou de cancelamento se perdeu
+      if (++this.missingMatchCount < 2) return;
+      const saved = shown ? await this.savedMatchStatus(Number(shown)) : 'cancelled';
+      if (this.currentMatchId !== shown) return;
+      this.missingMatchCount = 0;
+      if (saved === 'cancelled') this.handleCancelled({});
+      else if (saved === 'completed') {
+        this.leaveMatch();
+        this.addNotification('info', 'Partida encerrada', 'A partida terminou.');
+        this.cdr.detectChanges();
       }
     } catch (error) {
+      // erro de rede não é resposta: nada muda na tela
       console.warn('⚠️ [App] Falha ao conferir a partida ativa:', error);
+    }
+  }
+
+  private async savedMatchStatus(matchId: number): Promise<string> {
+    try {
+      const match: any = await firstValueFrom(this.apiService.getMatch(matchId));
+      return String(match?.status ?? '').toLowerCase();
+    } catch (error: any) {
+      if (error?.status === 404) return 'cancelled'; // apagada
+      throw error;
     }
   }
 
@@ -4462,6 +4513,7 @@ export class App implements OnInit, OnDestroy {
     this.gameData = null;
     this.lastMatchId = null;
     this.isRestoredMatch = false; // ✅ RESETAR FLAG
+    this.missingMatchCount = 0;
 
     console.log('🔄 [App] Estados limpos com sucesso');
   }

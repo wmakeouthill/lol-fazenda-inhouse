@@ -8,6 +8,7 @@ Faz o balanceamento de times baseado em MMR/skill dos jogadores.
 from dataclasses import dataclass
 from typing import Optional
 
+from app.domain.names import normalize_identity
 from app.domain.entities.match import Match
 from app.domain.entities.player import Player
 from app.domain.entities.queue_player import QueuePlayer
@@ -104,7 +105,7 @@ class MatchmakingService:
         
         # Faz o balanceamento
         queue_players_by_name = {
-            qp.summoner_name.lower(): qp for qp in (queue_players or [])
+            normalize_identity(qp.summoner_name): qp for qp in (queue_players or [])
         }
         mmr_by_name = self._build_mmr_map(players)
         lane_preferences = self._build_lane_preferences(queue_players_by_name)
@@ -251,7 +252,7 @@ class MatchmakingService:
 
         preferences: dict[str, list[Lane]] = {}
         for player in players:
-            lower_name = player.summoner_name.lower()
+            lower_name = normalize_identity(player.summoner_name)
             if lane_preferences and lower_name in lane_preferences:
                 preferences[player.summoner_name] = lane_preferences[lower_name]
             else:
@@ -264,7 +265,7 @@ class MatchmakingService:
             players,
             key=lambda player: (
                 self._resolve_mmr_value(player, mmr_by_name),
-                player.summoner_name.lower(),
+                normalize_identity(player.summoner_name),
             ),
             reverse=True,
         )
@@ -309,7 +310,7 @@ class MatchmakingService:
             lanes: list[Lane] = []
             for lane_value in [queue_player.primary_lane, queue_player.secondary_lane]:
                 try:
-                    lane = Lane(str(lane_value).lower())
+                    lane = Lane(normalize_identity(str(lane_value)))
                 except ValueError:
                     continue
                 if lane != Lane.FILL and lane not in lanes:
@@ -320,7 +321,7 @@ class MatchmakingService:
     def _build_mmr_map(self, players: list[Player]) -> dict[str, int]:
         # MMR de agora, não o copiado ao entrar na fila: o elo pode ter chegado depois (E230)
         return {
-            player.summoner_name.lower(): int(player.custom_mmr or player.current_mmr or 0)
+            normalize_identity(player.summoner_name): int(player.custom_mmr or player.current_mmr or 0)
             for player in players
         }
 
@@ -331,7 +332,7 @@ class MatchmakingService:
     ) -> int:
         if not mmr_by_name:
             return int(player.custom_mmr or player.current_mmr or 0)
-        return int(mmr_by_name.get(player.summoner_name.lower(), player.custom_mmr or player.current_mmr or 0))
+        return int(mmr_by_name.get(normalize_identity(player.summoner_name), player.custom_mmr or player.current_mmr or 0))
 
     def _calculate_average_mmr(
         self,
@@ -340,7 +341,7 @@ class MatchmakingService:
     ) -> int:
         if not team_players:
             return 0
-        total = sum(mmr_by_name.get(name.lower(), 0) for name in team_players)
+        total = sum(mmr_by_name.get(normalize_identity(name), 0) for name in team_players)
         return int(total / len(team_players))
 
     def _build_participants_data(
@@ -351,15 +352,15 @@ class MatchmakingService:
         queue_players_by_name: dict[str, QueuePlayer],
         mmr_by_name: dict[str, int],
     ) -> list[dict[str, object]]:
-        players_by_name = {p.summoner_name.lower(): p for p in players}
+        players_by_name = {normalize_identity(p.summoner_name): p for p in players}
         all_players = team1_players + team2_players
 
         sorted_by_mmr = sorted(
             all_players,
-            key=lambda name: mmr_by_name.get(name.lower(), 0),
+            key=lambda name: mmr_by_name.get(normalize_identity(name), 0),
             reverse=True,
         )
-        mmr_priority = {name.lower(): index + 1 for index, name in enumerate(sorted_by_mmr)}
+        mmr_priority = {normalize_identity(name): index + 1 for index, name in enumerate(sorted_by_mmr)}
 
         assigned_lanes_team1 = {
             team1_players[0]: "top",
@@ -379,8 +380,8 @@ class MatchmakingService:
 
         participants: list[dict[str, object]] = []
         for index, name in enumerate(all_players):
-            player = players_by_name.get(name.lower())
-            queue_player = queue_players_by_name.get(name.lower())
+            player = players_by_name.get(normalize_identity(name))
+            queue_player = queue_players_by_name.get(normalize_identity(name))
 
             primary_lane = (queue_player.primary_lane if queue_player else "fill")
             secondary_lane = (queue_player.secondary_lane if queue_player else "fill")
@@ -404,7 +405,7 @@ class MatchmakingService:
                 "summonerName": name,
                 "playerId": player.id if player else None,
                 "customSessionId": queue_player.custom_session_id if queue_player else None,
-                "mmr": mmr_by_name.get(name.lower(), 0),
+                "mmr": mmr_by_name.get(normalize_identity(name), 0),
                 "customLp": custom_lp_value,
                 "joinTime": (
                     queue_player.join_time.isoformat()
@@ -421,7 +422,7 @@ class MatchmakingService:
                 "acceptanceStatus": 0,
                 "hasAccepted": False,
                 "metadata": {
-                    "mmrPriority": mmr_priority.get(name.lower(), 0),
+                    "mmrPriority": mmr_priority.get(normalize_identity(name), 0),
                     "customSessionId": queue_player.custom_session_id if queue_player else None,
                 },
             })
@@ -433,11 +434,11 @@ class MatchmakingService:
         players: list[Player],
         ordered_names: list[str],
     ) -> list[Player]:
-        players_by_name = {player.summoner_name.lower(): player for player in players}
+        players_by_name = {normalize_identity(player.summoner_name): player for player in players}
         return [
-            players_by_name[name.lower()]
+            players_by_name[normalize_identity(name)]
             for name in ordered_names
-            if name.lower() in players_by_name
+            if normalize_identity(name) in players_by_name
         ]
 
     def _determine_lane_badge(
@@ -472,7 +473,7 @@ class MatchmakingService:
             if not lane_value:
                 continue
             try:
-                lane = Lane(str(lane_value).lower())
+                lane = Lane(normalize_identity(str(lane_value)))
             except ValueError:
                 continue
             if lane not in preferences and lane != Lane.FILL:

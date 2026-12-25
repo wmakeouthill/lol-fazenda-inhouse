@@ -164,8 +164,10 @@ describe('Reconferência da fase 18 na tela', () => {
     fixture.detectChanges();
 
     expect(entrar.textContent!.trim()).toBe('Entrar na Fila Discord');
-    expect(entrar.disabled).toBeFalse();
-    entrar.click();
+    // E304: o botão fica desligado, com o motivo à vista; outra entrada na fila ainda o diz
+    expect(entrar.disabled).toBeTrue();
+    expect(fixture.nativeElement.querySelector('.join-blocked').textContent).toContain('aberta em outro computador');
+    fixture.debugElement.query(By.directive(QueueComponent)).componentInstance.onJoinQueue();
     fixture.detectChanges();
     expect(caixa()?.textContent).toContain(motivo);
     expect(fixture.nativeElement.querySelector('app-lane-selector .lane-selector-overlay')).toBeNull();

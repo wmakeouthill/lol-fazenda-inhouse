@@ -315,7 +315,7 @@ class QueueService:
                     custom_lp=int(p.custom_lp or 0),
                     custom_mmr=int(
                         getattr(registered[p.summoner_name], "custom_mmr", None)
-                        or p.custom_mmr or 1000
+                        or p.custom_mmr or 1200
                     ),
                     joined_at=p.join_time,
                     wait_time_seconds=p.wait_time_seconds,
@@ -386,11 +386,8 @@ class QueueService:
     @staticmethod
     def _build_queue_rating_snapshot(player: Player) -> tuple[int, int]:
         """Gera o snapshot de rating persistido na fila."""
-        custom_lp = int(player.custom_lp or 0)
-        if player.custom_mmr:
-            return custom_lp, int(player.custom_mmr)
-        current_mmr = int(player.current_mmr or 1200)
-        return custom_lp, current_mmr + custom_lp
+        player.recalculate_custom_mmr()
+        return int(player.custom_lp or 0), int(player.custom_mmr)
 
     async def add_bot_to_queue(self, region: str = "br1") -> dict:
         """

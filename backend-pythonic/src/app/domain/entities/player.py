@@ -10,10 +10,11 @@ from typing import Any, Optional
 
 from sqlalchemy import DateTime, Float, Integer, String
 from sqlalchemy.dialects.postgresql import JSON
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, validates
 from sqlalchemy.sql import func
 
 from app.domain.enums.player_state import PlayerState
+from app.domain.names import clean_name
 from app.infrastructure.database.base import Base
 
 
@@ -145,6 +146,11 @@ class Player(Base):
     # MÉTODOS DE DOMÍNIO (Rich Entity)
     # =========================================
     
+    @validates("summoner_name")
+    def _gravar_nome_composto(self, _campo: str, nome: str) -> str:
+        """Todo caminho de cadastro grava o nome na mesma forma (E302)."""
+        return clean_name(nome)
+
     @property
     def display_name(self) -> str:
         """Retorna nome formatado para exibição."""
@@ -245,7 +251,7 @@ class Player(Base):
             new_mmr: Novo valor de MMR
         """
         self.custom_mmr = new_mmr
-        if new_mmr > self.custom_peak_mmr:
+        if new_mmr > (self.custom_peak_mmr or 0):  # jogador ainda não gravado não tem pico
             self.custom_peak_mmr = new_mmr
     
     def recalculate_custom_mmr(self) -> None:

@@ -13,6 +13,7 @@ export interface Player {
   currentMMR: number;
   mmr?: number; // Alias para currentMMR
   customLp?: number; // LP customizado
+  customPeakMmr?: number; // recorde salvo no cadastro
   eloPendente?: boolean; // o app ainda não conseguiu ler o elo no LoL
   eloSalvo?: number; // MMR do elo no cadastro; 1200 é o provisório de jogador novo
   region: string;

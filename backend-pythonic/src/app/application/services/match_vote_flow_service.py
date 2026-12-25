@@ -15,6 +15,7 @@ from datetime import datetime, timezone
 from typing import Any, Optional
 import logging
 
+from app.domain.names import normalize_identity
 from app.application.services.game_monitoring_service import GameMonitoringService
 from app.application.services.match_completion_service import MatchCompletionService
 from app.application.services.match_vote_service import MatchVoteService, VoteResult
@@ -322,7 +323,7 @@ class MatchVoteFlowService:
         merged: list[dict[str, Any]] = []
         for participant in participants_data:
             name = participant.get("summonerName")
-            stats = player_stats.get(str(name).lower()) if name else None
+            stats = player_stats.get(normalize_identity(str(name))) if name else None
             if not stats:
                 merged.append(participant)
                 continue
@@ -348,7 +349,7 @@ class MatchVoteFlowService:
                 name = player.get("summonerName")
                 if not name:
                     continue
-                indexed[str(name).lower()] = {
+                indexed[normalize_identity(str(name))] = {
                     key: value
                     for key, value in player.items()
                     if key in {
@@ -453,9 +454,9 @@ class MatchVoteFlowService:
 
     @staticmethod
     def _resolve_match_player(match: Match, summoner_name: str) -> Optional[str]:
-        normalized = summoner_name.strip().lower()
+        normalized = normalize_identity(summoner_name)
         for player_name in match.all_players:
-            if player_name.strip().lower() == normalized:
+            if normalize_identity(player_name) == normalized:
                 return player_name
         return None
 

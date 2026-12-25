@@ -13,6 +13,7 @@ from sqlalchemy.dialects.postgresql import JSON
 from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy.sql import func
 
+from app.domain.names import normalize_identity
 from app.domain.enums import MatchStatus
 from app.infrastructure.database.base import Base
 
@@ -258,8 +259,8 @@ class Match(Base):
         Returns:
             True se jogador está na partida
         """
-        normalized = summoner_name.lower().replace(" ", "")
-        all_normalized = [p.lower().replace(" ", "") for p in self.all_players]
+        normalized = normalize_identity(summoner_name).replace(" ", "")
+        all_normalized = [normalize_identity(p).replace(" ", "") for p in self.all_players]
         return normalized in all_normalized
     
     def get_player_team(self, summoner_name: str) -> Optional[int]:
@@ -272,13 +273,13 @@ class Match(Base):
         Returns:
             1 ou 2 se encontrado, None caso contrário
         """
-        normalized = summoner_name.lower().replace(" ", "")
+        normalized = normalize_identity(summoner_name).replace(" ", "")
         
-        team1_normalized = [p.lower().replace(" ", "") for p in self.team1_players]
+        team1_normalized = [normalize_identity(p).replace(" ", "") for p in self.team1_players]
         if normalized in team1_normalized:
             return 1
         
-        team2_normalized = [p.lower().replace(" ", "") for p in self.team2_players]
+        team2_normalized = [normalize_identity(p).replace(" ", "") for p in self.team2_players]
         if normalized in team2_normalized:
             return 2
         

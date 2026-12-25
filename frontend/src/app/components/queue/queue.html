@@ -350,6 +350,11 @@
           <i class="fab fa-discord"></i>
           <span>{{ checkingQueue() ? 'Verificando a fila...' : 'Entrar na Fila Discord' }}</span>
         </button>
+        @if (accountRefused()) {
+        <p class="join-blocked" style="margin: 0.5rem 0 0; font-size: 0.85rem; color: #f0b232">
+          Indisponível: esta conta está aberta em outro computador.
+        </p>
+        }
       </div>
 
       <!-- Status do Discord - Dados do Backend -->

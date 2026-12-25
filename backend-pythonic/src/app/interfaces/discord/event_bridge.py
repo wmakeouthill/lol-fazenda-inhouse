@@ -97,10 +97,10 @@ def register_discord_event_bridges() -> None:
     # "match.cancelled"  → cancelado durante aceitação/pendente
     # "draft.cancelled"  → cancelado durante o draft
     # "game.cancelled"   → cancelado com partida em andamento
+    # "game.timeout" não: 2 h sem resultado não encerra a partida (E294)
     event_bus.subscribe("match.cancelled", _later(_handle_match_cancelled))
     event_bus.subscribe("draft.cancelled", _later(_handle_match_cancelled))
     event_bus.subscribe("game.cancelled", _later(_handle_match_cancelled))
-    event_bus.subscribe("game.timeout", _later(_handle_match_cancelled))
 
     _BRIDGES_REGISTERED = True
     logger.info("[DiscordBridge] Bridges de eventos Discord registrados")

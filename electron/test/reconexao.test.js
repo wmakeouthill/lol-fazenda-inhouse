@@ -120,7 +120,10 @@ test("E284: o servidor encerra o canal porque a conta abriu em outro PC, e o app
       sessao: "player_eu__install_a__session_1",
       codigo: grpc.status.PERMISSION_DENIED,
     });
-    assert.ok(registros.some((r) => r.includes("in 30000ms")), "insiste devagar");
+    // E292: o canal para; quem volta a pedir é o ciclo do app que confere o LoL
+    await esperar(50);
+    assert.strictEqual(GrpcManager.streamState, null);
+    assert.ok(!registros.some((r) => r.includes("Scheduling stream reconnect")), "o canal insistiu sozinho");
   } finally {
     desligar(ligado);
     GrpcManager.onIdentity = undefined;

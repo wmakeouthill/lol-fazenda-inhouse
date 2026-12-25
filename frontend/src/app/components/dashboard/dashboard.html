@@ -303,14 +303,16 @@
         <div class="perf-subtitle">{{ getStreakType() }}</div>
       </div>
 
+      @if (getHighestMMR(); as recorde) {
       <div class="performance-card">
         <div class="perf-header">
           <span class="perf-icon">📈</span>
           <span class="perf-title">MMR Mais Alto</span>
         </div>
-        <div class="perf-value">{{ getHighestMMR() }}</div>
+        <div class="perf-value">{{ recorde }}</div>
         <div class="perf-subtitle">Recorde pessoal</div>
       </div>
+      }
 
       <div class="performance-card">
         <div class="perf-header">

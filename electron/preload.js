@@ -167,6 +167,8 @@ const electronAPI = {
     ipcRenderer.invoke("gateway:ack-critical-event", ackData),
   replayPendingCriticalEvents: () =>
     ipcRenderer.invoke("gateway:replay-pending-critical-events"),
+  forgetCriticalEvent: (matchId) =>
+    ipcRenderer.invoke("gateway:forget-critical-event", matchId),
   getSessionContext: () =>
     ipcRenderer.sendSync("session:get-context"),
   requestDraftState: (draftData) =>
@@ -244,14 +246,6 @@ const electronAPI = {
       });
     },
   },
-};
-
-electronAPI.identifyPlayer = (payload) => {
-  try {
-    return ipcRenderer.invoke("lcu:identify", payload);
-  } catch (e) {
-    return Promise.resolve({ success: false, error: String(e) });
-  }
 };
 
 // ✅ NOVO: Sistema de Game Actions (TODAS as ações validadas via Electron)

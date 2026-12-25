@@ -72,7 +72,8 @@ export class MatchFoundComponent implements OnInit, OnDestroy {
   /** O prazo venceu sem conexão: nenhuma resposta chega mais ao servidor. */
   lostAtDeadline = computed(() => this.offline() && this.acceptTimeLeft() <= 0);
 
-  canAnswer = computed(() => this.responseState() === 'idle' && !this.iAccepted() && !this.lostAtDeadline());
+  // sem tempo confirmado pelo servidor não se responde, com rede ou sem (E307)
+  canAnswer = computed(() => this.responseState() === 'idle' && !this.iAccepted() && this.acceptTimeLeft() > 0);
 
   // ✅ MODERNIZADO: Timer urgente com computed
   isTimerUrgent = computed(() => this.acceptTimeLeft() <= 10);

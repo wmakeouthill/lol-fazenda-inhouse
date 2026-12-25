@@ -534,14 +534,57 @@ function sendCriticalEventToRenderer(channel, payload, logMessage) {
   return sendToRenderer(channel, payload, logMessage);
 }
 
-function replayPendingCriticalRendererEvents() {
-  if (!pendingCriticalRendererEvents.size) {
+// Só volta à tela o aviso de uma partida que o servidor confirma ativa para a conta de agora (E301).
+async function replayPendingCriticalRendererEvents() {
+  const conta = contaAceita();
+  const guardados = [...pendingCriticalRendererEvents];
+  if (!guardados.length || !conta || !currentBackendBaseUrl) {
     return 0;
   }
 
+  let ativa;
+  try {
+    const response = await fetch(
+      `${currentBackendBaseUrl}/api/queue/my-active-match?summonerName=${encodeURIComponent(conta.summonerName)}`,
+      {
+        headers: {
+          "User-Agent": "LoL-Matchmaking-Electron/1.0.0",
+          "X-Custom-Session-Id": conta.customSessionId,
+          ...(process.env.BACKEND_GATEWAY_TOKEN
+            ? { Authorization: "Bearer " + process.env.BACKEND_GATEWAY_TOKEN }
+            : {}),
+        },
+      }
+    );
+    if (!response.ok) {
+      return 0;
+    }
+    ativa = await response.json();
+  } catch (error) {
+    safeLog("⚠️ [gateway-ack] Sem resposta do servidor; aviso guardado não é mostrado", {
+      error: error?.message || String(error),
+    });
+    return 0;
+  }
+  if (contaAceita()?.summonerName !== conta.summonerName) {
+    return 0;
+  }
+
+  // a etapa em que cada aviso ainda faz sentido
+  const etapas = {
+    "match-found": /^(accept|match_found|pending)/,
+    "draft-started": /^draft/,
+    "game-started": /^in_progress/,
+  };
+  const ativaId = getCriticalMatchId({ matchId: ativa?.matchId ?? ativa?.id });
   let replayed = 0;
-  for (const pendingEvent of pendingCriticalRendererEvents.values()) {
-    if (sendToRenderer(pendingEvent.channel, pendingEvent.payload, null)) {
+  for (const [matchId, pendingEvent] of guardados) {
+    if (pendingCriticalRendererEvents.get(matchId) !== pendingEvent) {
+      continue;
+    }
+    if (matchId !== ativaId || !etapas[pendingEvent.channel].test(ativa.status)) {
+      pendingCriticalRendererEvents.delete(matchId);
+    } else if (sendToRenderer(pendingEvent.channel, pendingEvent.payload, null)) {
       replayed += 1;
     }
   }
@@ -1093,14 +1136,22 @@ async function syncLolAccount() {
   // LoL fechado ou no login: a conta aceita continua valendo; recusa ou confirmação pela metade somem
   if (!customSessionId && !contaAceita()) mudarConta(SEM_CONTA);
   if (!customSessionId || !GrpcManager.isConnected) return;
-  if (customSessionId === contaAceita()?.customSessionId) {
-    ensureGatewayStream(summonerName, customSessionId);
-    void lerElo();
-    return;
+  // o LoL acabou de entrar (ou de ser reaberto): pede já, mesmo aceita ou recusada há pouco
+  if (entradaNoLol(customSessionId) === entradaPedida) {
+    if (customSessionId === contaAceita()?.customSessionId) {
+      ensureGatewayStream(summonerName, customSessionId);
+      void lerElo();
+      return;
+    }
+    // recusada há pouco: insiste devagar
+    if (customSessionId === contaAtual.customSessionId && Date.now() < contaAtual.proximaTentativa) return;
   }
-  // recusada há pouco: insiste devagar
-  if (customSessionId === contaAtual.customSessionId && Date.now() < contaAtual.proximaTentativa) return;
   await identifyPlayerToBackend();
+}
+
+// Uma entrada do LoL na conta: a senha do lockfile muda cada vez que o LoL abre.
+function entradaNoLol(customSessionId) {
+  return `${readLockfileInfo()?.password}|${customSessionId}`;
 }
 
 // Só aqui a conta muda; a tela recebe o estado inteiro, na mudança e quando pergunta.
@@ -1108,6 +1159,8 @@ function mudarConta(novo) {
   const antes = contaAtual;
   contaAtual = { ...contaAtual, ...novo };
   if (antes.situacao === contaAtual.situacao && antes.summonerName === contaAtual.summonerName) return;
+  // trocou de conta: o que estava guardado era da outra (E301)
+  if (antes.summonerName && antes.summonerName !== contaAtual.summonerName) pendingCriticalRendererEvents.clear();
   sendToRenderer("lol-account-changed", contextoDaSessao());
 }
 
@@ -1122,10 +1175,8 @@ function anotarConfirmacao(summonerName, customSessionId, error) {
     return;
   }
   if (error.code !== 7) return; // rede ou servidor: fica como está e tenta de novo
-  // aberta em outro PC. Se o canal era de outra conta, ela sai deste app e a tela segue o LoL
-  if (GrpcManager.streamState && GrpcManager.streamState.customSessionId !== customSessionId) {
-    GrpcManager.stopStream();
-  }
+  // aberta em outro PC: o canal para e a tela segue o LoL; só syncLolAccount volta a pedir (E292)
+  if (GrpcManager.streamState) GrpcManager.stopStream();
   if (eloDaConta?.summonerName !== summonerName) eloDaConta = null;
   mudarConta({ situacao: "recusada", summonerName, customSessionId, proximaTentativa: Date.now() + 30000 });
 }
@@ -1674,7 +1725,6 @@ const WEB_SOCKET_HANDLERS = new Map([
 
 // shared ws client reference and last identify from renderer
 let wsClient = null;
-let lastRendererIdentify = null;
 
 // ✅ CRÍTICO: Flag para evitar reconexão durante troca intencional de conexão
 let wsReconnectTimer = null;
@@ -1694,6 +1744,7 @@ let eloDaConta = null; // { summonerName, summoner, pendente, solo, lol, tentati
 let lendoElo = false;
 // A conta deste app, num lugar só: "sem-lol", "confirmando", "aceita" ou "recusada".
 let contaAtual = SEM_CONTA;
+let entradaPedida = null; // a última entrada do LoL cujo pedido marcado o servidor respondeu (E293)
 let currentBackendBaseUrl = null;
 const pendingCriticalRendererEvents = new Map();
 
@@ -2097,7 +2148,7 @@ async function isSpectatorEventForThisPlayer(json, currentSummoner) {
 
   // ✅ Verificar se é o espectador mencionado no evento
   if (json.spectator) {
-    const spectatorName = json.spectator.toLowerCase().trim();
+    const spectatorName = normalizeSummonerName(json.spectator);
     if (spectatorName === currentNormalized) {
       safeLog(
         `👁️ [spectator] ✅ Este é o espectador mencionado: ${json.spectator}`
@@ -3252,8 +3303,12 @@ ipcMain.handle("gateway:ack-critical-event", async (_event, ackData) => {
   }
 });
 
+ipcMain.handle("gateway:forget-critical-event", async (_event, matchId) =>
+  clearPendingCriticalRendererEvent(matchId)
+);
+
 ipcMain.handle("gateway:replay-pending-critical-events", async () => {
-  const replayed = replayPendingCriticalRendererEvents();
+  const replayed = await replayPendingCriticalRendererEvents();
   safeLog("ℹ️ [gateway-ack] Replay de eventos críticos pendentes", {
     replayed,
   });
@@ -3530,6 +3585,7 @@ async function identifyPlayerToBackend() {
   let summoner;
   let fullName;
   let customSessionId;
+  let entrada;
   try {
     summoner = await performLcuRequest("GET", "/lol-summoner/v1/current-summoner");
     if (!summoner?.gameName || !summoner.tagLine) return;
@@ -3540,8 +3596,11 @@ async function identifyPlayerToBackend() {
     if (customSessionId !== contaAtual.customSessionId) {
       mudarConta({ situacao: "confirmando", summonerName: fullName, customSessionId });
     }
-    await GrpcManager.confirmIdentity(fullName, customSessionId);
+    entrada = entradaNoLol(customSessionId);
+    await GrpcManager.confirmIdentity(fullName, customSessionId, { entrouNoLol: entrada !== entradaPedida });
+    entradaPedida = entrada;
   } catch (error) {
+    if (error?.code === 7) entradaPedida = entrada; // o servidor respondeu: a marca foi usada
     if (customSessionId) anotarConfirmacao(fullName, customSessionId, error);
     if (error?.code !== 7) safeLog("⚠️ [Electron] Identificação falhou, nova tentativa em instantes:", error?.message);
     return;
@@ -3679,32 +3738,6 @@ function stopWebSocketHeartbeat() {
 ipcMain.handle("lol-elo", () =>
   eloDaConta && { summonerName: eloDaConta.summonerName, pendente: eloDaConta.pendente, solo: eloDaConta.solo }
 );
-
-// IPC handler so preload/renderer can send a richer identify payload (Fase 7: gRPC)
-ipcMain.handle("lcu:identify", async (_evt, payload) => {
-  try {
-    lastRendererIdentify = payload;
-    if (GrpcManager.isConnected && payload?.playerData?.displayName) {
-      const summonerName = await resolveValidatedSummonerName(
-        payload?.playerData?.displayName
-      );
-      const token = buildCustomSessionId(summonerName);
-      if (!token) {
-        return { success: false, error: "customSessionId required" };
-      }
-      await GrpcManager.confirmIdentity(summonerName, token).catch((error) => {
-        anotarConfirmacao(summonerName, token, error);
-        throw error;
-      });
-      ensureGatewayStream(summonerName, token);
-      anotarConfirmacao(summonerName, token);
-    }
-    return { success: true };
-  } catch (err) {
-    safeLog("ipc lcu:identify error", String(err));
-    return { success: false, error: String(err) };
-  }
-});
 
 // ✅ NOVO: Handlers para sistema de storage por usuário
 ipcMain.handle("storage:savePlayerData", async (_evt, summonerName, data) => {

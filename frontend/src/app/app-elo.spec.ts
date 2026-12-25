@@ -82,7 +82,8 @@ describe('Elo parado (E212, E229, E233)', () => {
     cadastro(1700, 1400);
     expect(app.currentPlayer.currentMMR).toBe(1700);
     expect(app.currentPlayer.eloPendente).toBeTrue();
-    expect(texto()).toContain('Elo não lido do LoL. Usando o valor salvo.');
+    // E296: uma frase só para todos, com o elo em uso
+    expect(texto()).toContain('Elo não lido do LoL. Usando 1400 por enquanto.');
     expect(avisos.calls.allArgs().map((a) => a[1])).not.toContain('League of Legends fechado');
   });
 

@@ -17,6 +17,10 @@ from app.domain.enums.player_state import PlayerState
 from app.domain.repositories.player_repository import PlayerRepository
 
 
+# o nome como se compara: cadastro antigo pode estar decomposto (E297, E302)
+_NAME = func.lower(func.normalize(Player.summoner_name))
+
+
 class SQLAlchemyPlayerRepository(PlayerRepository):
     """Implementação do repositório de jogadores com SQLAlchemy."""
     
@@ -79,7 +83,7 @@ class SQLAlchemyPlayerRepository(PlayerRepository):
         """Busca jogador pelo nome de invocador."""
         result = await self._session.execute(
             select(Player).where(
-                func.lower(Player.summoner_name) == func.lower(clean_name(summoner_name)),
+                _NAME == func.lower(clean_name(summoner_name)),
                 Player.deleted_at.is_(None),
             )
         )
@@ -101,7 +105,7 @@ class SQLAlchemyPlayerRepository(PlayerRepository):
             select(Player)
             .join(
                 DiscordLolLink,
-                func.lower(Player.summoner_name) == func.lower(DiscordLolLink.summoner_name),
+                _NAME == func.lower(func.normalize(DiscordLolLink.summoner_name)),
             )
             .where(
                 DiscordLolLink.discord_id == discord_id,
@@ -139,7 +143,7 @@ class SQLAlchemyPlayerRepository(PlayerRepository):
         result = await self._session.execute(
             select(Player)
             .where(
-                func.lower(Player.summoner_name).contains(func.lower(search_term)),
+                _NAME.contains(func.lower(search_term)),
                 Player.deleted_at.is_(None),
             )
             .order_by(Player.summoner_name)
@@ -182,7 +186,7 @@ class SQLAlchemyPlayerRepository(PlayerRepository):
             select(func.count())
             .select_from(Player)
             .where(
-                func.lower(Player.summoner_name) == func.lower(clean_name(summoner_name)),
+                _NAME == func.lower(clean_name(summoner_name)),
                 Player.deleted_at.is_(None),
             )
         )
@@ -197,7 +201,7 @@ class SQLAlchemyPlayerRepository(PlayerRepository):
         """Atualiza estado do jogador."""
         await self._session.execute(
             update(Player)
-            .where(func.lower(Player.summoner_name) == func.lower(clean_name(summoner_name)))
+            .where(_NAME == func.lower(clean_name(summoner_name)))
             .values(state=new_state)
         )
         return await self.get_by_summoner_name(summoner_name)
@@ -215,7 +219,7 @@ class SQLAlchemyPlayerRepository(PlayerRepository):
         result = cast(CursorResult[Any], await self._session.execute(
             update(Player)
             .where(
-                func.lower(Player.summoner_name).in_(
+                _NAME.in_(
                     [func.lower(clean_name(name)) for name in summoner_names]
                 )
             )

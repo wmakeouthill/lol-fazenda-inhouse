@@ -55,7 +55,7 @@ function carregar({ lcu, grpc = {} } = {}) {
     [
       "var gatewayEventChain = Promise.resolve(); var streamStartTimer = null;",
       "var lastIdentifiedSession = null, lastIdentificationTimestamp = 0, IDENTIFICATION_COOLDOWN = 30000;",
-      "var eloDaConta = null, lendoElo = false, currentBackendBaseUrl = 'http://falso';",
+      "var eloDaConta = null, lendoElo = false, entradaPedida = null, currentBackendBaseUrl = 'http://falso';",
       bloco("const SEM_CONTA", "\n});"),
       "var contaAtual = SEM_CONTA;",
       funcoes,
@@ -216,13 +216,20 @@ test("E83: conta aberta em outro PC avisa uma vez e espera antes de insistir", a
   assert.deepStrictEqual(contasNaTela(app), [["recusada", "Eu#BR1"]]);
 });
 
+class Metadados extends Map {
+  add(chave, valor) {
+    this.set(chave, valor);
+  }
+}
+
 function carregarCanal(timers = []) {
   const modulo = { exports: {} };
   vm.runInNewContext(lerFonte("src/grpc/grpc_manager.js"), {
     module: modulo,
     __dirname: path.join(__dirname, "..", "src", "grpc"),
     console: { log() {}, warn() {}, error() {} },
-    require: (nome) => (nome === "path" ? path : { connectivityState: { READY: "pronto" } }),
+    require: (nome) =>
+      nome === "path" ? path : { connectivityState: { READY: "pronto" }, Metadata: Metadados },
     setTimeout: (fn, ms) => timers.push({ fn, ms }),
     clearTimeout() {},
     setInterval: (fn) => timers.push({ fn, intervalo: true }),
@@ -277,7 +284,9 @@ test("E83: canal recusado por outra instalação não insiste a cada segundo e m
   });
   await manager.restoreStream();
   assert.deepStrictEqual(avisos, [["Eu#BR1", 7]]);
-  assert.strictEqual(timers.at(-1).ms, 30000);
+  // E292: nem volta a tentar; quem pede de novo é o ciclo que confere o LoL, a cada 30 s
+  assert.deepStrictEqual(timers, []);
+  assert.strictEqual(manager.streamState, null);
 });
 
 test("E75: a segunda abertura do app foca a primeira e sai", () => {
@@ -601,4 +610,225 @@ test("E279: cada aviso que o servidor manda aos apps chega a quem a tela escuta"
   }
 
   assert.deepStrictEqual(perdidos, []);
+});
+
+// main.js com o grpc_manager.js de verdade; de mentira só o servidor, o LoL e o relógio (E292, E293)
+function comCanal() {
+  const app = comLol();
+  const relogio = comRelogio(app);
+  app.lol.senha = "s1"; // o LoL troca a senha do lockfile cada vez que abre
+  app.contexto.readLockfileInfo = () => ({ password: app.lol.senha });
+  app.contexto.fetch = () => new Promise(() => {}); // o cadastro por HTTP não interessa aqui
+  app.contexto.lerElo = async () => {}; // a leitura do elo tem o seu teste (elo.test.js)
+  const servidor = { recusa: false, caiu: false, canal: null };
+  const timers = [];
+  const pedidos = [];
+  const erro = (code) => Object.assign(new Error(`${code} recusado`), { code });
+  const manager = carregarCanal(timers);
+  Object.assign(manager, {
+    isConnected: true,
+    client: {
+      ConfirmIdentity: (pedido, metadados, responder) => {
+        pedidos.push({ nome: pedido.summoner_name, marcado: metadados.get("x-lol-login") === "1" });
+        if (servidor.caiu) return responder(erro(14));
+        responder(servidor.recusa ? erro(7) : null, { success: true });
+      },
+      OpenEventStream: () => {
+        const ouvintes = {};
+        servidor.canal = { on: (evento, fn) => (ouvintes[evento] = fn), cancel() {}, ouvintes };
+        return servidor.canal;
+      },
+    },
+    onIdentity: (...partes) => app.contexto.anotarConfirmacao(...partes),
+  });
+  app.contexto.GrpcManager = manager;
+  // 40 s por vez: passa de todas as esperas de insistência
+  const tempo = async () => {
+    relogio.agora += 40000;
+    timers.splice(0).forEach((timer) => !timer.intervalo && timer.fn());
+    await app.passo();
+  };
+  const tomar = () => {
+    servidor.recusa = true;
+    servidor.canal.ouvintes.error(erro(7)); // o outro PC entrou: o servidor encerra este canal
+  };
+  return { ...app, servidor, manager, pedidos, tempo, tomar, marcas: () => pedidos.map((p) => p.marcado) };
+}
+
+test("E292: quem perdeu a conta não pede mais nada com o LoL fechado, nem depois de o servidor voltar", async () => {
+  const app = comCanal();
+  app.lol.conta = "Ana";
+  await app.ligar();
+  app.tomar();
+  app.lol.conta = null;
+  const antes = app.pedidos.length;
+
+  app.servidor.recusa = false; // o servidor reiniciou e esqueceu quem perdeu
+  await app.manager.restoreStream("heartbeat-restored"); // o que o sinal de vida chama na volta
+  for (let i = 0; i < 5; i++) await app.tempo();
+
+  assert.strictEqual(app.pedidos.length, antes);
+  assert.strictEqual(app.manager.streamState, null);
+  assert.strictEqual(app.manager.stream, null);
+});
+
+test("E292: recusada ao religar o canal, para do mesmo jeito", async () => {
+  const app = comCanal();
+  app.lol.conta = "Ana";
+  await app.ligar();
+  app.servidor.recusa = true;
+  app.manager.stream = null;
+  await app.manager.restoreStream("heartbeat-restored");
+  assert.strictEqual(app.manager.streamState, null);
+});
+
+test("E293: só o primeiro pedido depois de o LoL entrar na conta leva a marca", async () => {
+  const app = comCanal();
+  app.lol.conta = "Ana";
+  await app.ligar();
+  assert.deepStrictEqual(app.marcas(), [true, false], "o canal aberto logo depois não marca");
+
+  app.manager.stream = null;
+  await app.manager.restoreStream("stream-ended");
+  app.tomar();
+  await app.tempo(); // insistência: o LoL deste PC segue respondendo pela conta
+  app.lol.conta = null; // LoL lento num pedido só: mesma entrada
+  await app.tempo();
+  app.lol.conta = "Ana";
+  await app.tempo();
+  assert.ok(app.pedidos.length > 3);
+  assert.deepStrictEqual(app.marcas().slice(1).filter(Boolean), []);
+
+  const antes = app.pedidos.length;
+  app.lol.senha = "s2"; // o LoL foi reaberto e entrou de novo na conta
+  app.servidor.recusa = false;
+  await app.passo(); // sem esperar os 30 s da recusa
+  assert.deepStrictEqual(app.marcas().slice(antes), [true, false]);
+  assert.strictEqual(app.contexto.contextoDaSessao().situacao, "aceita");
+});
+
+test("E293: LoL reaberto na conta já aceita pede de novo com a marca", async () => {
+  const app = comCanal();
+  app.lol.conta = "Ana";
+  await app.ligar();
+  app.lol.conta = null;
+  await app.passo();
+  app.lol.senha = "s2";
+  app.lol.conta = "Ana";
+  await app.passo();
+  await app.passo();
+  assert.deepStrictEqual(app.marcas(), [true, false, true]);
+});
+
+test("E293: trocar de conta e voltar marca de novo", async () => {
+  const app = comCanal();
+  for (const conta of ["Ana", "Bia", "Ana"]) {
+    app.lol.conta = conta;
+    await app.passo();
+    if (!app.pedidos.length) await app.ligar();
+    await app.passo();
+  }
+  assert.deepStrictEqual(app.pedidos.filter((p) => p.marcado).map((p) => p.nome), ["Ana#BR1", "Bia#BR1", "Ana#BR1"]);
+});
+
+test("E293: pedido marcado que não chegou ao servidor vai marcado de novo", async () => {
+  const app = comCanal();
+  app.servidor.caiu = true;
+  app.lol.conta = "Ana";
+  await app.ligar();
+  app.servidor.caiu = false;
+  await app.passo();
+  assert.deepStrictEqual(app.marcas(), [true, true, false]);
+});
+
+test("E298: não há entrada que aceite a conta sem cadastrar", () => {
+  assert.doesNotMatch(main, /lcu:identify/);
+  assert.doesNotMatch(lerFonte("preload.js"), /lcu:identify|identifyPlayer/);
+});
+
+// E301: aviso guardado só volta à tela se o servidor confirmar a partida para a conta de agora
+function comAviso(respostas) {
+  const app = carregar();
+  const { contexto } = app;
+  const pedidos = [];
+  contexto.fetch = async (url, opcoes) => {
+    pedidos.push({ url, sessao: opcoes.headers["X-Custom-Session-Id"] });
+    const resposta = respostas.shift();
+    if (resposta instanceof Error) throw resposta;
+    return { ok: true, json: async () => resposta };
+  };
+  contexto.process = { env: {} };
+  contexto.mudarConta({ situacao: "aceita", summonerName: "Eu#BR1", customSessionId: "sessao-eu" });
+  contexto.rememberPendingCriticalRendererEvent("match-found", { matchId: 9 });
+  app.tela.length = 0;
+  const avisos = () => app.tela.filter((t) => t.canal === "match-found").length;
+  return { ...app, pedidos, avisos };
+}
+
+test("E301: partida que o servidor não confirma não reaparece, nem depois", async () => {
+  const { contexto, avisos, pedidos } = comAviso([null, { id: 9, status: "accepting" }]);
+
+  assert.strictEqual(await contexto.replayPendingCriticalRendererEvents(), 0);
+  assert.strictEqual(await contexto.replayPendingCriticalRendererEvents(), 0);
+
+  assert.strictEqual(avisos(), 0);
+  assert.strictEqual(pedidos.length, 1, "o aviso morto foi apagado");
+  assert.match(pedidos[0].url, /my-active-match\?summonerName=Eu%23BR1/);
+  assert.strictEqual(pedidos[0].sessao, "sessao-eu");
+});
+
+test("E301: partida confirmada volta; sem resposta do servidor, espera", async () => {
+  const { contexto, avisos } = comAviso([new Error("sem rede"), { matchId: 9, status: "accepting" }]);
+
+  assert.strictEqual(await contexto.replayPendingCriticalRendererEvents(), 0);
+  assert.strictEqual(avisos(), 0);
+  assert.strictEqual(await contexto.replayPendingCriticalRendererEvents(), 1);
+  assert.strictEqual(avisos(), 1);
+});
+
+test("E301: outra partida, ou a mesma em outra etapa, não traz o aviso velho", async () => {
+  for (const ativa of [{ id: 10, status: "accepting" }, { id: 9, status: "in_progress" }]) {
+    const { contexto, avisos } = comAviso([ativa]);
+    assert.strictEqual(await contexto.replayPendingCriticalRendererEvents(), 0);
+    assert.strictEqual(avisos(), 0);
+  }
+});
+
+// a rede cai, a partida acaba sem o app saber, a rede volta: o servidor não tem mais partida ativa
+for (const caso of ["cancelada", "terminada com vencedor"]) {
+  test(`E301: partida em andamento ${caso} sem rede não reaparece na volta, ao recarregar nem ao trocar de conta`, async () => {
+    const { contexto, tela } = comAviso([new Error("sem rede"), null, null, null]);
+    contexto.rememberPendingCriticalRendererEvent("game-started", { matchId: 9 });
+    const conta = (summonerName, customSessionId) =>
+      contexto.mudarConta({ situacao: "aceita", summonerName, customSessionId });
+
+    assert.strictEqual(await contexto.replayPendingCriticalRendererEvents(), 0, "sem rede");
+    assert.strictEqual(await contexto.replayPendingCriticalRendererEvents(), 0, "a rede voltou");
+    assert.strictEqual(await contexto.replayPendingCriticalRendererEvents(), 0, "recarregou");
+    conta("Outra#BR1", "sessao-outra");
+    assert.strictEqual(await contexto.replayPendingCriticalRendererEvents(), 0, "outra conta");
+    conta("Eu#BR1", "sessao-eu");
+    assert.strictEqual(await contexto.replayPendingCriticalRendererEvents(), 0, "voltou à conta");
+
+    assert.deepStrictEqual(tela.filter((t) => /^(match-found|draft-started|game-started)$/.test(t.canal)), []);
+  });
+}
+
+test("E301: trocar de conta apaga o que estava guardado", async () => {
+  const { contexto, avisos, pedidos } = comAviso([{ id: 9, status: "accepting" }]);
+
+  contexto.mudarConta({ situacao: "aceita", summonerName: "Outra#BR1", customSessionId: "sessao-outra" });
+  assert.strictEqual(await contexto.replayPendingCriticalRendererEvents(), 0);
+
+  assert.strictEqual(avisos(), 0);
+  assert.strictEqual(pedidos.length, 0);
+});
+
+test("E302: o espectador com acento decomposto é reconhecido", async () => {
+  const { contexto } = carregar();
+  const nome = "João#BR1";
+  assert.strictEqual(
+    await contexto.isSpectatorEventForThisPlayer({ spectator: nome.normalize("NFD") }, nome),
+    true
+  );
 });

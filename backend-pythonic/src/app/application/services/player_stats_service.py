@@ -21,6 +21,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.domain.names import normalize_identity
 from app.domain.entities.match import Match
 from app.domain.entities.player import Player
 from app.domain.enums.match_status import MatchStatus
@@ -63,18 +64,18 @@ class PlayerStatsService:
         )
         all_matches: list[Match] = list(matches_result.scalars().all())
 
-        # 3. Construir índice: summoner_name.lower() -> list[Match] (já em ordem)
+        # 3. Construir índice: normalize_identity(summoner_name) -> list[Match] (já em ordem)
         index: dict[str, list[Match]] = {}
         for match in all_matches:
             for summoner in match.all_players:
-                key = summoner.lower()
+                key = normalize_identity(summoner)
                 index.setdefault(key, []).append(match)
 
         # 4. Calcular e aplicar stats para cada jogador
         updated = 0
         for player in players:
             try:
-                player_matches = index.get(player.summoner_name.lower(), [])
+                player_matches = index.get(normalize_identity(player.summoner_name), [])
                 if player_matches:
                     acc = self._accumulate(player.summoner_name, player_matches)
                     self._apply_stats(player, acc)
@@ -104,7 +105,7 @@ class PlayerStatsService:
         e, como fallback, os players do pick_ban_data.
         """
         normalized_names = {
-            str(name).strip().lower() for name in summoner_names if str(name).strip()
+            normalize_identity(str(name)) for name in summoner_names if str(name).strip()
         }
         if not normalized_names:
             return {}
@@ -122,7 +123,7 @@ class PlayerStatsService:
         stats_by_player: dict[str, _ResourceAccumulator] = {}
         for match in all_matches:
             for participant in _iter_stat_participants(match):
-                summoner_name = str(participant.get("summonerName", "")).strip().lower()
+                summoner_name = normalize_identity(str(participant.get("summonerName", "")))
                 if not summoner_name or summoner_name not in normalized_names:
                     continue
 
@@ -156,11 +157,11 @@ class PlayerStatsService:
         Calcula LP acumulado, W/L, streak atual, KDA e top 5 campeões.
         """
         acc = _StatsAccumulator()
-        lower = summoner.lower()
+        lower = normalize_identity(summoner)
 
         for match in matches:
-            team1 = [p.lower() for p in (match.team1_players or [])]
-            team2 = [p.lower() for p in (match.team2_players or [])]
+            team1 = [normalize_identity(p) for p in (match.team1_players or [])]
+            team2 = [normalize_identity(p) for p in (match.team2_players or [])]
 
             if lower in team1:
                 player_team = 1
@@ -188,7 +189,7 @@ class PlayerStatsService:
 
             # KDA e campeão de participants_data
             for participant in match.participants_data or []:
-                p_name = str(participant.get("summonerName", "")).lower()
+                p_name = normalize_identity(str(participant.get("summonerName", "")))
                 if p_name != lower:
                     continue
 

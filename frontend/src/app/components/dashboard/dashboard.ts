@@ -320,8 +320,9 @@ export class DashboardComponent implements OnInit, OnDestroy, OnChanges {
       `derrota${streak > 1 ? 's' : ''} seguida${streak > 1 ? 's' : ''}`;
   }
 
-  getHighestMMR(): number {
-    return this.player?.currentMMR ? this.player.currentMMR + 50 : 1200; // Mock highest MMR
+  /** O recorde salvo no cadastro; sem ele não há quadro (E308). */
+  getHighestMMR(): number | null {
+    return this.player?.customPeakMmr || null;
   }  // Método para buscar dados reais de partidas
   loadRecentMatches(): void {
     // ✅ CORREÇÃO CRÍTICA: Verificar se já está carregando ou já tem dados

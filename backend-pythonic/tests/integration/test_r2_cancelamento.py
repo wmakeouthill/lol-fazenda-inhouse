@@ -543,6 +543,19 @@ async def _avisar_aceite(partida: int) -> None:
     await _discord_em_dia()
 
 
+async def test_e294_o_aviso_de_2_horas_nao_mexe_nos_canais(api: Api, guilda: _Guilda) -> None:
+    from app.infrastructure.cache.concurrency import event_bus
+
+    partida = await api.ate_o_draft(nomes())
+    await _discord_em_dia()
+    assert len(guilda.voice_channels) == 2
+
+    await event_bus.publish("game.timeout", {"match_id": partida})
+    await _discord_em_dia()
+
+    assert len(guilda.voice_channels) == 2, "a partida segue aberta: ninguém sai da sala"
+
+
 async def test_e168_aceite_repetido_nao_cria_outro_par_de_canais(api: Api, guilda: _Guilda) -> None:
     partida = await api.ate_o_draft(nomes())
     await _discord_em_dia()

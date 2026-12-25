@@ -624,6 +624,10 @@ $dark-panel: #1a1a2e;
     text-shadow: 1px 1px 0 rgba(0, 0, 0, 0.8);
   }
 
+  .player-tag {
+    white-space: nowrap; // "#BR1" não se parte em duas linhas (E306)
+  }
+
   .you-indicator {
     font-family: $pixel-font;
     font-size: $player-card-font-size;

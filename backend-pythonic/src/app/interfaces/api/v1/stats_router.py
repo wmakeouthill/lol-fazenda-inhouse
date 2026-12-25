@@ -12,6 +12,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, Query
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.domain.names import normalize_identity
 from app.interfaces.api.v1.dependencies.admin import require_admin
 from app.application.services.match_history_service import MatchHistoryService
 from app.application.services.player_stats_service import PlayerStatsService
@@ -66,7 +67,7 @@ async def get_participants_leaderboard(
     data = []
     for player in players:
         game_name, tag_line = split_riot_id(player.summoner_name)
-        resource_entry = resource_stats.get(player.summoner_name.lower(), {})
+        resource_entry = resource_stats.get(normalize_identity(player.summoner_name), {})
 
         # favoriteChampionGames: pega do player_stats_draft (top 5 customs)
         fav_games: int | None = None

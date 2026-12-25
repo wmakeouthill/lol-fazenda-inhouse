@@ -60,6 +60,7 @@ class GrpcEventEmitter:
         self._session_metadata: Dict[str, dict] = {}
         self._pending_critical_events: Dict[str, Dict[str, dict]] = {}
         self._evicted: Dict[str, Set[str]] = {}  # jogador -> PCs que perderam a conta (E284)
+        self._owner: Dict[str, str] = {}  # jogador -> último PC que abriu a conta (E303)
         self._lock = asyncio.Lock()
         self._subscribed_events = False
 
@@ -143,6 +144,11 @@ class GrpcEventEmitter:
         summoner_key = self._normalize_summoner_key(summoner_name)
         async with self._lock:
             evicted = self._evicted.setdefault(summoner_key, set())
+            # o dono anterior é lembrado mesmo sem canal aberto agora (rede caída)
+            previous = self._owner.get(summoner_key)
+            if previous:
+                evicted.add(previous)
+            self._owner[summoner_key] = installation
             evicted.discard(installation)
             for session_id in self._summoner_sessions.get(summoner_key, set()):
                 theirs = installation_of(session_id)
@@ -150,6 +156,11 @@ class GrpcEventEmitter:
                     evicted.add(theirs)
                     for queue in self._listeners.get(session_id, ()):
                         queue.put_nowait(ACCOUNT_TAKEN)
+
+    def lift_eviction(self, summoner_name: str, custom_session_id: str) -> None:
+        """O LoL acabou de entrar na conta neste PC: ele deixa de ser o abandonado (E293)."""
+        summoner_key = self._normalize_summoner_key(summoner_name)
+        self._evicted.get(summoner_key, set()).discard(installation_of(custom_session_id))
 
     def held_elsewhere(self, summoner_name: str, custom_session_id: str) -> bool:
         """Este PC perdeu a conta e quem a tomou segue conectado: não toma de volta."""

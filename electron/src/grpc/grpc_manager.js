@@ -252,13 +252,16 @@ class GrpcManager {
     });
   }
 
-  confirmIdentity(summonerName, token) {
+  // `entrouNoLol`: este é o primeiro pedido depois de o LoL entrar na conta (E293)
+  confirmIdentity(summonerName, token, { entrouNoLol = false } = {}) {
     return new Promise((resolve, reject) => {
       if (!this.client) return reject(new Error("Sem conexão com o servidor. Tente de novo."));
       if (!token) return reject(new Error("customSessionId required"));
 
       const request = { summoner_name: summonerName, token: token };
-      this.client.ConfirmIdentity(request, this.buildSessionMetadata(token, true), (error, response) => {
+      const metadata = this.buildSessionMetadata(token, true);
+      if (entrouNoLol) metadata.add('x-lol-login', '1');
+      this.client.ConfirmIdentity(request, metadata, (error, response) => {
         if (error) return reject(error);
         resolve(response);
       });
@@ -300,10 +303,13 @@ class GrpcManager {
       console.error('[GrpcManager] Stream error:', e);
       if (this.stream === activeStream) {
         this.stream = null;
-        // 7: o servidor encerrou o canal porque a conta abriu em outro PC (E284); insiste devagar
-        const tomada = e.code === 7;
-        if (tomada) this.onIdentity?.(summonerName, customSessionId, e);
-        this.scheduleStreamReconnect('stream-error', tomada ? 30000 : undefined);
+        // 7: a conta abriu em outro PC. Quem volta a pedir é o ciclo que confere o LoL (E292)
+        if (e.code === 7) {
+          this.onIdentity?.(summonerName, customSessionId, e);
+          this.stopStream();
+        } else {
+          this.scheduleStreamReconnect('stream-error');
+        }
       }
       if (onError) onError(e);
     });
@@ -318,16 +324,16 @@ class GrpcManager {
     }
   }
 
-  scheduleStreamReconnect(reason, delayMs = this.streamReconnectDelayMs) {
+  scheduleStreamReconnect(reason) {
     if (!this.streamState || this.streamReconnectTimer || this.stream) {
       return;
     }
 
-    console.log(`[GrpcManager] Scheduling stream reconnect (${reason}) in ${delayMs}ms`);
+    console.log(`[GrpcManager] Scheduling stream reconnect (${reason}) in ${this.streamReconnectDelayMs}ms`);
     this.streamReconnectTimer = setTimeout(() => {
       this.streamReconnectTimer = null;
       void this.restoreStream(reason);
-    }, delayMs);
+    }, this.streamReconnectDelayMs);
   }
 
   async restoreStream(reason = 'restore') {
@@ -371,8 +377,9 @@ class GrpcManager {
     this.onIdentity?.(summonerName, customSessionId, failure);
     if (failure) {
       this.isRestoringStream = false;
-      // conta aberta em outro PC: insiste devagar
-      this.scheduleStreamReconnect(`${origin}/confirm-identity-failed`, failure.code === 7 ? 30000 : undefined);
+      // conta aberta em outro PC: o canal para (E292)
+      if (failure.code === 7) this.stopStream();
+      else this.scheduleStreamReconnect(`${origin}/confirm-identity-failed`);
       return;
     }
 

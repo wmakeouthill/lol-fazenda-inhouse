@@ -1056,6 +1056,110 @@ async def test_e279_cancelar_tira_os_10_em_cada_etapa(novos, etapa: str, aviso: 
     ), f"{aviso} chegou a {sum(bool(c.recebidos(aviso, match_id)) for c in clientes)} de 10"
 
 
+async def test_e293_vale_o_pc_em_que_o_lol_acabou_de_entrar(novos, servidor: Servidor) -> None:
+    nome = _nomes(1)[0]
+    recusado = grpc.StatusCode.PERMISSION_DENIED
+    (pc1,) = await novos(nome)
+    assert await pc1.confirmar_identidade(entrou_no_lol=True) is True
+    pc2 = Cliente(nome, servidor.porta, servidor.porta_grpc, "install_outro_pc")
+    try:
+        await pc2.conectar()
+        assert await pc2.confirmar_identidade(entrou_no_lol=True) is True
+        assert await esperar(lambda: pc1.canal_encerrado == recusado, 8), pc1.canal_encerrado
+
+        # voltou ao PC 1 com o app do PC 2 ainda aberto
+        assert await pc1.confirmar_identidade(entrou_no_lol=True) is True
+        pc1.canal_encerrado = None
+        await pc1.conectar()
+        assert await esperar(lambda: pc2.canal_encerrado == recusado, 8), pc2.canal_encerrado
+
+        # LoL respondendo nos dois: a insistência, sem marca, não toma de volta
+        assert await pc2.confirmar_identidade() == recusado
+        assert await pc1.confirmar_identidade() is True
+        assert await pc2.confirmar_identidade() == recusado
+        assert pc1.canal_encerrado is None
+    finally:
+        await pc2.fechar()
+
+
+@pytest.mark.parametrize("app_novo", [True, False])
+async def test_e303_o_pc_que_volta_da_rede_nao_toma_a_conta_aberta_depois(
+    novos, servidor: Servidor, app_novo: bool
+) -> None:
+    nome = _nomes(1)[0]
+    recusado = grpc.StatusCode.PERMISSION_DENIED
+    (pc1,) = await novos(nome)
+    assert await pc1.confirmar_identidade(entrou_no_lol=app_novo) is True
+
+    async def caiu_a_rede() -> None:
+        quedas = lambda: servidor.log.read_text("utf-8", "replace").count(
+            f"Listener unregistered for {nome}"
+        )
+        antes = quedas()
+        await pc1.fechar()
+        assert await esperar(lambda: quedas() > antes, 10), servidor.final_do_log()
+
+    # queda curta sem ninguém abrir a conta: volta como antes
+    await caiu_a_rede()
+    await pc1.conectar()
+    assert await pc1.confirmar_identidade() is True
+
+    await caiu_a_rede()
+    pc2 = Cliente(nome, servidor.porta, servidor.porta_grpc, "install_outro_pc")
+    try:
+        await pc2.conectar()
+        assert await pc2.confirmar_identidade(entrou_no_lol=app_novo) is True
+
+        # o PC 1 volta: o canal e a insistência, sem marca, são recusados
+        with pytest.raises(AssertionError):
+            await pc1.conectar()
+        assert pc1.canal_encerrado == recusado
+        assert await pc1.confirmar_identidade() == recusado
+        assert pc2.canal_encerrado is None
+    finally:
+        await pc2.fechar()
+
+
+async def test_e293_a_marca_nao_toma_a_vaga_de_quem_esta_na_fila(
+    novos, servidor: Servidor
+) -> None:
+    nome = _nomes(1)[0]
+    recusado = grpc.StatusCode.PERMISSION_DENIED
+    (pc1,) = await novos(nome)
+    assert await pc1.confirmar_identidade(entrou_no_lol=True) is True
+    pc2 = Cliente(nome, servidor.porta, servidor.porta_grpc, "install_outro_pc")
+    try:
+        await pc2.conectar()
+        assert await pc2.confirmar_identidade(entrou_no_lol=True) is True
+        await pc2.entrar_na_fila()
+
+        assert await pc1.confirmar_identidade(entrou_no_lol=True) == recusado
+        assert pc2.canal_encerrado is None
+
+        # saiu da fila: o LoL tinha entrado no PC 1, a insistência dele já vale
+        saida = await pc2.post("queue/leave", {})
+        assert saida.status_code == 200, saida.text
+        assert await pc1.confirmar_identidade() is True
+    finally:
+        await pc2.fechar()
+
+
+async def test_e293_a_marca_nao_toma_a_vaga_de_quem_esta_em_partida(
+    novos, servidor: Servidor
+) -> None:
+    clientes = await novos(*_nomes(10))
+    await asyncio.gather(*[c.confirmar_identidade(entrou_no_lol=True) for c in clientes])
+    await ate_o_draft(clientes)
+    pc2 = Cliente(clientes[0].nome, servidor.porta, servidor.porta_grpc, "install_outro_pc")
+    try:
+        await pc2.conectar()
+        resposta = await pc2.confirmar_identidade(entrou_no_lol=True)
+        assert resposta == grpc.StatusCode.PERMISSION_DENIED
+        assert clientes[0].canal_encerrado is None
+    finally:
+        await pc2.fechar()
+
+
 async def test_e284_quem_perde_a_conta_para_outro_pc_fica_sabendo(novos, servidor: Servidor) -> None:
     nome = _nomes(1)[0]
     (pc1,) = await novos(nome)

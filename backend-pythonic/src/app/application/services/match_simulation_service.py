@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from typing import Any, Optional
 import time
 
+from app.domain.names import normalize_identity
 from app.application.services.active_match_payload_builder import (
     build_game_started_event_payload,
 )
@@ -216,7 +217,7 @@ class MatchSimulationService:
                 if changed:
                     player = await self._player_repository.update(player)
 
-            players_by_name[summoner_name.lower()] = player
+            players_by_name[normalize_identity(summoner_name)] = player
 
         return players_by_name
 
@@ -341,7 +342,7 @@ class MatchSimulationService:
         built: list[dict[str, Any]] = []
         for team_offset, participant in enumerate(team_participants):
             summoner_name = str(participant["summonerName"])
-            player = players_by_name[summoner_name.lower()]
+            player = players_by_name[normalize_identity(summoner_name)]
             lane = LANES[team_offset] if team_offset < len(LANES) else "fill"
             participant_data = {
                 "summonerName": summoner_name,
@@ -481,7 +482,7 @@ class MatchSimulationService:
         team_players: list[dict[str, Any]] = []
         for team_offset, participant in enumerate(team_participants):
             summoner_name = str(participant["summonerName"])
-            player = players_by_name[summoner_name.lower()]
+            player = players_by_name[normalize_identity(summoner_name)]
             lane = LANES[team_offset] if team_offset < len(LANES) else "fill"
             game_name, tag_line = self._split_summoner_name(summoner_name)
             champion_id = self._coerce_int(participant.get("championId"))
@@ -650,9 +651,9 @@ class MatchSimulationService:
         players_by_name: dict[str, Player],
     ) -> int:
         mmr_values = [
-            int((players_by_name[name.lower()].custom_mmr or DEFAULT_SIMULATION_MMR))
+            int((players_by_name[normalize_identity(name)].custom_mmr or DEFAULT_SIMULATION_MMR))
             for name in player_names
-            if name.lower() in players_by_name
+            if normalize_identity(name) in players_by_name
         ]
         if not mmr_values:
             return DEFAULT_SIMULATION_MMR
@@ -704,7 +705,7 @@ class MatchSimulationService:
             or lcu_match_data.get("region")
             or "br1"
         )
-        return str(region).strip().lower() or "br1"
+        return normalize_identity(str(region)) or "br1"
 
     @staticmethod
     def _build_summoner_name(
@@ -747,7 +748,7 @@ class MatchSimulationService:
 
     @staticmethod
     def _normalize_identity(value: Any) -> str:
-        return str(value or "").strip().lower().replace(" ", "")
+        return normalize_identity(value).replace(" ", "")
 
     @staticmethod
     def _normalize_team_id(value: Any) -> int:

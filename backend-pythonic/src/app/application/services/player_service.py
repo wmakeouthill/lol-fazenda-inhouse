@@ -117,6 +117,7 @@ class PlayerService:
 
         if data.current_mmr is not None:
             player.current_mmr = data.current_mmr
+            player.recalculate_custom_mmr()
 
         if data.favorite_champion is not None:
             player.favorite_champion = data.favorite_champion
@@ -186,7 +187,7 @@ class PlayerService:
             state=PlayerState.IDLE.value,
         )
         new_player.current_mmr = current_mmr or 1200  # provisório até o primeiro elo lido
-        new_player.custom_mmr = new_player.current_mmr
+        new_player.recalculate_custom_mmr()  # o recorde nasce igual ao MMR (E295, E308)
         saved = await self._player_repo.add(new_player)
         return self._to_response(saved)
 

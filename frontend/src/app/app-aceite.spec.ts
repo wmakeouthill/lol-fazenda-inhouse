@@ -226,6 +226,7 @@ describe('Aceite, cancelamento e contadores', () => {
     app.handleMatchFound({ data: partida() });
     spyOn(TestBed.inject(ApiService), 'getCurrentCustomSessionId').and.returnValue('s');
     spyOn(TestBed.inject(ApiService), 'getMyActiveMatch').and.returnValue(of(null as any));
+    spyOn(TestBed.inject(ApiService), 'getMatch').and.returnValue(of({ status: 'cancelled' }));
 
     await app.reconcileActiveMatch();
     expect(aviso).not.toHaveBeenCalled();

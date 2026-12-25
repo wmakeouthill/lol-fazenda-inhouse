@@ -13,6 +13,7 @@ declare global {
       isElectron: () => boolean;
       gatewayAckCriticalEvent: (ackData: any) => Promise<any>;
       replayPendingCriticalEvents: () => Promise<{ success: boolean; replayed: number }>;
+      forgetCriticalEvent?: (matchId: number) => Promise<boolean>;
       requestDraftState: (draftData: { matchId: number; reason?: string }) => Promise<any>;
 
       // === EVENT LISTENERS ===
@@ -70,7 +71,6 @@ declare global {
       };
 
       // === PLAYER IDENTIFICATION ===
-      identifyPlayer: (payload: any) => Promise<{ success: boolean; error?: string }>;
 
       // === STORAGE API ===
       storage: {

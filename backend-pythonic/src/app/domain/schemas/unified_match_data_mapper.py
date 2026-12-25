@@ -15,6 +15,7 @@ import json
 import time
 from typing import Any, Optional
 
+from app.domain.names import normalize_identity
 from app.domain.entities.match import Match
 from app.domain.entities.player import Player
 from app.domain.schemas.unified_match_data import (
@@ -148,7 +149,7 @@ class UnifiedMatchDataMapper:
         for i, player in enumerate(players[:5]):
             assigned_lane = LANES[i] if i < len(LANES) else "support"
 
-            participant = participant_by_name.get(player.summoner_name.lower())
+            participant = participant_by_name.get(normalize_identity(player.summoner_name))
             primary_lane, secondary_lane = UnifiedMatchDataMapper._get_participant_lanes(
                 player.summoner_name,
                 participant_by_name,
@@ -202,7 +203,7 @@ class UnifiedMatchDataMapper:
         for participant in participants_data or []:
             name = participant.get("summonerName") or participant.get("summoner_name")
             if name:
-                participant_by_name[name.lower()] = participant
+                participant_by_name[normalize_identity(name)] = participant
         return participant_by_name
 
     @staticmethod
@@ -211,7 +212,7 @@ class UnifiedMatchDataMapper:
         participant_by_name: dict[str, dict[str, Any]],
     ) -> tuple[Optional[str], Optional[str]]:
         """Obtém lanes preferidas a partir dos dados do participante."""
-        participant = participant_by_name.get(summoner_name.lower())
+        participant = participant_by_name.get(normalize_identity(summoner_name))
         if not participant:
             return None, None
         primary_lane = participant.get("primaryLane") or participant.get("primary_lane")

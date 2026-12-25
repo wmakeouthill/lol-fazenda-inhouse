@@ -100,6 +100,9 @@ export class DraftConfirmationModalComponent implements OnInit, OnDestroy {
     return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
   });
 
+  /** Prazo vencido neste relógio: só o servidor pode dar mais tempo (E307). */
+  expired = computed(() => this.timeLeft() === '0:00');
+
   // ✅ SIGNALS: Outputs convertidos para a nova API
   closed = output<void>();
   cancelled = output<void>();

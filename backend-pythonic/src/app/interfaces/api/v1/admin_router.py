@@ -296,24 +296,23 @@ async def import_players_from_csv(
             continue
 
         existing = await player_repo.get_by_summoner_name(summoner_name)
-        custom_mmr = int(row.get("custom_mmr", row.get("customMmr", 1000)) or 1000)
-        custom_lp = int(row.get("custom_lp", row.get("customLp", 0)) or 0)
         region = (row.get("region") or "br1").strip() or "br1"
+        player = existing or Player(summoner_name=summoner_name)
+        player.region = region
+
+        mmr = (row.get("custom_mmr") or row.get("customMmr") or "").strip()
+        lp = (row.get("custom_lp") or row.get("customLp") or "").strip()
+        if lp:
+            player.custom_lp = int(lp)
+        if mmr:  # o elo é o MMR da linha menos o LP; sem MMR, fica o elo salvo (E295)
+            player.current_mmr = int(mmr) - (player.custom_lp or 0)
+        player.recalculate_custom_mmr()
 
         if existing:
-            existing.custom_mmr = custom_mmr
-            existing.custom_lp = custom_lp
-            existing.region = region
-            await player_repo.update(existing)
+            await player_repo.update(player)
             updated += 1
             continue
 
-        player = Player(
-            summoner_name=summoner_name,
-            custom_mmr=custom_mmr,
-            custom_lp=custom_lp,
-            region=region,
-        )
         await player_repo.add(player)
         created += 1
 

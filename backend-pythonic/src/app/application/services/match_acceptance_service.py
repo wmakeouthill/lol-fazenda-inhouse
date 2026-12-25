@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from typing import Any, Awaitable, Callable, Optional, cast
 
 from app.domain.bots import is_system_bot
-from app.domain.names import stored_name
+from app.domain.names import normalize_identity, stored_name
 from app.domain.enums.lane import Lane
 from app.domain.enums.match_status import MatchStatus
 from app.domain.exceptions import (
@@ -656,7 +656,7 @@ class MatchAcceptanceService:
         )
 
         for name in summoner_names:
-            entry = participant_map.get(name.lower()) or {}
+            entry = participant_map.get(normalize_identity(name)) or {}
             player = await player_repo.get_by_summoner_name(name)
             primary_lane = self._normalize_lane(
                 entry.get("primaryLane") or entry.get("primary_lane")
@@ -698,7 +698,7 @@ class MatchAcceptanceService:
     def _normalize_lane(value: object | None) -> str:
         if not value:
             return "fill"
-        lane = str(value).lower().strip()
+        lane = normalize_identity(str(value)).strip()
         return "adc" if lane == "bot" else lane
 
     @staticmethod
@@ -740,7 +740,7 @@ class MatchAcceptanceService:
         for entry in participants_data:
             name = str(entry.get("summonerName") or entry.get("summoner_name") or "").strip()
             if name:
-                participant_map[name.lower()] = entry
+                participant_map[normalize_identity(name)] = entry
 
     @staticmethod
     def _add_participants_from_pick_ban_data(
@@ -762,7 +762,7 @@ class MatchAcceptanceService:
                     continue
                 name = str(entry.get("summonerName") or entry.get("summoner_name") or "").strip()
                 if name:
-                    participant_map[name.lower()] = entry
+                    participant_map[normalize_identity(name)] = entry
     
     async def _apply_dodge_penalty(self, summoner_names: list[str]) -> None:
         """

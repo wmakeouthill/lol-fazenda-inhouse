@@ -36,6 +36,7 @@ export class QueueComponent implements OnInit, OnDestroy {
   isInQueue = input<boolean>(false);
   /** O servidor ainda não disse se este jogador está na fila: não afirmar que está fora. */
   checkingQueue = input<boolean>(false);
+  accountRefused = input<boolean>(false); // a conta está aberta em outro PC (E304)
   queueStatus = input<QueueStatus>({
     playersInQueue: 0,
     averageWaitTime: 0,
@@ -377,7 +378,7 @@ export class QueueComponent implements OnInit, OnDestroy {
    */
   canJoinDiscordQueue(): boolean {
     // Verificar se não está já na fila
-    if (this.isInQueue()) {
+    if (this.isInQueue() || this.accountRefused()) {
       return false;
     }
 
