@@ -1195,6 +1195,7 @@ async function syncLolAccount() {
   if (!customSessionId || !GrpcManager.isConnected) return;
   if (customSessionId === lastKnownCustomSessionId) {
     ensureGatewayStream(summonerName, customSessionId);
+    void lerElo();
     return;
   }
   if (customSessionId === refusedSession && Date.now() < refusedUntil) return;
@@ -1210,6 +1211,7 @@ function warnIdentityRefused(summonerName, customSessionId) {
       lastKnownSummoner = null;
       lastKnownCustomSessionId = null;
       lastKnownPuuid = null;
+      eloDaConta = null;
     }
     sendToRenderer("lol-account-changed", { summonerName });
     sendToRenderer("lol-account-conflict", {
@@ -1767,6 +1769,14 @@ let wsHeartbeatTimer = null;
 
 // ✅ NOVO: Variáveis para identificação automática
 let lastKnownPuuid = null;
+// Elo da conta no LoL: lido em segundo plano, porque o serviço de elo do LoL pode não responder.
+// Só aqui o app lê o elo: uma tentativa por vez, e depois da última espera para até o LoL reabrir
+// ou a conta trocar.
+const ELO_PRAZO_MS = 10000;
+const ELO_ESPERAS_MS = [30000, 60000, 120000, 300000, 600000];
+const ELO_FAIXAS = ["IRON", "BRONZE", "SILVER", "GOLD", "PLATINUM", "EMERALD", "DIAMOND", "MASTER", "GRANDMASTER", "CHALLENGER"];
+let eloDaConta = null; // { summonerName, summoner, pendente, solo, lol, tentativas, proxima }
+let lendoElo = false;
 let lastKnownSummoner = null;
 let lastKnownCustomSessionId = null;
 let refusedSession = null; // conta recusada por estar aberta em outro PC
@@ -3618,16 +3628,57 @@ async function identifyPlayerToBackend() {
   // o canal troca antes do cadastro por HTTP, que pode demorar
   ensureGatewayStream(fullName, customSessionId);
   sendToRenderer("lol-account-changed", { summonerName: fullName });
-  void saveLoginOnBackend(fullName, summoner);
+  // cadastra já, sem elo: reconhecer e entrar na fila não esperam por ele (E229)
+  const lol = readLockfileInfo()?.password; // senha nova a cada vez que o LoL abre; fora do registro
+  const conta = { summonerName: fullName, summoner, pendente: true, solo: null, lol, tentativas: 0, proxima: Infinity };
+  eloDaConta = conta;
+  void saveLoginOnBackend(fullName, summoner).then(() => {
+    conta.proxima = 0;
+    avisarElo(conta);
+    return lerElo();
+  });
 }
 
-// Dados de login (elo e MMR) no banco; falhar aqui não impede de jogar.
-async function saveLoginOnBackend(fullName, summoner) {
+function avisarElo(conta) {
+  sendToRenderer("lol-elo", { summonerName: conta.summonerName, pendente: conta.pendente, solo: conta.solo });
+}
+
+// Lê o elo pelo puuid de quem começou, para nunca gravar o de uma pessoa em outra.
+async function lerElo() {
+  const conta = eloDaConta;
+  if (!conta?.pendente || lendoElo) return;
+  const lol = readLockfileInfo()?.password;
+  if (!lol) return;
+  if (conta.lol !== lol) Object.assign(conta, { lol, tentativas: 0, proxima: 0 });
+  if (conta.tentativas > ELO_ESPERAS_MS.length || Date.now() < conta.proxima) return;
+  lendoElo = true;
   try {
-    const ranked = await performLcuRequest("GET", "/lol-ranked/v1/current-ranked-stats").catch(
-      () => null
-    );
-    const soloQueue = ranked?.queueMap?.RANKED_SOLO_5x5;
+    const ranked = await performLcuRequest("GET", `/lol-ranked/v1/ranked-stats/${conta.summoner.puuid}`, undefined, ELO_PRAZO_MS);
+    if (conta !== eloDaConta) return; // a conta do LoL mudou na espera
+    // formato não conferido no LoL real: o que não se reconhece é "não lido", nunca "sem elo"
+    const solo = ranked?.queueMap?.RANKED_SOLO_5x5
+      ?? ranked?.queues?.find?.((q) => q?.queueType === "RANKED_SOLO_5x5");
+    const semElo = ["", "NONE", "UNRANKED"].includes(solo?.tier);
+    if (!semElo && !ELO_FAIXAS.includes(solo?.tier)) throw new Error("resposta de elo em formato desconhecido");
+    if (!semElo) {
+      if (!(await saveLoginOnBackend(conta.summonerName, conta.summoner, solo))) throw new Error("o servidor não gravou o elo");
+      conta.solo = solo;
+    }
+    conta.pendente = false;
+    avisarElo(conta);
+  } catch (error) {
+    // contada do fim da tentativa: a próxima só sai depois de esta ter sido encerrada
+    conta.proxima = Date.now() + (ELO_ESPERAS_MS[conta.tentativas] ?? 0);
+    conta.tentativas += 1;
+    safeLog(`⚠️ [Electron] Elo ainda não lido (tentativa ${conta.tentativas}):`, error?.message);
+  } finally {
+    lendoElo = false;
+  }
+}
+
+// Dados de login no banco, com o elo quando já lido; falhar aqui não impede de jogar.
+async function saveLoginOnBackend(fullName, summoner, soloQueue) {
+  try {
     const backendUrl = currentBackendBaseUrl || "http://204.216.170.224";
     const res = await fetch(`${backendUrl}/api/player/save-on-login`, {
       method: "POST",
@@ -3646,8 +3697,10 @@ async function saveLoginOnBackend(fullName, summoner) {
     });
     const result = await res.json().catch(() => ({}));
     safeLog(`✅ [Electron] save-on-login: ${fullName}`, result.success);
+    return result.success === true;
   } catch (error) {
     safeLog("⚠️ [Electron] save-on-login falhou (não crítico):", error.message);
+    return false;
   }
 }
 
@@ -3699,6 +3752,11 @@ function stopWebSocketHeartbeat() {
     safeLog("ws gateway: heartbeat stopped");
   }
 }
+
+// a tela pergunta o que já se sabe do elo: o aviso pode ter saído antes de ela ouvir
+ipcMain.handle("lol-elo", () =>
+  eloDaConta && { summonerName: eloDaConta.summonerName, pendente: eloDaConta.pendente, solo: eloDaConta.solo }
+);
 
 // IPC handler so preload/renderer can send a richer identify payload (Fase 7: gRPC)
 ipcMain.handle("lcu:identify", async (_evt, payload) => {
@@ -3847,7 +3905,7 @@ function readLockfileInfo() {
   return null;
 }
 
-function performLcuRequest(method, pathname, body) {
+function performLcuRequest(method, pathname, body, timeoutMs = 5000) {
   return new Promise((resolve, reject) => {
     const info = readLockfileInfo();
     if (!info) return reject(new Error("lockfile not found"));
@@ -3900,7 +3958,7 @@ function performLcuRequest(method, pathname, body) {
       });
       req.on("error", (e) => reject(e));
       // LoL travado não pode segurar quem espera a resposta
-      req.setTimeout(5000, () => req.destroy(new Error("LCU não respondeu")));
+      req.setTimeout(timeoutMs, () => req.destroy(new Error("LCU não respondeu")));
       if (payload) req.write(payload);
       req.end();
     } catch (err) {

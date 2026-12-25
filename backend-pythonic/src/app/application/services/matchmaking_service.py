@@ -106,7 +106,7 @@ class MatchmakingService:
         queue_players_by_name = {
             qp.summoner_name.lower(): qp for qp in (queue_players or [])
         }
-        mmr_by_name = self._build_mmr_map(players, queue_players_by_name)
+        mmr_by_name = self._build_mmr_map(players)
         lane_preferences = self._build_lane_preferences(queue_players_by_name)
 
         result = self._balance_teams(
@@ -317,20 +317,12 @@ class MatchmakingService:
             preferences[name] = lanes
         return preferences
 
-    def _build_mmr_map(
-        self,
-        players: list[Player],
-        queue_players_by_name: dict[str, QueuePlayer],
-    ) -> dict[str, int]:
-        mmr_map: dict[str, int] = {}
-        for player in players:
-            lower_name = player.summoner_name.lower()
-            queue_player = queue_players_by_name.get(lower_name)
-            if queue_player is not None:
-                mmr_map[lower_name] = int(queue_player.custom_mmr)
-            else:
-                mmr_map[lower_name] = int(player.custom_mmr or player.current_mmr or 0)
-        return mmr_map
+    def _build_mmr_map(self, players: list[Player]) -> dict[str, int]:
+        # MMR de agora, não o copiado ao entrar na fila: o elo pode ter chegado depois (E230)
+        return {
+            player.summoner_name.lower(): int(player.custom_mmr or player.current_mmr or 0)
+            for player in players
+        }
 
     def _resolve_mmr_value(
         self,

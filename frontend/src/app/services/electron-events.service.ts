@@ -56,6 +56,7 @@ export class ElectronEventsService {
   public playerSessionUpdate: WritableSignal<any> = signal(null);
   public lolAccountChanged: WritableSignal<any> = signal(null);
   public lolAccountConflict: WritableSignal<any> = signal(null);
+  public lolElo: WritableSignal<any> = signal(null);
 
   // ✅ COMPATIBILIDADE: Observables para código legado (gerados automaticamente dos signals)
   public readonly matchFound$: Observable<any> = toObservable(this.matchFound);
@@ -85,6 +86,7 @@ export class ElectronEventsService {
   public readonly playerSessionUpdate$: Observable<any> = toObservable(this.playerSessionUpdate);
   public readonly lolAccountChanged$: Observable<any> = toObservable(this.lolAccountChanged);
   public readonly lolAccountConflict$: Observable<any> = toObservable(this.lolAccountConflict);
+  public readonly lolElo$: Observable<any> = toObservable(this.lolElo);
 
   constructor() {
     this.initializeElectronListeners();
@@ -264,7 +266,10 @@ export class ElectronEventsService {
           this.playerSessionUpdate.set({ ...data });
         });
 
-        // app antigo não tem estes dois canais
+        // app antigo não tem estes três canais
+        globalThis.window.electronAPI.onLolElo?.((_event: any, data: any) => {
+          this.lolElo.set({ ...data });
+        });
         globalThis.window.electronAPI.onLolAccountChanged?.((_event: any, data: any) => {
           this.lolAccountChanged.set({ ...data });
         });

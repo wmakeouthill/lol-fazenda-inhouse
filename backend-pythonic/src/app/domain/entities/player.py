@@ -247,6 +247,10 @@ class Player(Base):
         if new_mmr > self.custom_peak_mmr:
             self.custom_peak_mmr = new_mmr
     
+    def recalculate_custom_mmr(self) -> None:
+        """A única conta do MMR: elo salvo mais LP (E231)."""
+        self.update_mmr((self.current_mmr or 1200) + (self.custom_lp or 0))
+
     def configure_lcu(self, port: int, protocol: str, password: str) -> None:
         """
         Configura conexão com League Client.

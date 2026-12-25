@@ -680,6 +680,8 @@ export class DashboardComponent implements OnInit, OnDestroy, OnChanges {
     const isPartialData = (this.player as any)?._isPartialData;
     const dataSource = (this.player as any)?._dataSource;
 
+    if (this.player?.eloPendente) return 'Não lido';
+
     if (isPartialData) {
       return 'Dados incompletos';
     }

@@ -56,12 +56,13 @@ declare global {
       onPlayerSessionUpdate: (callback: (event: any, data: any) => void) => void;
       onLolAccountChanged?: (callback: (event: any, data: any) => void) => void;
       onLolAccountConflict?: (callback: (event: any, data: any) => void) => void;
+      onLolElo?: (callback: (event: any, data: any) => void) => void;
+      getLolElo?: () => Promise<any>;
 
       // === LCU API ===
       lcu: {
         request: (pathname: string, method?: string, body?: any) => Promise<any>;
         getCurrentSummoner: () => Promise<any>;
-        getCurrentRanked: () => Promise<any>;
         getGameflowPhase: () => Promise<any>;
         getSession: () => Promise<any>;
         getMatchHistory: () => Promise<any>;

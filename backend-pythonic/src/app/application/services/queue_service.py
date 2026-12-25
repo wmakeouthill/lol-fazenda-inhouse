@@ -295,6 +295,12 @@ class QueueService:
     async def get_queue_state(self) -> QueueStateResponse:
         """Retorna estado atual da fila."""
         players = await self._queue_repo.get_all_in_queue()
+        # o MMR mostrado é o do cadastro agora: o elo pode ter chegado depois da entrada (E230)
+        # shortcut: uma consulta por pessoa na fila; juntar numa só se a fila passar de dezenas
+        registered = {
+            p.summoner_name: await self._player_repo.get_by_summoner_name(p.summoner_name)
+            for p in players
+        }
         
         return QueueStateResponse(
             players=[
@@ -304,7 +310,10 @@ class QueueService:
                     secondary_lane=p.secondary_lane_enum,
                     fill=p.is_fill,
                     custom_lp=int(p.custom_lp or 0),
-                    custom_mmr=int(p.custom_mmr or 1000),
+                    custom_mmr=int(
+                        getattr(registered[p.summoner_name], "custom_mmr", None)
+                        or p.custom_mmr or 1000
+                    ),
                     joined_at=p.join_time,
                     wait_time_seconds=p.wait_time_seconds,
                     custom_session_id=p.custom_session_id,

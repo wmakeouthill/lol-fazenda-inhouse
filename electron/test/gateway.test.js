@@ -49,12 +49,14 @@ function carregar({ lcu, grpc = {} } = {}) {
     safeLog() {},
     logInternalError() {},
     performLcuRequest: lcu ?? (() => Promise.reject(new Error("LCU fora"))),
+    readLockfileInfo: () => null, // a leitura do elo tem o seu teste (elo.test.js)
   };
   vm.runInContext(
     [
       "var gatewayEventChain = Promise.resolve(); var streamStartTimer = null;",
       "var lastIdentifiedSession = null, lastIdentificationTimestamp = 0, IDENTIFICATION_COOLDOWN = 30000;",
       "var lastKnownPuuid = null, lastKnownSummoner = null, lastKnownCustomSessionId = null, refusedSummoner = null;",
+      "var eloDaConta = null, lendoElo = false;",
       "var currentBackendBaseUrl = 'http://falso', refusedSession = null, refusedUntil = 0;",
       funcoes,
       bloco("const GRPC_EVENT_MAPPING", "\n};"),

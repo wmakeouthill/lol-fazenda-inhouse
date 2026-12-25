@@ -37,6 +37,11 @@
   </nav>
   <!-- Content -->
   <main class="content">
+    @if (currentPlayer?.eloPendente) {
+    <p class="aviso-elo" role="status" style="margin: 0 0 0.75rem; font-size: 0.85rem; color: #cdbe91">
+      Elo não lido do LoL. {{ currentPlayer?.eloSalvo === 1200 ? 'Usando 1200 por enquanto.' : 'Usando o valor salvo.' }}
+    </p>
+    }
     <!-- Draft Phase -->
     @if (inDraftPhase) {
     <div class="view-container draft-view">
@@ -351,7 +356,7 @@
                     margin: 0 0 0.25rem 0;
                     font-weight: bold;
                   ">
-                  MMR: {{ currentPlayer.currentMMR }}
+                  MMR: {{ currentPlayer.currentMMR || '—' }}
                 </p>
                 @if (currentPlayer.rank) {
                 <p style="color: #cdbe91; margin: 0; font-size: 0.9rem">

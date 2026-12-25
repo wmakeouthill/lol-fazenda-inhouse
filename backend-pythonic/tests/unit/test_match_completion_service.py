@@ -137,6 +137,9 @@ def _build_pick_ban_data() -> dict:
 async def test_complete_match_updates_match_players_and_events(monkeypatch) -> None:
     match = _build_match()
     players = _build_players()
+    for player in players:
+        player.current_mmr = 1400
+    old_mmr = {p.summoner_name: p.custom_mmr for p in players}
     match_repo = FakeMatchRepository(match)
     player_repo = FakePlayerRepository(players)
     monitoring_service = FakeMonitoringService()
@@ -173,6 +176,10 @@ async def test_complete_match_updates_match_players_and_events(monkeypatch) -> N
     assert len(match.lp_changes) == 10
     assert match.mmr_changes is not None
     assert len(match.mmr_changes) == 10
+    # E231: a mesma conta da entrada e do recálculo, elo salvo mais LP
+    for player in player_repo.players.values():
+        assert player.custom_mmr == 1400 + player.custom_lp
+        assert match.mmr_changes[player.summoner_name] == player.custom_mmr - old_mmr[player.summoner_name]
     assert player_repo.bulk_state_calls == [(match.all_players, PlayerState.IDLE)]
     assert monitoring_service.finalized == [(77, TeamSide.BLUE)]
 

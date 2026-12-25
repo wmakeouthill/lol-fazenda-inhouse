@@ -225,8 +225,7 @@ class PlayerStatsService:
         player.custom_losses = acc.losses
         player.custom_win_streak = acc.current_win_streak
         player.custom_loss_streak = acc.current_loss_streak
-        # Espelha Spring: custom_mmr = current_mmr (Riot) + LP acumulado
-        player.custom_mmr = (player.current_mmr or 1000) + acc.total_lp
+        player.recalculate_custom_mmr()
 
         if acc.games_played > 0:
             player.avg_kills = round(acc.total_kills / acc.games_played, 2)
@@ -265,9 +264,6 @@ class PlayerStatsService:
             player.favorite_champion = None
             player.player_stats_draft = None
 
-        if player.custom_mmr > (player.custom_peak_mmr or 0):
-            player.custom_peak_mmr = player.custom_mmr
-
     @staticmethod
     def _apply_zero_stats(player: Player) -> None:
         player.custom_lp = 0
@@ -276,7 +272,7 @@ class PlayerStatsService:
         player.custom_losses = 0
         player.custom_win_streak = 0
         player.custom_loss_streak = 0
-        player.custom_mmr = player.current_mmr or 1000
+        player.recalculate_custom_mmr()
         player.favorite_champion = None
         player.player_stats_draft = None
         _zero_kda(player)

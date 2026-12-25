@@ -212,9 +212,15 @@ class LcuService:
         if not data:
             return None
         
+        # a 16.24 manda displayName vazio: o nome é gameName#tagLine (E233)
+        game_name, tag_line = data.get("gameName"), data.get("tagLine")
+        display_name = (
+            f"{game_name}#{tag_line}" if game_name and tag_line else data.get("displayName", "")
+        )
+
         return CurrentSummoner(
             account_id=data.get("accountId", 0),
-            display_name=data.get("displayName", ""),
+            display_name=display_name,
             internal_name=data.get("internalName", ""),
             puuid=data.get("puuid", ""),
             summoner_id=data.get("summonerId", 0),
@@ -482,13 +488,15 @@ class LcuService:
                 return {}
             
             if response.status_code == 404:
-                return None
+                return None  # não há: sem jogo, sem sala
             
             if response.status_code >= 400:
-                return None
+                raise LcuConnectionError(f"LoL respondeu {response.status_code}")
             
             return response.json()
             
+        except LcuConnectionError:
+            raise
         except httpx.ConnectError:
             self._connected = False
             raise LcuConnectionError("Conexão perdida com o cliente")

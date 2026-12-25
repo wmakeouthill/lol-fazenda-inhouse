@@ -1,4 +1,4 @@
-import { sameName, headerName } from '../utils/names';
+import { sameName, headerName, fullName } from '../utils/names';
 import { Injectable, Inject } from '@angular/core';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Observable, throwError, Subject, firstValueFrom, of, forkJoin, from } from 'rxjs';
@@ -565,45 +565,6 @@ export class ApiService {
       );
   }
 
-  // Electron-only: obter Player diretamente do LCU sem backend
-  private getLCUOnlyPlayerData(): Observable<Player> {
-    if (!(this.isElectron() && (globalThis.window as any).electronAPI?.lcu?.getCurrentSummoner)) {
-      return throwError(() => new Error('League of Legends fechado'));
-    }
-
-    return new Observable<Player>(observer => {
-      (globalThis.window as any).electronAPI.lcu.getCurrentSummoner()
-        .then((lcuData: any) => {
-          if (!lcuData) throw new Error('Dados do League of Legends não disponíveis');
-
-          const displayName = (lcuData.gameName && lcuData.tagLine)
-            ? `${lcuData.gameName}#${lcuData.tagLine}`
-            : (lcuData.displayName || undefined);
-
-          const player: Player = {
-            id: lcuData.summonerId || 0,
-            summonerName: lcuData.gameName || lcuData.displayName || 'Unknown',
-            displayName,
-            gameName: lcuData.gameName || null,
-            tagLine: lcuData.tagLine || null,
-            summonerId: (lcuData.summonerId || '0').toString(),
-            puuid: lcuData.puuid || '',
-            profileIconId: lcuData.profileIconId || 29,
-            summonerLevel: lcuData.summonerLevel || 30,
-            region: 'br1',
-            currentMMR: 1200,
-            rank: undefined,
-            wins: undefined,
-            losses: undefined
-          };
-
-          observer.next(player);
-        })
-        .catch((err: any) => observer.error(err))
-        .finally(() => observer.complete());
-    }).pipe(catchError(this.handleError));
-  }
-
   getPlayerStats(playerId: number): Observable<any> {
     return this.http.get(`${this.baseUrl}/player/${playerId}/stats`, {
       headers: this.getAuthenticatedHeaders()
@@ -631,7 +592,7 @@ export class ApiService {
             data: {
               lcu: lcuData,
               riotAccount: {
-                gameName: lcuData.gameName || lcuData.displayName,
+                gameName: lcuData.gameName,
                 tagLine: lcuData.tagLine,
                 puuid: lcuData.puuid
               },
@@ -1222,69 +1183,12 @@ export class ApiService {
   getCurrentSummonerFromLCU(): Observable<any> {
     // Em Electron, usar o conector local (preload) e não o backend central
     if (this.isElectron() && (globalThis.window as any).electronAPI?.lcu?.getCurrentSummoner) {
-      console.log('🔍 [ApiService] Buscando summoner + ranked do LCU...');
-
-      // ✅ CRÍTICO: Buscar AMBOS summoner e ranked em PARALELO
-      const summoner$ = new Observable(observer => {
-        (globalThis.window as any).electronAPI.lcu.getCurrentSummoner()
-          .then((data: any) => observer.next(data))
-          .catch((err: any) => observer.error(err))
-          .finally(() => observer.complete());
-      });
-
-      const ranked$ = new Observable(observer => {
-        (globalThis.window as any).electronAPI.lcu.getCurrentRanked()
-          .then((data: any) => observer.next(data))
-          .catch((err: any) => {
-            console.warn('⚠️ Erro ao buscar ranked, continuando sem rank:', err);
-            observer.next(null); // Não falhar se ranked não estiver disponível
-          })
-          .finally(() => observer.complete());
-      });
-
-      return forkJoin({
-        summoner: summoner$,
-        ranked: ranked$
-      }).pipe(
-        map(({ summoner, ranked }: { summoner: any, ranked: any }) => {
-          // ✅ Armazenar summonerName para headers HTTP
-          if (summoner?.displayName) {
-            this.setCurrentSummonerName(summoner.displayName);
-          } else if (summoner?.gameName && summoner?.tagLine) {
-            this.setCurrentSummonerName(`${summoner.gameName}#${summoner.tagLine}`);
-          }
-
-          // ✅ MESCLAR dados de summoner + ranked
-          const merged: any = { ...summoner };
-          if (ranked && ranked.queues && Array.isArray(ranked.queues)) {
-            // Procurar por ranked solo
-            const soloQueue = ranked.queues.find((q: any) =>
-              q.queueType === 'RANKED_SOLO_5x5' || q.queueType === 'RANKED_SOLO'
-            );
-
-            if (soloQueue) {
-              merged.rank = {
-                tier: soloQueue.tier || 'UNRANKED',
-                rank: soloQueue.division || '',
-                lp: soloQueue.leaguePoints || 0,
-                wins: soloQueue.wins || 0,
-                losses: soloQueue.losses || 0
-              };
-              merged.wins = soloQueue.wins || 0;
-              merged.losses = soloQueue.losses || 0;
-
-              console.log('✅ [ApiService] Rank encontrado:', merged.rank);
-            }
-          }
-
-          // ✅ CRÍTICO: Se ranked tem currentMMR pré-calculado, copiar para merged
-          if (ranked && ranked.currentMMR) {
-            merged.currentMMR = ranked.currentMMR;
-            merged.customLp = ranked.currentMMR; // Exibir current_mmr até backend atualizar
-            console.log('✅ [ApiService] currentMMR do preload:', ranked.currentMMR);
-          }
-
-          return merged;
+      // o elo não entra aqui: o serviço de elo do LoL pode não responder (E229); o app o lê depois
+      return from((globalThis.window as any).electronAPI.lcu.getCurrentSummoner()).pipe(
+        map((summoner: any) => {
+          const name = fullName(summoner);
+          if (name) this.setCurrentSummonerName(name);
+          return summoner;
         }),
         catchError(this.handleError)
       );
@@ -1302,11 +1206,8 @@ export class ApiService {
             if (resp.data?.summoner) summonerData = resp.data.summoner;
 
             // ✅ NOVO: Armazenar summonerName para headers HTTP
-            if (summonerData?.displayName) {
-              this.setCurrentSummonerName(summonerData.displayName);
-            } else if (summonerData?.gameName && summonerData?.tagLine) {
-              this.setCurrentSummonerName(`${summonerData.gameName}#${summonerData.tagLine}`);
-            }
+            const name = fullName(summonerData);
+            if (name) this.setCurrentSummonerName(name);
 
             return summonerData;
           }
@@ -1957,9 +1858,7 @@ export class ApiService {
 
       return from((globalThis.window as any).electronAPI.lcu.getCurrentSummoner()).pipe(
         switchMap((lcuData: any) => {
-          const summonerName = lcuData.gameName && lcuData.tagLine
-            ? `${lcuData.gameName}#${lcuData.tagLine}`
-            : lcuData.displayName;
+          const summonerName = fullName(lcuData);
 
           console.log(`🗳️ [API] Summoner obtido do LCU: ${summonerName}`);
           console.log(`🗳️ [API] Preparando voto - Match: ${matchId}, LCU Game: ${lcuGameId}`);

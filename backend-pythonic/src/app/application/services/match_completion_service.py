@@ -233,12 +233,13 @@ class MatchCompletionService:
                 else:
                     player.add_loss(abs(player_result.lp_change))
 
-                player.update_mmr(player_result.new_mmr)
+                player.recalculate_custom_mmr()
+                mmr_change = int(player.custom_mmr) - old_mmr
                 self._apply_player_kda(player, stats_index.get(player.summoner_name.lower()))
                 await self._player_repository.update(player)
 
                 lp_changes[player.summoner_name] = player_result.lp_change
-                mmr_changes[player.summoner_name] = player_result.mmr_change
+                mmr_changes[player.summoner_name] = mmr_change
                 updates.append(
                     {
                         "summonerName": player.summoner_name,
@@ -249,7 +250,7 @@ class MatchCompletionService:
                         "lpChange": player_result.lp_change,
                         "oldMmr": old_mmr,
                         "newMmr": int(player.custom_mmr or 0),
-                        "mmrChange": player_result.mmr_change,
+                        "mmrChange": mmr_change,
                     }
                 )
 

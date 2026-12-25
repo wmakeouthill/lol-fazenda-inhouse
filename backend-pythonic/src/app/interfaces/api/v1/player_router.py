@@ -41,6 +41,13 @@ def _calculate_mmr(tier: str, rank: str, lp: int) -> int:
     bonus = _RANK_BONUS.get(rank.upper(), 0)
     return round(base + bonus + lp * 0.8)
 
+
+def _read_mmr(tier: Optional[str], rank: Optional[str], lp: Optional[int]) -> Optional[int]:
+    """MMR de um elo lido de verdade; sem leitura ou sem elo é "não sei" (E212)."""
+    if str(tier or "").upper() not in _TIER_BASE:
+        return None
+    return _calculate_mmr(tier, rank or "", lp or 0)
+
 from pydantic import BaseModel  # noqa: E402 — import local para evitar circular
 
 
@@ -72,11 +79,7 @@ async def save_player_on_login(
     Se o PUUID recebido for inválido (< 50 chars ou ausente), tenta buscá-lo
     via Riot Account-V1 API pelo gameName#tagLine.
     """
-    current_mmr = _calculate_mmr(
-        tier=data.tier or "UNRANKED",
-        rank=data.division or "",
-        lp=data.lp or 0,
-    ) if data.tier else 1200
+    current_mmr = _read_mmr(data.tier, data.division, data.lp)
 
     # Validar/resolver PUUID: PUUIDs reais da Riot têm 78 chars
     puuid = data.puuid
@@ -101,7 +104,7 @@ async def save_player_on_login(
             logger.warning("[SaveOnLogin] Falha ao buscar PUUID da Riot API para %s", data.summoner_name)
 
     logger.info(
-        "[SaveOnLogin] %s tier=%s %s lp=%s → current_mmr=%d puuid_source=%s puuid_len=%s",
+        "[SaveOnLogin] %s tier=%s %s lp=%s → current_mmr=%s puuid_source=%s puuid_len=%s",
         data.summoner_name, data.tier, data.division, data.lp, current_mmr,
         puuid_source, len(puuid) if puuid else 0,
     )
@@ -115,7 +118,7 @@ async def save_player_on_login(
             profile_icon_id=data.profile_icon_id,
             region=data.region,
         )
-        return {"success": True, "player": player.model_dump(), "current_mmr": current_mmr, "puuid_source": puuid_source}
+        return {"success": True, "player": player.model_dump(), "current_mmr": player.current_mmr, "puuid_source": puuid_source}
     except Exception:
         logger.exception("[SaveOnLogin] Erro ao salvar %s", data.summoner_name)
         return {"success": False, "error": "Falha ao salvar dados do jogador"}
@@ -181,10 +184,10 @@ async def get_current_player_details(
                 break
         lcu_ranked_stats = ranked_data
 
-    current_mmr = _calculate_mmr(tier, rank, lp) if tier != "UNRANKED" else 1200
+    current_mmr = _read_mmr(tier, rank, lp)
 
     logger.info(
-        "[CurrentDetails] %s → tier=%s %s LP=%d → current_mmr=%d",
+        "[CurrentDetails] %s → tier=%s %s LP=%d → current_mmr=%s",
         summoner_name, tier, rank, lp, current_mmr,
     )
 
@@ -194,7 +197,6 @@ async def get_current_player_details(
         if not summoner:
             with suppress(PlayerNotFoundError):
                 player = await service.get_by_summoner_name(summoner_name)
-                current_mmr = player.current_mmr or current_mmr
         player = player or await service.create_or_update_on_login(
             summoner_name=summoner_name,
             current_mmr=current_mmr,
@@ -216,7 +218,7 @@ async def get_current_player_details(
             "summonerId": summoner_id or "",
             "profileIconId": profile_icon_id or 29,
             "region": "br1",
-            "currentMMR": current_mmr,
+            "currentMMR": player.current_mmr if player else current_mmr or 1200,
             "lcuRankedStats": lcu_ranked_stats,
         },
         "db": player.model_dump() if player else None,

@@ -338,6 +338,13 @@ export class App implements OnInit, OnDestroy {
       }
     });
 
+    // o elo lido muda a ranqueada e o MMR do cadastro
+    this.electronEvents.lolElo$.subscribe(elo => {
+      if (!elo || !this.currentPlayer) return;
+      this.aplicarElo(elo);
+      this.syncPlayerDataInBackground(this.currentPlayer.displayName!);
+    });
+
     // conta identificada no LoL deste PC. Outra que a da tela: recomeça, sem nada da anterior (E138)
     this.electronEvents.lolAccountChanged$.subscribe(account => {
       if (!account?.summonerName) return;
@@ -1189,7 +1196,7 @@ export class App implements OnInit, OnDestroy {
           phase,
           session: session ? { gameId: session?.gameData?.gameId, mapId: session?.mapId, queueId: session?.gameData?.queue?.id } : null,
           summoner: summoner ? {
-            gameName: summoner.gameName ?? summoner.displayName,
+            gameName: summoner.gameName,
             tagLine: summoner.tagLine,
             puuid: summoner.puuid,
             summonerId: summoner.summonerId,
@@ -2256,48 +2263,6 @@ export class App implements OnInit, OnDestroy {
     // Placeholder: implementar se houver polling específico do draft
   }
 
-  /**
-   * ✅ NOVO: Aguarda o LCU estar realmente pronto fazendo retry até conseguir dados válidos
-   */
-  private async waitForLCUReady(maxAttempts: number = 10, delayMs: number = 750): Promise<void> {
-    console.log('🔄 [App] Verificando se LCU está pronto (até 7.5s de retry)...');
-
-    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-      try {
-        console.log(`🔄 [App] Tentativa ${attempt}/${maxAttempts} de verificar LCU...`);
-
-        // Tentar obter dados básicos do summoner
-        const result = await firstValueFrom(
-          this.apiService.getCurrentSummonerFromLCU().pipe(
-            timeout(3000) // 3 segundos de timeout por tentativa
-          )
-        );
-
-        // Verificar se recebemos dados válidos
-        if (result && result.gameName && result.summonerId) {
-          console.log('✅ [App] LCU está pronto! Dados válidos recebidos:', {
-            gameName: result.gameName,
-            tagLine: result.tagLine,
-            summonerId: result.summonerId
-          });
-          return; // Sucesso!
-        }
-
-        console.log(`⚠️ [App] Tentativa ${attempt}: Dados incompletos, tentando novamente...`);
-      } catch (error) {
-        console.log(`⚠️ [App] Tentativa ${attempt}: Erro ao verificar LCU:`, error);
-      }
-
-      // Aguardar antes da próxima tentativa (exceto na última)
-      if (attempt < maxAttempts) {
-        await new Promise(resolve => setTimeout(resolve, delayMs));
-      }
-    }
-
-    // Se chegou aqui, esgotou as tentativas
-    throw new Error(`LCU não respondeu após ${maxAttempts} tentativas`);
-  }
-
   private identifyCurrentPlayerOnConnect(): void {
     console.log('🔍 [App] identifyCurrentPlayerOnConnect() chamado');
     this.identifyPlayerSafely().catch(() => { });
@@ -2928,30 +2893,9 @@ export class App implements OnInit, OnDestroy {
       const gameName = riotAccount.gameName || lcuData.gameName;
       const tagLine = riotAccount.tagLine || lcuData.tagLine;
 
-      // ✅ CORRIGIDO: Usar displayName do backend se disponível
-      let displayName = '';
-
-      // Verificar se o backend já forneceu displayName
-      if (playerData.displayName) {
-        displayName = playerData.displayName;
-        console.log('✅ [App] Usando displayName do playerData:', displayName);
-      } else if (lcuData.displayName) {
-        displayName = lcuData.displayName;
-        console.log('✅ [App] Usando displayName do lcuData:', displayName);
-      } else if (gameName && tagLine) {
-        displayName = `${gameName}#${tagLine}`;
-        console.log('✅ [App] DisplayName construído como fallback:', displayName);
-      } else {
-        console.warn('⚠️ [App] Dados incompletos via getCurrentPlayerDetails:', {
-          gameName, tagLine, lcuDisplayName: lcuData.displayName
-        });
-        this.addNotification('warning', 'Dados Incompletos', 'Não foi possível obter gameName#tagLine');
-        return;
-      }
-
-      // Garantir que displayName não seja vazio
+      const displayName = fullName({ gameName, tagLine, summonerName: playerData.displayName || lcuData.displayName });
       if (!displayName) {
-        this.addNotification('warning', 'Dados Incompletos', 'Não foi possível obter displayName');
+        this.addNotification('warning', 'Dados Incompletos', 'Não foi possível obter gameName#tagLine');
         return;
       }
 
@@ -2985,9 +2929,8 @@ export class App implements OnInit, OnDestroy {
       }
       console.log('📊 [DEBUG] rankedData final:', JSON.stringify(rankedData, null, 2));
 
-      // ✅ PRIORIDADE: custom_mmr do backend > currentMMR do LCU > padrão 1200
-      let calculatedMMR = playerData.customMmr || lcuData.currentMMR || 1200;
-      console.log(`🔢 [App] MMR exibido: ${calculatedMMR} (backend: ${playerData.customMmr}, lcu: ${lcuData.currentMMR})`);
+      // o MMR é o do cadastro; 0 aparece como "ainda sem MMR" até a resposta chegar
+      const calculatedMMR = playerData.custom_mmr ?? playerData.customMmr ?? 0;
 
       // ✅ CRÍTICO: gameName e tagLine separados NÃO servem para identificação
       // SEMPRE usar displayName (gameName#tagLine) como identificador único
@@ -3056,10 +2999,10 @@ export class App implements OnInit, OnDestroy {
       // ✅ NOVO: Identificar jogador no WebSocket após carregar dados
       this.identifyCurrentPlayerOnConnect();
 
-      // ✅ Sincronizar maestria/picks em background (NÃO sobrescreve MMR)
-      setTimeout(() => {
-        this.syncPlayerDataInBackground(displayName);
-      }, 2000); // Aguardar 2s para backend salvar MMR primeiro
+      // o MMR do cadastro e o que o app já sabe do elo
+      this.syncPlayerDataInBackground(displayName);
+      const elo = await (globalThis.window as any).electronAPI?.getLolElo?.();
+      this.aplicarElo(elo);
     }
   }
 
@@ -3082,14 +3025,12 @@ export class App implements OnInit, OnDestroy {
           // ✅ CORREÇÃO: Criar nova referência para detectar mudanças com OnPush + Signals
           const updatedPlayer = { ...this.currentPlayer };
 
-          // ✅ CRÍTICO: Só atualizar MMR se backend retornou valor MAIOR que o atual
-          // (evita sobrescrever 2101 com 1200 padrão do banco)
-          if (p.customMmr !== undefined && p.customMmr > (this.currentPlayer.customLp || 0)) {
-            updatedPlayer.customLp = p.customMmr;
-            updatedPlayer.currentMMR = p.customMmr;
-            console.log('✅ [App] custom_mmr atualizado:', p.customMmr);
-          } else {
-            console.log('⚠️ [App] custom_mmr do backend ignorado (menor ou igual ao atual):', p.customMmr, 'vs', this.currentPlayer.customLp);
+          // o cadastro manda, para cima ou para baixo
+          const mmr = p.custom_mmr ?? p.customMmr;
+          updatedPlayer.eloSalvo = p.current_mmr ?? updatedPlayer.eloSalvo;
+          if (mmr) {
+            updatedPlayer.customLp = mmr;
+            updatedPlayer.currentMMR = mmr;
           }
 
           // Atualizar wins/losses sempre
@@ -3109,6 +3050,28 @@ export class App implements OnInit, OnDestroy {
         // Não mostrar erro para o usuário - é um processo em background
       }
     });
+  }
+
+  // Elo lido pelo app (main.js): chega depois do jogador e nunca segura o reconhecimento
+  private aplicarElo(elo: any): void {
+    const player = this.currentPlayer;
+    if (!elo || !player || !sameName(elo.summonerName, player.displayName)) return;
+    const solo = elo.solo && {
+      tier: elo.solo.tier,
+      rank: elo.solo.division ?? '',
+      lp: elo.solo.leaguePoints ?? 0,
+    };
+    this.currentPlayer = {
+      ...player,
+      eloPendente: elo.pendente,
+      ...(solo && {
+        rank: { ...solo, display: `${solo.tier} ${solo.rank}`.trim() },
+        rankedData: {
+          soloQueue: { tier: solo.tier, rank: solo.rank, leaguePoints: solo.lp, wins: elo.solo.wins ?? 0, losses: elo.solo.losses ?? 0 },
+        },
+      }),
+    };
+    this.cdr.detectChanges();
   }
 
   private async tryLoadPlayerData(summonerName?: string): Promise<void> {

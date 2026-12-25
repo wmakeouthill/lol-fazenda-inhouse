@@ -138,7 +138,7 @@ class PlayerService:
     async def create_or_update_on_login(
         self,
         summoner_name: str,
-        current_mmr: int,
+        current_mmr: Optional[int],
         summoner_id: Optional[str] = None,
         puuid: Optional[str] = None,
         profile_icon_id: Optional[int] = None,
@@ -149,6 +149,7 @@ class PlayerService:
 
         Equivalente ao Spring PlayerService.createOrUpdatePlayerOnLogin().
         Atualiza current_mmr, puuid, profile_icon e recalcula custom_mmr.
+        `current_mmr` None é elo não lido: o salvo fica; jogador novo começa em 1200.
         """
         player = await self._player_repo.get_by_summoner_name(summoner_name)
 
@@ -159,7 +160,8 @@ class PlayerService:
         )
 
         if player:
-            player.current_mmr = current_mmr
+            if current_mmr is not None:
+                player.current_mmr = current_mmr
             # Atualiza PUUID se o novo for válido (>= 50 chars = real da Riot)
             # OU se o atual for inválido/ausente e qualquer um for fornecido.
             # Nunca substitui um PUUID real (>= 50 chars) por um fake/curto.
@@ -170,8 +172,7 @@ class PlayerService:
             if profile_icon_url:
                 player.profile_icon_url = profile_icon_url
             # Recalcula custom_mmr mantendo LP acumulado
-            custom_lp = player.custom_lp or 0
-            player.custom_mmr = current_mmr + custom_lp
+            player.recalculate_custom_mmr()
             updated = await self._player_repo.update(player)
             return self._to_response(updated)
 
@@ -184,8 +185,8 @@ class PlayerService:
             profile_icon_url=profile_icon_url,
             state=PlayerState.IDLE.value,
         )
-        new_player.current_mmr = current_mmr
-        new_player.custom_mmr = current_mmr
+        new_player.current_mmr = current_mmr or 1200  # provisório até o primeiro elo lido
+        new_player.custom_mmr = new_player.current_mmr
         saved = await self._player_repo.add(new_player)
         return self._to_response(saved)
 
@@ -278,8 +279,8 @@ class PlayerService:
         player.custom_losses = 0
         player.custom_games_played = 0
         player.custom_lp = 0
-        player.custom_mmr = 1000
-        player.custom_peak_mmr = 1000
+        player.custom_peak_mmr = 0
+        player.recalculate_custom_mmr()
         player.avg_kills = 0.0
         player.avg_deaths = 0.0
         player.avg_assists = 0.0

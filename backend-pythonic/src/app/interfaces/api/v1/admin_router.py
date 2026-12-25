@@ -376,8 +376,8 @@ async def reset_all_player_stats(
             player.custom_losses = 0
             player.custom_games_played = 0
             player.custom_lp = 0
-            player.custom_mmr = 1000
-            player.custom_peak_mmr = 1000
+            player.custom_peak_mmr = 0
+            player.recalculate_custom_mmr()
             player.avg_kills = 0.0
             player.avg_deaths = 0.0
             player.avg_assists = 0.0
