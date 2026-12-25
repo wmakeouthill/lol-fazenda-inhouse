@@ -9,6 +9,15 @@ from app.application.services.match_acceptance_service import MatchAcceptanceSer
 from app.infrastructure.cache.state_manager import state_manager
 
 
+def _no_banco(monkeypatch, service: MatchAcceptanceService, respostas: dict) -> None:
+    """O que a releitura sob a trava da formação acharia gravado (E167)."""
+
+    async def ler(_match_id):
+        return respostas, {}
+
+    monkeypatch.setattr(service, "_read_accepting", ler)
+
+
 @pytest.mark.asyncio
 async def test_restore_session_restores_pending_acceptance_with_remaining_timer(
     monkeypatch,
@@ -24,12 +33,12 @@ async def test_restore_session_restores_pending_acceptance_with_remaining_timer(
         "_start_timer",
         lambda match_id, timeout_seconds: timer_calls.append((match_id, timeout_seconds)),
     )
+    _no_banco(monkeypatch, service, {"Blue1#BR1": True})
 
     try:
         outcome = await service.restore_session(
             match_id=501,
             player_names=["Blue1#BR1", "Red1#BR1"],
-            player_statuses={"Blue1#BR1": True},
             started_at=started_at,
             timeout_seconds=30,
         )
@@ -70,15 +79,12 @@ async def test_restore_session_reconciles_completed_acceptance(monkeypatch) -> N
         )
 
     monkeypatch.setattr(service, "_complete_acceptance", fake_complete)
+    _no_banco(monkeypatch, service, {"Blue1#BR1": True, "Red1#BR1": True})
 
     try:
         outcome = await service.restore_session(
             match_id=502,
             player_names=["Blue1#BR1", "Red1#BR1"],
-            player_statuses={
-                "Blue1#BR1": True,
-                "Red1#BR1": True,
-            },
             started_at=datetime(2026, 4, 2, 23, 10, tzinfo=timezone.utc),
         )
 

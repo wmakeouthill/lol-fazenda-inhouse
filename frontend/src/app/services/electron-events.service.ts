@@ -297,43 +297,4 @@ export class ElectronEventsService {
     return !!(globalThis.window.electronAPI && globalThis.window.electronAPI.isElectron());
   }
 
-  /**
-   * ✅ Limpar eventos (útil para evitar memory leaks)
-   * ✅ MODERNIZADO: Usar signal.set() ao invés de Subject.next()
-   */
-  public clearEvents() {
-    this.matchFound.set(null);
-    this.draftStarted.set(null);
-    this.gameStarted.set(null);
-    this.matchLinked.set(null);
-    this.gameEnded.set(null);
-    this.gameLpUpdate.set(null);
-    this.matchCancelled.set(null);
-    this.draftCancelled.set(null);
-    this.gameCancelled.set(null);
-  }
-
-  /**
-   * ✅ Obter último evento de match_found
-   * ✅ MODERNIZADO: Usar signal() ao invés de Subject.value
-   */
-  public getLastMatchFound(): any {
-    return this.matchFound();
-  }
-
-  /**
-   * ✅ Obter último evento de draft_started
-   * ✅ MODERNIZADO: Usar signal() ao invés de Subject.value
-   */
-  public getLastDraftStarted(): any {
-    return this.draftStarted();
-  }
-
-  /**
-   * ✅ Obter último evento de match_cancelled
-   * ✅ MODERNIZADO: Usar signal() ao invés de Subject.value
-   */
-  public getLastMatchCancelled(): any {
-    return this.matchCancelled();
-  }
 }

@@ -824,8 +824,11 @@ class DiscordService:
     ) -> tuple[str, str]:
         """Cria canais de voz temporários para a partida.
 
-        Retorna (blue_channel_id, red_channel_id).
+        Retorna (blue_channel_id, red_channel_id). Pedido repetido devolve o mesmo par.
         """
+        if match_id in self._match_channels:
+            return self._match_channels[match_id]
+
         if not self._bot or self._status != BotStatus.CONNECTED:
             raise DiscordError(BOT_NOT_CONNECTED)
 

@@ -272,6 +272,22 @@ describe('Aceite, cancelamento e contadores', () => {
     fixture.destroy();
   });
 
+  it('E170: o aviso de início repetido não reabre o draft de quem já está dentro', () => {
+    const fixture = TestBed.createComponent(App);
+    const app = fixture.componentInstance as any;
+    app.currentPlayer = eu;
+    const eventos = TestBed.inject(ElectronEventsService);
+    eventos.draftStarted.set({ matchId: 7, version: 3, timeRemaining: 30 });
+    fixture.detectChanges();
+    const antes = app.draftData;
+
+    eventos.draftStarted.set({ matchId: 7, version: 3, timeRemaining: 30 });
+    fixture.detectChanges();
+
+    expect(app.draftData).toBe(antes);
+    fixture.destroy();
+  });
+
   it('E78: confirmação de outra partida não tira do draft atual', () => {
     const app = novoApp();
     app.inDraftPhase = true;

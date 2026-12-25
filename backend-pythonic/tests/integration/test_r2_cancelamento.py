@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+from types import SimpleNamespace
+from unittest.mock import MagicMock
 
+import discord
 import pytest
 
+from app.infrastructure.database import session as sessao_do_app
 from tests.integration.conftest import Api, ate, consultar, nomes, sessao_de
 
 
@@ -275,3 +279,288 @@ async def test_e126_a_consulta_da_partida_em_aceite_diz_o_tempo_que_falta(api: A
     assert corpo["matchId"] == partida and corpo["acceptedCount"] == 9, corpo
     assert 0 < corpo["secondsRemaining"] < 30, corpo
     assert corpo["version"] >= 9, corpo
+
+
+async def _formar_sem_aceite(api: Api, monkeypatch: pytest.MonkeyPatch, dez: list[str]) -> int:
+    """A formação grava a partida e cai antes de montar o aceite."""
+    from app.infrastructure.tasks import matchmaking_orchestrator_task as orquestrador
+
+    async def cai(*_, **__):
+        raise ConnectionError("banco piscou depois do commit")
+
+    await api.enfileirar(dez)
+    with monkeypatch.context() as falha:
+        falha.setattr(orquestrador, "publish_queue_update", cai)
+        return await api.formar()
+
+
+def _entre_a_leitura_e_a_remontagem(monkeypatch: pytest.MonkeyPatch, acao) -> None:
+    """Roda `acao` uma vez, depois que a varredura leu a partida e antes de remontar o aceite."""
+    from app.application.services.match_session_recovery_service import (
+        MatchSessionRecoveryService,
+    )
+
+    ler = MatchSessionRecoveryService._load_acceptance_statuses
+    feito: list[int] = []
+
+    async def ler_e_agir(self, partida):
+        lido = await ler(self, partida)
+        if not feito:
+            feito.append(1)
+            await acao()
+        return lido
+
+    monkeypatch.setattr(MatchSessionRecoveryService, "_load_acceptance_statuses", ler_e_agir)
+
+
+async def test_e167_cancelada_no_meio_da_varredura_nao_volta_a_chamar_para_o_aceite(
+    api: Api, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.application.services.match_acceptance_service import get_match_acceptance_service
+    from app.infrastructure.cache.state_manager import state_manager
+    from tests.integration.test_r2_falhas import _varrer
+
+    dez = nomes()
+    partida = await _formar_sem_aceite(api, monkeypatch, dez)
+
+    async def cancela() -> None:
+        assert (await _cancelar(api, partida, dez[0])).status_code == 200
+
+    _entre_a_leitura_e_a_remontagem(monkeypatch, cancela)
+    await _varrer()
+
+    assert _eventos(api, "match.found", "match.cancelled") == ["match.cancelled"]
+    assert not get_match_acceptance_service().is_live(partida)
+    assert await state_manager.get_acceptance_state(partida) is None
+    # sem aceite montado, o aviso ainda chega aos 10
+    aviso = next(dados for evento, dados in api.eventos if evento == "match.cancelled")
+    assert sorted(aviso["customSessionIds"]) == sorted(sessao_de(nome) for nome in dez)
+
+
+async def test_e167_app_reaberto_no_meio_da_varredura_consegue_aceitar(
+    api: Api, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.application.services.session_takeover_service import take_over_session
+    from tests.integration.test_r2_falhas import _varrer
+
+    dez = nomes()
+    partida = await _formar_sem_aceite(api, monkeypatch, dez)
+    nova = sessao_de(dez[0])[:-1] + "2"
+
+    async def reabre() -> None:
+        assert await take_over_session(dez[0], nova)
+
+    _entre_a_leitura_e_a_remontagem(monkeypatch, reabre)
+    await _varrer()
+
+    resposta = await api.aceitar(partida, dez[0], sessao=nova)
+    assert resposta.status_code == 200, resposta.text
+
+
+async def test_e168_discord_lento_nao_atrasa_o_jogo(
+    api: Api, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.application.services.draft_service import get_draft_service
+    from app.infrastructure.cache.concurrency import event_bus
+    from app.infrastructure.config.settings import settings
+    from app.infrastructure.external import BotStatus
+    from app.interfaces.discord import event_bridge as ponte
+
+    chamadas: list[tuple[str, int]] = []
+
+    class DiscordLento:
+        status = BotStatus.CONNECTED
+        is_connected = True
+
+        def set_guild_config(self, _config) -> None:
+            pass
+
+        async def cleanup_match_channels(self, _guild, partida):
+            await asyncio.sleep(3)
+            chamadas.append(("limpou", partida))
+            return 0
+
+        async def create_match_channels(self, _guild, partida):
+            chamadas.append(("criou", partida))
+            return "1", "2"
+
+        async def move_match_players_to_channels(self, *_):
+            return {}
+
+    servico = DiscordLento()
+
+    async def obter(*_, **__):
+        return servico
+
+    monkeypatch.setattr(ponte, "get_discord_service", obter)
+    monkeypatch.setattr(ponte, "_BRIDGES_REGISTERED", False)
+    monkeypatch.setattr(settings, "DISCORD_BOT_TOKEN", "ficticio")
+    monkeypatch.setattr(settings, "DISCORD_GUILD_ID", "1")
+    monkeypatch.setattr(
+        event_bus, "_subscribers", {k: list(v) for k, v in event_bus._subscribers.items()}
+    )
+    ponte.register_discord_event_bridges()
+
+    async def abriu(partida: int) -> bool:
+        return partida in get_draft_service()._active_timers
+
+    primeira, segunda = nomes(10, "A"), nomes(10, "B")
+    await api.enfileirar(primeira)
+    partida_a = await api.formar()
+    await api.enfileirar(segunda)
+    relogio = asyncio.get_running_loop().time
+    inicio = relogio()
+
+    assert (await _cancelar(api, partida_a, primeira[0])).status_code == 200
+    partida_b = await api.formar()
+    for nome in segunda:
+        assert (await api.aceitar(partida_b, nome)).status_code == 200
+    assert await ate(lambda: abriu(partida_b), 10)
+
+    assert relogio() - inicio < 3, "o jogo esperou o Discord"
+    await ponte.stop_discord_event_bridges()
+    # em ordem, e o desligamento espera o que já estava na fila
+    assert chamadas == [("limpou", partida_a), ("criou", partida_b)]
+
+
+async def test_e170_draft_retomado_antes_da_primeira_escolha_avisa_os_dez(
+    api: Api, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.application.services.draft_persistence_service import DraftPersistenceService
+    from app.application.services.draft_service import get_draft_service
+    from tests.integration.test_r2_falhas import _varrer
+
+    gravar = DraftPersistenceService._update_pick_ban_data
+    caiu: list[int] = []
+
+    async def grava_e_cai(self, partida, dados):
+        resultado = await gravar(self, partida, dados)
+        if dados.get("phase") == "draft" and not caiu:
+            caiu.append(1)
+            raise ConnectionError("caiu depois do commit")
+        return resultado
+
+    monkeypatch.setattr(DraftPersistenceService, "_update_pick_ban_data", grava_e_cai)
+    dez = nomes()
+    partida = await _ate_o_decimo_aceite(api, dez)
+    assert (await api.aceitar(partida, dez[9])).status_code == 200
+
+    async def falhou() -> bool:
+        return bool(caiu)
+
+    assert await ate(falhou)
+    await asyncio.sleep(0.2)
+    assert _eventos(api, "draft.draft_started") == []
+
+    await _varrer()
+
+    assert partida in get_draft_service()._active_timers
+    assert _eventos(api, "draft.draft_started") == ["draft.draft_started"]
+    aviso = next(dados for evento, dados in api.eventos if evento == "draft.draft_started")
+    assert aviso["version"] == (await api.dados_do_draft(partida))["version"]
+
+
+class _Guilda:
+    """Servidor do Discord de mentira: só o que criar e apagar canal de voz usa."""
+
+    def __init__(self) -> None:
+        self.voice_channels: list = []
+        self.criados = 0
+        self.ao_criar = None
+
+    async def create_voice_channel(self, name, category=None):
+        self.criados += 1
+        if self.ao_criar:
+            acao, self.ao_criar = self.ao_criar, None
+            await acao()
+        canal = MagicMock(spec=discord.VoiceChannel)
+        canal.id, canal.name, canal.members = 100 + self.criados, name, []
+
+        async def apagar(**_):
+            self.voice_channels.remove(canal)
+
+        canal.delete = apagar
+        self.voice_channels.append(canal)
+        return canal
+
+    def get_channel(self, canal_id):
+        return next((c for c in self.voice_channels if c.id == canal_id), None)
+
+
+@pytest.fixture
+async def guilda(api: Api, monkeypatch: pytest.MonkeyPatch):
+    from app.infrastructure.cache.concurrency import event_bus
+    from app.infrastructure.config.settings import settings
+    from app.infrastructure.external import BotStatus
+    from app.infrastructure.external.discord_service import DiscordService
+    from app.interfaces.discord import event_bridge as ponte
+
+    servidor = _Guilda()
+    servico = DiscordService("ficticio", {})
+    servico._bot = SimpleNamespace(get_guild=lambda _: servidor)
+    servico._status = BotStatus.CONNECTED
+
+    async def obter(*_, **__):
+        servidor.conexoes_presas = sessao_do_app.AsyncSessionLocal.kw["bind"].pool.checkedout()
+        return servico
+
+    monkeypatch.setattr(ponte, "get_discord_service", obter)
+    monkeypatch.setattr(ponte, "_BRIDGES_REGISTERED", False)
+    monkeypatch.setattr(settings, "DISCORD_BOT_TOKEN", "ficticio")
+    monkeypatch.setattr(settings, "DISCORD_GUILD_ID", "1")
+    monkeypatch.setattr(
+        event_bus, "_subscribers", {k: list(v) for k, v in event_bus._subscribers.items()}
+    )
+    ponte.register_discord_event_bridges()
+    yield servidor
+    await ponte.stop_discord_event_bridges()
+
+
+async def _discord_em_dia() -> None:
+    from app.interfaces.discord import event_bridge as ponte
+
+    await asyncio.wait_for(ponte._pending.join(), 5)
+
+
+async def _avisar_aceite(partida: int) -> None:
+    from app.infrastructure.cache.concurrency import event_bus
+
+    await event_bus.publish("match.all_accepted", {"match_id": partida})
+    await _discord_em_dia()
+
+
+async def test_e168_aceite_repetido_nao_cria_outro_par_de_canais(api: Api, guilda: _Guilda) -> None:
+    partida = await api.ate_o_draft(nomes())
+    await _discord_em_dia()
+
+    await _avisar_aceite(partida)
+
+    assert guilda.criados == 2
+    assert guilda.conexoes_presas == 0, "esperou o bot com conexão do banco aberta"
+
+
+async def test_e168_partida_cancelada_antes_nao_ganha_canais(api: Api, guilda: _Guilda) -> None:
+    dez = nomes()
+    partida = await _ate_o_decimo_aceite(api, dez)
+    assert (await _cancelar(api, partida, dez[0])).status_code == 200
+
+    await _avisar_aceite(partida)
+
+    assert guilda.criados == 0
+
+
+async def test_e168_partida_encerrada_durante_a_criacao_nao_fica_com_canais(
+    api: Api, guilda: _Guilda
+) -> None:
+    async def encerra() -> None:
+        # o fim chega sem aviso na fila: só a releitura depois de criar pega
+        await consultar("update custom_matches set status = 'cancelled'")
+
+    partida = await _ate_o_decimo_aceite(api, nomes())
+    await consultar("update custom_matches set status = 'draft' where id = $1", partida)
+    guilda.ao_criar = encerra
+
+    await _avisar_aceite(partida)
+
+    assert guilda.criados == 2
+    assert guilda.voice_channels == []

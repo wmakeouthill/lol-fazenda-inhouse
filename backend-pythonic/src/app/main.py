@@ -40,16 +40,17 @@ from app.infrastructure.tasks.base import get_task_manager
 from app.infrastructure.tasks.champion_refresh_task import ChampionRefreshTask
 from app.infrastructure.tasks.cleanup_task import CleanupTask
 from app.infrastructure.tasks.discord_broadcast_task import DiscordBroadcastTask
-from app.infrastructure.tasks.draft_timeout_task import DraftTimeoutTask
 from app.infrastructure.tasks.game_monitoring_task import GameMonitoringTask
-from app.infrastructure.tasks.match_acceptance_timeout_task import MatchAcceptanceTimeoutTask
 from app.infrastructure.tasks.match_recovery_task import MatchRecoveryTask
 from app.interfaces.api.sessionless_response import SessionlessJSONResponse
 from app.infrastructure.tasks.matchmaking_orchestrator_task import MatchmakingOrchestratorTask
 from app.infrastructure.tasks.queue_broadcast_task import QueueBroadcastTask
 from app.application.services.database_seeder_service import DatabaseSeederService
 from app.interfaces.websocket.event_bridge import register_realtime_event_bridges
-from app.interfaces.discord.event_bridge import register_discord_event_bridges
+from app.interfaces.discord.event_bridge import (
+    register_discord_event_bridges,
+    stop_discord_event_bridges,
+)
 from app.interfaces.api.v1.routers import (
     admin_router,
     champion_router,
@@ -213,8 +214,6 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     # task_manager.register(MatchmakingOrchestratorTask())  # ← NOVO: Matchmaking automático
     # task_manager.register(CleanupTask())
     # task_manager.register(DiscordBroadcastTask())
-    # task_manager.register(MatchAcceptanceTimeoutTask(acceptance_service))
-    # task_manager.register(DraftTimeoutTask(draft_service))
     # task_manager.register(GameMonitoringTask(monitoring_service))
     # # task_manager.register(ChampionRefreshTask(champion_service))
     # # task_manager.register(ChampionRefreshTask(champion_service))
@@ -245,6 +244,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     
     # Parar servidor gRPC
     await stop_grpc_server()
+    await stop_discord_event_bridges()
 
     # Fecha pool do banco
     await single_instance.close()

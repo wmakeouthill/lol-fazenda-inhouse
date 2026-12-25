@@ -335,11 +335,6 @@ class StateManager:
                 return True
             return False
     
-    async def get_all_acceptance_states(self) -> list[AcceptanceState]:
-        """Retorna todas as sessões de aceitação ativas."""
-        async with self._lock:
-            return list(self._acceptances.values())
-    
     # === Draft Management ===
     
     async def create_draft(
@@ -407,11 +402,6 @@ class StateManager:
                 del self._drafts[match_id]
                 return True
             return False
-    
-    async def get_all_draft_states(self) -> list[DraftState]:
-        """Retorna todos os drafts ativos."""
-        async with self._lock:
-            return list(self._drafts.values())
     
     # === Utilities ===
     

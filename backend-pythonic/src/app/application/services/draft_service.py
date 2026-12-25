@@ -352,6 +352,9 @@ class DraftService:
             await self._await_confirmations(match_id, action_started_at)
             return "confirmation_pending"
         await self._activate_timer_task(match_id)
+        if current_index == 0:
+            # a abertura pode ter caído antes do aviso; quem já está dentro o ignora pela versão
+            await self._broadcast_draft_update(match_id, "draft_started")
         return "restored"
 
     async def _restart_action_clock(
@@ -898,29 +901,6 @@ class DraftService:
         """Retorna segundos restantes do timer."""
         draft = await state_manager.get_draft_state(match_id)
         return draft.timer_remaining if draft else 0
-    
-    async def get_active_drafts(self) -> list[dict]:
-        """
-        Retorna lista de drafts ativos.
-        Usado pela task de timeout.
-        """
-        drafts = await state_manager.get_all_draft_states()
-        return [
-            self._build_active_draft_summary(draft)
-            for draft in drafts
-            if not draft.is_complete
-        ]
-    
-    async def handle_timeout(self, match_id: int) -> int:
-        """
-        Processa timeout de uma ação de draft.
-        Executa auto-pick aleatório.
-        """
-        await self.auto_pick_random(match_id)
-        draft = await state_manager.get_draft_state(match_id)
-        if not draft:
-            return 0
-        return draft.timer_remaining
     
     async def cancel_draft(
         self,
@@ -1758,27 +1738,6 @@ class DraftService:
             return value.value
         return value
 
-    def _build_active_draft_summary(self, draft: DraftState) -> dict:
-        """Monta resumo de draft ativo para tarefas de timeout."""
-        current_slot = (
-            DRAFT_ORDER[draft.current_action_index]
-            if draft.current_action_index < self.TOTAL_ACTIONS
-            else None
-        )
-        if current_slot:
-            action_info = {
-                "type": current_slot.action_type.value,
-                "team": current_slot.team.value,
-                "started_at": draft.current_action_started_at,
-            }
-        else:
-            action_info = {}
-
-        return {
-            "match_id": draft.match_id,
-            "current_action": action_info,
-        }
-    
     def _format_picks(
         self,
         team_players: dict[str, DraftPlayerState],

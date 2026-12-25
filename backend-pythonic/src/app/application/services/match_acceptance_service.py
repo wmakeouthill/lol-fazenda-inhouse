@@ -173,10 +173,8 @@ class MatchAcceptanceService:
         self,
         match_id: int,
         player_names: list[str],
-        player_statuses: Optional[dict[str, Optional[bool]]] = None,
         started_at: Optional[datetime] = None,
         timeout_seconds: Optional[int] = None,
-        player_session_ids: Optional[dict[str, str]] = None,
         version: int = 0,
         announce_if_new: bool = False,
     ) -> str:
@@ -184,7 +182,8 @@ class MatchAcceptanceService:
         Reconstroi sessao de aceitacao em memoria a partir do estado persistido.
 
         Nao reenfileira `match_found`; apenas religa timer ou reconcilia o estado
-        terminal que ficou salvo no banco apos um restart.
+        terminal que ficou salvo no banco apos um restart. Responde "skipped" se a
+        partida já saiu do aceite.
         """
         timeout = timeout_seconds or self._timeout_seconds
         normalized_started_at = started_at or _utcnow()
@@ -194,42 +193,55 @@ class MatchAcceptanceService:
         outcome = "restored"
         declined_by: Optional[str] = None
 
-        async with self._lock:
-            self._stop_timer(match_id)
+        # quem manda é o banco, relido com a formação travada: cancelamento e troca de
+        # sessão passam por ela, então nada muda entre a releitura e o aviso
+        async with DistributedLock("formation").acquire():
+            async with self._lock:
+                saved = await self._read_accepting(match_id)
+                if saved is None:
+                    return "skipped"
+                player_statuses, player_session_ids = saved
 
-            nunca_avisada = await state_manager.get_acceptance_state(match_id) is None
-            await state_manager.remove_acceptance(match_id)
-            state = await state_manager.create_acceptance(
-                match_id=match_id,
-                player_names=player_names,
-                timeout_seconds=timeout,
-                player_session_ids=player_session_ids,
-            )
-            state.started_at = normalized_started_at
-            state.version = version
+                self._stop_timer(match_id)
 
-            for player_name, accepted in (player_statuses or {}).items():
-                if player_name in state.players:
-                    state.players[player_name] = accepted
-
-            if state.all_accepted:
-                outcome = "completed"
-            elif state.any_declined:
-                outcome = "declined"
-                declined_by = next(
-                    (
-                        player_name
-                        for player_name, accepted in state.players.items()
-                        if accepted is False
-                    ),
-                    None,
+                nunca_avisada = await state_manager.get_acceptance_state(match_id) is None
+                await state_manager.remove_acceptance(match_id)
+                state = await state_manager.create_acceptance(
+                    match_id=match_id,
+                    player_names=player_names,
+                    timeout_seconds=timeout,
+                    player_session_ids=player_session_ids,
                 )
-            elif state.is_expired:
-                outcome = "timed_out"
-            else:
-                elapsed = (_utcnow() - state.started_at).total_seconds()
-                remaining_seconds = max(1, int(state.timeout_seconds - elapsed))
-                self._start_timer(match_id, remaining_seconds)
+                state.started_at = normalized_started_at
+                state.version = version
+
+                for player_name, accepted in player_statuses.items():
+                    if player_name in state.players:
+                        state.players[player_name] = accepted
+
+                if state.all_accepted:
+                    outcome = "completed"
+                elif state.any_declined:
+                    outcome = "declined"
+                    declined_by = next(
+                        (
+                            player_name
+                            for player_name, accepted in state.players.items()
+                            if accepted is False
+                        ),
+                        None,
+                    )
+                elif state.is_expired:
+                    outcome = "timed_out"
+                else:
+                    elapsed = (_utcnow() - state.started_at).total_seconds()
+                    remaining_seconds = max(1, int(state.timeout_seconds - elapsed))
+                    self._start_timer(match_id, remaining_seconds)
+
+            if outcome == "restored" and announce_if_new and nunca_avisada:
+                await self._announce_match_found(
+                    match_id, player_names, timeout, player_session_ids
+                )
 
         if outcome == "completed":
             await self._complete_acceptance(match_id, success=True)
@@ -242,18 +254,33 @@ class MatchAcceptanceService:
         elif outcome == "timed_out":
             await self._handle_timeout(match_id)
         else:
-            if announce_if_new and nunca_avisada:
-                # um cancelamento passa pela mesma trava e leva o aceite embora
-                async with DistributedLock("formation").acquire():
-                    if await state_manager.get_acceptance_state(match_id):
-                        await self._announce_match_found(
-                            match_id, player_names, timeout, player_session_ids
-                        )
             self._schedule_bot_accepts(
                 match_id, [n for n, ok in state.players.items() if ok is None]
             )
 
         return outcome
+
+    async def _read_accepting(
+        self, match_id: int
+    ) -> Optional[tuple[dict[str, Optional[bool]], dict[str, str]]]:
+        """Respostas e sessões gravadas da partida, ou None se ela já saiu do aceite."""
+        from app.domain.entities.match import Match
+        from app.domain.entities.match_acceptance import MatchAcceptance
+        from app.infrastructure.database.session import AsyncSessionLocal
+
+        async with AsyncSessionLocal() as session:
+            match = await session.get(Match, match_id)
+            if not match or match.status != MatchStatus.ACCEPTING.value:
+                return None
+            rows = await session.execute(
+                select(MatchAcceptance.summoner_name, MatchAcceptance.accepted)
+                .where(MatchAcceptance.match_id == match_id)
+            )
+            return dict(rows.all()), {
+                entry["summonerName"]: entry["customSessionId"]
+                for entry in match.participants_data or []
+                if entry.get("customSessionId")
+            }
     
     async def accept(
         self,
@@ -507,29 +534,6 @@ class MatchAcceptanceService:
         
         return removed
     
-    async def get_active_sessions(self) -> list[dict]:
-        """
-        Retorna lista de sessões de aceitação ativas.
-        Usado pela task de timeout.
-        """
-        sessions = await state_manager.get_all_acceptance_states()
-        return [
-            {
-                "match_id": session.match_id,
-                "players": session.players,
-                "expires_at": session.expires_at,
-            }
-            for session in sessions
-            if not session.is_expired and not session.all_accepted and not session.any_declined
-        ]
-    
-    async def handle_timeout(self, match_id: int) -> None:
-        """
-        Processa timeout de aceitação.
-        Método público para a task de timeout.
-        """
-        await self._handle_timeout(match_id)
-    
     # === Private Methods ===
     
     def _stop_timer(self, match_id: int) -> None:
@@ -613,10 +617,6 @@ class MatchAcceptanceService:
             )
             
             # Separa jogadores
-            accepted_players = [
-                name for name, status in state.players.items() 
-                if status is True
-            ]
             declined_players = [
                 name for name, status in state.players.items()
                 if status is False

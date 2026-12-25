@@ -50,8 +50,6 @@ def register_realtime_event_bridges() -> None:
     event_bus.subscribe("draft.confirmed", _handle_draft_confirmed)
     
     # Queue
-    event_bus.subscribe("queue.player_joined", _handle_queue_player_joined)
-    event_bus.subscribe("queue.player_left", _handle_queue_player_left)
     event_bus.subscribe("queue.queue_update", _handle_queue_update)
     _BRIDGES_REGISTERED = True
 
@@ -502,36 +500,6 @@ async def _handle_match_started(data: dict) -> None:
     await _send_to_match_players(match_id, message)
     logger.info(f"[EventBridge] Match started: match_id={match_id}")
 
-
-async def _handle_queue_player_joined(data: dict) -> None:
-    """Propaga entrada de jogador na fila via WebSocket."""
-    summoner_name = data.get("summonerName") or data.get("summoner_name")
-    if not summoner_name:
-        return
-        
-    # Notifica o próprio jogador (se conectado via WS)
-    await ws_manager.send_to_summoner(
-        summoner_name, 
-        WebSocketMessage(
-            type=WebSocketMessageType.QUEUE_PLAYER_JOINED,
-            data={"summonerName": summoner_name, "position": data.get("position"), "queueSize": data.get("queueSize")}
-        )
-    )
-
-async def _handle_queue_player_left(data: dict) -> None:
-    """Propaga saída de jogador da fila via WebSocket."""
-    summoner_name = data.get("summonerName") or data.get("summoner_name")
-    if not summoner_name:
-        return
-
-    # Notifica o próprio jogador
-    await ws_manager.send_to_summoner(
-        summoner_name, 
-        WebSocketMessage(
-            type=WebSocketMessageType.QUEUE_PLAYER_LEFT,
-            data={"summonerName": summoner_name}
-        )
-    )
 
 async def _handle_queue_update(data: dict) -> None:
     """Propaga atualização geral da fila."""

@@ -26,6 +26,7 @@ from app.domain.schemas.match_schema import (
     MatchResponse,
     MatchUpdate,
 )
+from app.infrastructure.cache.state_manager import state_manager
 from app.infrastructure.cache.concurrency import DistributedLock, event_bus, match_stage_lock
 
 logger = logging.getLogger(__name__)
@@ -198,6 +199,7 @@ class MatchService:
             MatchAlreadyStartedError: Não pode cancelar partida finalizada
         """
         await self._match_repo.commit()  # sem conexão presa enquanto espera a trava
+        sessions = None  # só preenchido quando o cancelamento foi no aceite
         # formação em curso termina antes: o match.found não sai depois do cancelamento
         async with DistributedLock("formation").acquire():
             match = await self._match_repo.get_by_id(match_id)
@@ -222,13 +224,22 @@ class MatchService:
                 await self._match_repo.commit()  # solta a conexão antes de abrir outra
                 cancelled = await acceptance.cancel_while_accepting(match_id, cancel_reason)
                 if cancelled is not None:
-                    # avisa antes de remover o aceite: o aviso usa as sessões guardadas nele
-                    await self.publish_cancel_event(
-                        cancelled, MatchStatus.ACCEPTING, cancel_reason
-                    )
+                    state = await state_manager.get_acceptance_state(match_id)
+                    # sem aceite montado, as sessões gravadas na partida
+                    sessions = list(state.player_session_ids.values()) if state else [
+                        entry["customSessionId"]
+                        for entry in cancelled.participants_data or []
+                        if entry.get("customSessionId")
+                    ]
                     await acceptance.cancel(match_id, cancel_reason)
-                    return self._to_response(cancelled)
-                # saiu do aceite nesse meio tempo: cancela a etapa em que está agora
+                # None: saiu do aceite nesse meio tempo, cancela a etapa em que está agora
+
+        # fora da trava: quem escuta não segura a formação dos outros
+        if sessions is not None:
+            await self.publish_cancel_event(
+                cancelled, MatchStatus.ACCEPTING, cancel_reason, sessions
+            )
+            return self._to_response(cancelled)
 
         async with match_stage_lock(match_id).acquire():
             match = await self._match_repo.get_by_id_for_update(match_id)
@@ -444,11 +455,12 @@ class MatchService:
         match: Match,
         previous_status: MatchStatus,
         reason: str,
+        session_ids: Optional[list[str]] = None,
     ) -> None:
-        await event_bus.publish(
-            self._resolve_cancel_event_type(previous_status),
-            self._build_cancel_event_payload(match, reason),
-        )
+        payload = self._build_cancel_event_payload(match, reason)
+        if session_ids:
+            payload["customSessionIds"] = session_ids
+        await event_bus.publish(self._resolve_cancel_event_type(previous_status), payload)
 
     def _build_cancel_event_payload(
         self,

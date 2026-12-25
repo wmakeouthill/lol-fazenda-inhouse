@@ -139,10 +139,6 @@ async def test_match_session_recovery_restores_accepting_and_draft_matches() -> 
     assert acceptance_service.calls[0]["match_id"] == 91
     # o 25 gravado é o tempo da vez do draft; o aceite usa o configurado
     assert acceptance_service.calls[0]["timeout_seconds"] == 30
-    assert acceptance_service.calls[0]["player_statuses"] == {
-        "Blue1#BR1": True,
-        "Red1#BR1": False,
-    }
     assert restored_drafts == [
         {
             "match_id": 92,

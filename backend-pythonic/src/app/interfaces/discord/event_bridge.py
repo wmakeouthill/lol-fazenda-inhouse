@@ -5,13 +5,18 @@ Conecta eventos do event_bus com ações do Discord:
 - match.all_accepted  → cria canais temporários de time e move os jogadores
 - game.ended          → move todos dos canais para o lobby e deleta os canais
 - match.cancelled     → idem ao game.ended
+
+O Discord consome numa fila própria, em ordem: quem publica o aviso não espera o bot.
 """
 
 from __future__ import annotations
 
+import asyncio
 import logging
-from typing import Optional, cast
+from contextlib import suppress
+from typing import Awaitable, Callable, Optional, cast
 
+from app.domain.enums.match_status import MatchStatus
 from app.infrastructure.cache.concurrency import event_bus
 from app.infrastructure.config.settings import settings
 from app.infrastructure.database.session import AsyncSessionLocal
@@ -31,6 +36,56 @@ from app.infrastructure.repositories import (
 logger = logging.getLogger(__name__)
 
 _BRIDGES_REGISTERED = False
+_SLOW_SECONDS = 30  # o bot sozinho leva até 30 s para ligar
+_pending: Optional[asyncio.Queue] = None
+_worker: Optional[asyncio.Task] = None
+
+
+def _later(handler: Callable[[dict], Awaitable[None]]) -> Callable[[dict], Awaitable[None]]:
+    async def enqueue(data: dict) -> None:
+        global _pending, _worker
+        if _worker is None or _worker.done():
+            _pending = asyncio.Queue()
+            _worker = asyncio.create_task(_consume(_pending))
+        _pending.put_nowait((handler, data))
+
+    return enqueue
+
+
+async def _consume(pending: asyncio.Queue) -> None:
+    while True:
+        handler, data = await pending.get()
+        task = asyncio.ensure_future(handler(data))
+        try:
+            done, _ = await asyncio.wait({task}, timeout=_SLOW_SECONDS)
+            if not done:
+                logger.warning(
+                    "[DiscordBridge] %s demorando mais de %s s (match=%s)",
+                    handler.__name__, _SLOW_SECONDS, data.get("match_id") or data.get("matchId"),
+                )
+            await task
+        except asyncio.CancelledError:
+            task.cancel()
+            raise
+        except Exception:
+            logger.exception("[DiscordBridge] Falha em %s", handler.__name__)
+        finally:
+            pending.task_done()
+
+
+async def stop_discord_event_bridges(timeout_seconds: float = 10) -> None:
+    """Desligamento: termina o que já está na fila, sem segurar o servidor além do prazo."""
+    global _pending, _worker
+    if _worker is None:
+        return
+    try:
+        await asyncio.wait_for(_pending.join(), timeout_seconds)
+    except asyncio.TimeoutError:
+        logger.warning("[DiscordBridge] %s ações do Discord ficaram para trás", _pending.qsize())
+    _worker.cancel()
+    with suppress(asyncio.CancelledError):
+        await _worker
+    _pending = _worker = None
 
 
 def register_discord_event_bridges() -> None:
@@ -38,21 +93,21 @@ def register_discord_event_bridges() -> None:
     if _BRIDGES_REGISTERED:
         return
 
-    event_bus.subscribe("match.all_accepted", _handle_match_all_accepted)
+    event_bus.subscribe("match.all_accepted", _later(_handle_match_all_accepted))
 
     # Finalização normal — publicado pelo match_completion_service e game_monitoring_service
-    event_bus.subscribe("game.ended", _handle_game_ended)
+    event_bus.subscribe("game.ended", _later(_handle_game_ended))
     # Publicado pelo game_monitoring_task após confirmar fim via LCU
-    event_bus.subscribe("game.completed", _handle_game_ended)
+    event_bus.subscribe("game.completed", _later(_handle_game_ended))
 
     # Cancelamento pode acontecer em fases diferentes — cada uma publica um evento diferente:
     # "match.cancelled"  → cancelado durante aceitação/pendente
     # "draft.cancelled"  → cancelado durante o draft
     # "game.cancelled"   → cancelado com partida em andamento
-    event_bus.subscribe("match.cancelled", _handle_match_cancelled)
-    event_bus.subscribe("draft.cancelled", _handle_match_cancelled)
-    event_bus.subscribe("game.cancelled", _handle_match_cancelled)
-    event_bus.subscribe("game.timeout", _handle_match_cancelled)
+    event_bus.subscribe("match.cancelled", _later(_handle_match_cancelled))
+    event_bus.subscribe("draft.cancelled", _later(_handle_match_cancelled))
+    event_bus.subscribe("game.cancelled", _later(_handle_match_cancelled))
+    event_bus.subscribe("game.timeout", _later(_handle_match_cancelled))
 
     _BRIDGES_REGISTERED = True
     logger.info("[DiscordBridge] Bridges de eventos Discord registrados")
@@ -97,15 +152,22 @@ async def _get_discord_runtime():
                 lobby_voice_channel_id=settings.DISCORD_QUEUE_CHANNEL_ID or None,
             )
 
-        try:
-            service = await get_discord_service(token, guild_configs)
-            if service.status == BotStatus.DISCONNECTED:
-                await service.start()
-            for cfg in guild_configs.values():
-                service.set_guild_config(cfg)
-            return service
-        except Exception:
-            return get_null_discord_service()
+    # ligar o bot leva até 30 s: a conexão do banco já voltou ao pool
+    try:
+        service = await get_discord_service(token, guild_configs)
+        if service.status == BotStatus.DISCONNECTED:
+            await service.start()
+        for cfg in guild_configs.values():
+            service.set_guild_config(cfg)
+        return service
+    except Exception:
+        return get_null_discord_service()
+
+
+async def _is_over(match_id: int) -> bool:
+    async with AsyncSessionLocal() as session:
+        match = await SQLAlchemyMatchRepository(session).get_by_id(match_id)
+        return not match or match.match_status in (MatchStatus.COMPLETED, MatchStatus.CANCELLED)
 
 
 async def _resolve_guild_id() -> Optional[str]:
@@ -144,11 +206,14 @@ async def _handle_match_all_accepted(data: dict) -> None:
             logger.debug("[DiscordBridge] Discord não conectado — ignorando criação de canais")
             return
 
+        # o aviso pode ser consumido depois do fim: quem manda é o banco
+        if await _is_over(match_id):
+            return
+
         async with AsyncSessionLocal() as session:
             match_repo = SQLAlchemyMatchRepository(session)
             match = await match_repo.get_by_id(match_id)
             if not match:
-                logger.warning("[DiscordBridge] Partida %s não encontrada", match_id)
                 return
 
             link_repo = SQLAlchemyDiscordLolLinkRepository(session)
@@ -171,6 +236,9 @@ async def _handle_match_all_accepted(data: dict) -> None:
             "[DiscordBridge] Canais criados: match=%s blue=%s red=%s",
             match_id, blue_channel_id, red_channel_id,
         )
+        if await _is_over(match_id):  # acabou enquanto criava
+            await service.cleanup_match_channels(guild_id, match_id)
+            return
 
         results = await service.move_match_players_to_channels(
             guild_id, match_id, blue_ids, red_ids

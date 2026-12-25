@@ -75,20 +75,16 @@ class MatchSessionRecoveryService:
                 outcome = await self._acceptance_service.restore_session(
                     match_id=match.id,
                     player_names=player_names,
-                    player_statuses=acceptance_statuses,
                     started_at=None if only is None else self._resolve_acceptance_started_at(match),
                     version=int((match.pick_ban_data or {}).get("version") or 0),
                     # o "timeoutSeconds" gravado na partida é o da vez do draft, não o do aceite
                     timeout_seconds=self._acceptance_service.default_timeout_seconds,
-                    player_session_ids={
-                        entry["summonerName"]: entry["customSessionId"]
-                        for entry in match.participants_data or []
-                        if entry.get("customSessionId")
-                    },
                     announce_if_new=only is not None,
                 )
             except Exception:
                 logger.exception("[Retomada] aceite não retomado. match_id=%s", match.id)
+                continue
+            if outcome == "skipped":
                 continue
             restored_matches.append(
                 {
