@@ -23,6 +23,7 @@ function carregar({ lcu, grpc = {} } = {}) {
     isConnected: true,
     stream: {},
     streamState: { summonerName: "Eu#BR1", customSessionId: "player_eu_br1__install_a__session_1" },
+    confirmIdentity: async () => {},
     startStream(summonerName, customSessionId, onData) {
       this.streamState = { summonerName, customSessionId, onData };
       this.stream = {};
@@ -41,6 +42,7 @@ function carregar({ lcu, grpc = {} } = {}) {
     clearTimeout() {},
     pendingCriticalRendererEvents: new Map(),
     WebSocket: { OPEN: 1 },
+    fetch: async () => ({ json: async () => ({}) }),
     wsClient: null,
   });
   const stubs = {
@@ -51,6 +53,9 @@ function carregar({ lcu, grpc = {} } = {}) {
   vm.runInContext(
     [
       "var gatewayEventChain = Promise.resolve(); var streamStartTimer = null;",
+      "var lastIdentifiedSession = null, lastIdentificationTimestamp = 0, IDENTIFICATION_COOLDOWN = 30000;",
+      "var lastKnownPuuid = null, lastKnownSummoner = null, lastKnownCustomSessionId = null;",
+      "var currentBackendBaseUrl = 'http://falso', refusedSession = null, refusedUntil = 0;",
       funcoes,
       bloco("const GRPC_EVENT_MAPPING", "\n};"),
       bloco("const CRITICAL_RENDERER_ACK_BY_CHANNEL", "\n};"),
@@ -125,8 +130,252 @@ test("LoL demorando a subir: o canal é tentado de novo", async () => {
 
   pronto = true;
   app.esperas.pop().fn();
-  await new Promise((resolver) => setImmediate(resolver));
+  await assentar();
   assert.deepStrictEqual(app.aberturas, [["Eu#BR1", "player_eu_br1__install_a__session_1"]]);
+});
+
+const assentar = async () => {
+  for (let i = 0; i < 30; i++) await new Promise((resolver) => setImmediate(resolver));
+};
+
+function comLol(grpc = {}) {
+  const lol = { conta: null };
+  const confirmados = [];
+  const app = carregar({
+    lcu: async (_metodo, url) => {
+      if (!lol.conta) throw new Error("LoL ainda na tela de login");
+      return url.includes("current-summoner") ? { gameName: lol.conta, tagLine: "BR1" } : {};
+    },
+    grpc: {
+      stream: null,
+      streamState: null,
+      confirmIdentity: async (nome) => confirmados.push(nome),
+      ...grpc,
+    },
+  });
+  app.contexto.buildCustomSessionId = (nome) => `player_${nome}__inst__proc`;
+  const passo = async () => {
+    app.esperas.splice(0).forEach((espera) => espera.fn());
+    await assentar();
+  };
+  const ligar = async () => {
+    app.contexto.startGrpcStreamWhenReady("http://servidor");
+    await assentar();
+  };
+  return { ...app, lol, confirmados, passo, ligar };
+}
+
+test("E68: a identidade é tentada até dar certo, e só uma vez depois disso", async () => {
+  const app = comLol();
+  await app.ligar();
+  await app.passo();
+  assert.deepStrictEqual(app.confirmados, []);
+  app.lol.conta = "Eu";
+  await app.passo();
+  await app.passo();
+  assert.deepStrictEqual(app.confirmados, ["Eu#BR1"]);
+  assert.strictEqual(app.contexto.lastKnownCustomSessionId, "player_Eu#BR1__inst__proc");
+});
+
+test("E69: trocar de conta leva canal, contexto e tela para a nova", async () => {
+  const app = comLol();
+  app.contexto.fetch = () => new Promise(() => {}); // save-on-login preso
+  app.lol.conta = "Antiga";
+  await app.ligar();
+  app.lol.conta = null; // saiu da conta: o cliente reinicia
+  await app.passo();
+  assert.strictEqual(await app.contexto.getCurrentSummonerFromLCU(), "Antiga#BR1");
+  app.lol.conta = "Nova";
+  await app.passo();
+  assert.deepStrictEqual(app.aberturas.map(([nome]) => nome), ["Antiga#BR1", "Nova#BR1"]);
+  assert.strictEqual(app.contexto.lastKnownSummoner, "Nova#BR1");
+  assert.deepStrictEqual(
+    app.tela.filter((i) => i.canal === "lol-account-changed").map((i) => i.dados.summonerName),
+    ["Antiga#BR1", "Nova#BR1"]
+  );
+});
+
+test("E83: conta aberta em outro PC avisa uma vez e espera antes de insistir", async () => {
+  let tentativas = 0;
+  const app = comLol({
+    confirmIdentity: async () => {
+      tentativas++;
+      throw Object.assign(new Error("7 PERMISSION_DENIED"), { code: 7 });
+    },
+  });
+  app.lol.conta = "Eu";
+  await app.ligar();
+  await app.passo();
+  await app.passo();
+  assert.strictEqual(tentativas, 1);
+  assert.strictEqual(app.aberturas.length, 0);
+  assert.strictEqual(app.tela.filter((i) => i.canal === "lol-account-conflict").length, 1);
+});
+
+function carregarCanal(timers = []) {
+  const modulo = { exports: {} };
+  vm.runInNewContext(lerFonte("src/grpc/grpc_manager.js"), {
+    module: modulo,
+    __dirname: path.join(__dirname, "..", "src", "grpc"),
+    console: { log() {}, warn() {}, error() {} },
+    require: (nome) => (nome === "path" ? path : {}),
+    setTimeout: (fn, ms) => timers.push({ fn, ms }),
+    clearTimeout() {},
+    setInterval: (fn) => timers.push({ fn, intervalo: true }),
+    clearInterval() {},
+  });
+  return modulo.exports;
+}
+
+test("E76: sinal de vida falhou: o canal velho é fechado e outro é aberto na volta", async () => {
+  const timers = [];
+  const manager = carregarCanal(timers);
+  let falha = null;
+  let fechado = 0;
+  let reabertos = 0;
+  Object.assign(manager, {
+    client: { Heartbeat: (_pedido, ...resto) => resto.at(-1)(falha, { server_timestamp_ms: 0 }) },
+    isConnected: true,
+    stream: { cancel: () => fechado++ },
+    streamState: { summonerName: "Eu#BR1", customSessionId: "a" },
+    restoreStream: async () => reabertos++,
+  });
+  manager.startHeartbeatLoop();
+  const bater = timers.find((t) => t.intervalo).fn;
+  falha = new Error("rede caiu");
+  bater();
+  assert.strictEqual(fechado, 1);
+  assert.strictEqual(manager.stream, null);
+  falha = null;
+  bater();
+  assert.strictEqual(reabertos, 1);
+});
+
+test("E83: canal recusado por outra instalação não insiste a cada segundo e meio", async () => {
+  const timers = [];
+  const manager = carregarCanal(timers);
+  const avisos = [];
+  Object.assign(manager, {
+    client: {},
+    isConnected: true,
+    streamState: { summonerName: "Eu#BR1", customSessionId: "a" },
+    onIdentityRefused: (nome) => avisos.push(nome),
+    confirmIdentity: async () => {
+      throw Object.assign(new Error("recusado"), { code: 7 });
+    },
+  });
+  await manager.restoreStream();
+  assert.deepStrictEqual(avisos, ["Eu#BR1"]);
+  assert.strictEqual(timers.at(-1).ms, 30000);
+});
+
+test("E75: a segunda abertura do app foca a primeira e sai", () => {
+  const app = carregar();
+  const chamadas = [];
+  let aoAbrirDeNovo = null;
+  const falso = (conseguiu) => ({
+    requestSingleInstanceLock: () => conseguiu,
+    quit: () => chamadas.push("quit"),
+    on: (evento, fn) => evento === "second-instance" && (aoAbrirDeNovo = fn),
+  });
+  app.contexto.mainWindow = {
+    isDestroyed: () => false,
+    isMinimized: () => true,
+    restore: () => chamadas.push("restore"),
+    focus: () => chamadas.push("focus"),
+  };
+  assert.strictEqual(app.contexto.claimSingleInstance(falso(false)), false);
+  assert.strictEqual(app.contexto.claimSingleInstance(falso(true)), true);
+  aoAbrirDeNovo();
+  assert.deepStrictEqual(chamadas, ["quit", "restore", "focus"]);
+  assert.match(main, /if \(!claimSingleInstance\(app\)\) return;/);
+});
+
+const noPrazo = (pedido) =>
+  Promise.race([
+    pedido,
+    new Promise((_, rejeitar) => setTimeout(() => rejeitar(new Error("ficou sem resposta")), 200)),
+  ]);
+
+function pedidoMudo() {
+  const req = {
+    erro: null,
+    on: (_evento, fn) => (req.erro = fn),
+    setTimeout: (ms, fn) => globalThis.setTimeout(fn, 5, (req.prazo = ms)),
+    destroy: (erro) => req.erro(erro),
+    write() {},
+    end() {},
+  };
+  return req;
+}
+
+test("E68: pedido ao LoL que nunca responde desiste no prazo", async () => {
+  const req = pedidoMudo();
+  const contexto = vm.createContext({
+    readLockfileInfo: () => ({ protocol: "https", host: "127.0.0.1", port: 1, password: "x" }),
+    https: { Agent: class {}, request: () => req },
+    http: {},
+    URL,
+    Buffer,
+    safeLog() {},
+  });
+  vm.runInContext(main.match(/^function performLcuRequest[\s\S]*?^}/m)[0], contexto);
+  await assert.rejects(noPrazo(contexto.performLcuRequest("GET", "/x")), /LCU/);
+  assert.strictEqual(req.prazo, 5000);
+});
+
+test("E68: o mesmo prazo vale para o pedido ao LoL feito pela ponte da tela", async () => {
+  const req = pedidoMudo();
+  let exposto = null;
+  const falsos = {
+    electron: {
+      contextBridge: { exposeInMainWorld: (_nome, api) => (exposto = api) },
+      ipcRenderer: { on() {}, invoke() {}, send() {}, sendSync() {}, removeAllListeners() {} },
+    },
+    fs: { existsSync: () => true, readFileSync: () => "LeagueClient:1:1000:x:https" },
+    path,
+    https: { Agent: class {}, request: () => req },
+    url: { URL },
+  };
+  vm.runInNewContext(lerFonte("preload.js"), {
+    require: (nome) => falsos[nome] ?? {},
+    process: { env: {}, versions: {} },
+    console: { log() {}, warn() {}, error() {} },
+    Buffer,
+    setTimeout,
+    clearTimeout,
+  });
+  await assert.rejects(noPrazo(exposto.lcu.request("/x")), /LCU/);
+  assert.strictEqual(req.prazo, 5000);
+});
+
+test("E123: nomes fora do alfabeto latino viram sessões diferentes e só com ASCII", () => {
+  const { normalizeIdentityComponent: n } = carregar().contexto;
+  assert.strictEqual(n("Fulano de Tal#BR1"), "fulano_de_tal_br1");
+  const nomes = ["Łukasz#BR1", "Ľukasz#BR1", "이순신#KR1", "김유신#KR1", "😀#BR1", "🎮#BR1", "João#BR1"];
+  const sessoes = nomes.map(n);
+  assert.strictEqual(new Set(sessoes).size, nomes.length, sessoes.join(" "));
+  for (const sessao of sessoes) assert.match(sessao, /^[a-z0-9_-]+$/);
+  assert.strictEqual(n("Łukasz#BR1"), n("łukasz#br1"));
+});
+
+test("E123: nome que não cabe no cabeçalho vai codificado", () => {
+  const { encodeNameHeader } = carregar().contexto;
+  assert.strictEqual(encodeNameHeader("João 100%#BR1"), "João 100%#BR1");
+  assert.strictEqual(encodeNameHeader("Łukasz#BR1"), `utf-8''${encodeURIComponent("Łukasz#BR1")}`);
+  assert.doesNotMatch(main, /"X-Summoner-Name": (?!encodeNameHeader)/);
+});
+
+test("E71: a recusa do servidor chega à tela como o servidor escreveu", () => {
+  const { actionErrorMessage } = carregar().contexto;
+  const erro = (code, details) => Object.assign(new Error(`${code} X: ${details}`), { code, details });
+  assert.strictEqual(actionErrorMessage(erro(9, "Agora é a vez de banir.")), "Agora é a vez de banir.");
+  for (const code of [1, 4, 14]) {
+    assert.strictEqual(actionErrorMessage(erro(code, "boom")), "Sem conexão com o servidor. Tente de novo.");
+  }
+  assert.strictEqual(actionErrorMessage(erro(13, "RST_STREAM")), "Erro interno no servidor. Tente de novo.");
+  const handlers = main.slice(main.indexOf('ipcMain.handle("game-action-accept-match"'), main.indexOf('ipcMain.handle("game-action-vote-game-id"'));
+  assert.doesNotMatch(handlers, /error: error\.message/);
 });
 
 test("trocar de conta reabre o canal; a mesma sessão não reabre", () => {

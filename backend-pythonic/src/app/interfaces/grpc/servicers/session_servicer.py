@@ -38,10 +38,10 @@ class SessionServicer(session_pb2_grpc.SessionServiceServicer):
         custom_session_id = request.custom_session_id if hasattr(request, 'custom_session_id') else None
         
         if not summoner_name:
-            await context.abort(grpc.StatusCode.INVALID_ARGUMENT, "Summoner name required")
+            await context.abort(grpc.StatusCode.INVALID_ARGUMENT, "Nome de invocador não informado")
             return
         if not custom_session_id:
-            await context.abort(grpc.StatusCode.INVALID_ARGUMENT, "Custom session id required")
+            await context.abort(grpc.StatusCode.INVALID_ARGUMENT, "Reabra o aplicativo: a sessão dele não foi enviada.")
             return
 
         logger.info(f"OpenEventStream started for {summoner_name} (session: {custom_session_id})")
@@ -112,24 +112,24 @@ class SessionServicer(session_pb2_grpc.SessionServiceServicer):
         
         if not summoner_name:
             context.set_code(grpc.StatusCode.INVALID_ARGUMENT)
-            context.set_details("Summoner name required")
+            context.set_details("Nome de invocador não informado")
             return session_pb2.ConfirmIdentityResponse(
                 success=False,
-                message="Summoner name required"
+                message="Nome de invocador não informado"
             )
         if not custom_session_id:
             context.set_code(grpc.StatusCode.INVALID_ARGUMENT)
-            context.set_details("Custom session id required")
+            context.set_details("Reabra o aplicativo: a sessão dele não foi enviada.")
             return session_pb2.ConfirmIdentityResponse(
                 success=False,
-                message="Custom session id required",
+                message="Reabra o aplicativo: a sessão dele não foi enviada.",
             )
         if token and token != custom_session_id:
             context.set_code(grpc.StatusCode.PERMISSION_DENIED)
-            context.set_details("Token does not match custom session id")
+            context.set_details("Esta sessão do app não confere.")
             return session_pb2.ConfirmIdentityResponse(
                 success=False,
-                message="Token does not match custom session id",
+                message="Esta sessão do app não confere.",
             )
         
         try:
@@ -147,17 +147,17 @@ class SessionServicer(session_pb2_grpc.SessionServiceServicer):
                 logger.warning(f"ConfirmIdentity sem token para {summoner_name}")
                 return session_pb2.ConfirmIdentityResponse(
                     success=False,
-                    message="Token required for identity confirmation"
+                    message="Reabra o aplicativo: a sessão dele não foi enviada."
                 )
             
             # o app chama isto ao abrir: é aqui que o mesmo PC retoma a vaga (RF7)
             if not await take_over_session(summoner_name, custom_session_id):
                 logger.warning("ConfirmIdentity recusado (outra instalação): %s", summoner_name)
                 context.set_code(grpc.StatusCode.PERMISSION_DENIED)
-                context.set_details("Player is bound to another installation")
+                context.set_details("Esta conta já está aberta em outro computador.")
                 return session_pb2.ConfirmIdentityResponse(
                     success=False,
-                    message="Player is bound to another installation",
+                    message="Esta conta já está aberta em outro computador.",
                 )
             
             logger.info("Identity confirmed for %s", summoner_name)

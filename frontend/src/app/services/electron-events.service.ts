@@ -58,6 +58,8 @@ export class ElectronEventsService {
   // === CONNECTION EVENTS (SIGNALS) ===
   public backendConnection: WritableSignal<any> = signal(null);
   public playerSessionUpdate: WritableSignal<any> = signal(null);
+  public lolAccountChanged: WritableSignal<any> = signal(null);
+  public lolAccountConflict: WritableSignal<any> = signal(null);
 
   // ✅ COMPATIBILIDADE: Observables para código legado (gerados automaticamente dos signals)
   public readonly matchFound$: Observable<any> = toObservable(this.matchFound);
@@ -89,6 +91,8 @@ export class ElectronEventsService {
   public readonly queueUpdate$: Observable<any> = toObservable(this.queueUpdate);
   public readonly backendConnection$: Observable<any> = toObservable(this.backendConnection);
   public readonly playerSessionUpdate$: Observable<any> = toObservable(this.playerSessionUpdate);
+  public readonly lolAccountChanged$: Observable<any> = toObservable(this.lolAccountChanged);
+  public readonly lolAccountConflict$: Observable<any> = toObservable(this.lolAccountConflict);
 
   constructor() {
     this.initializeElectronListeners();
@@ -303,6 +307,14 @@ export class ElectronEventsService {
           console.log('🎯 [ElectronEvents] player-session-update recebido:', data);
           // ✅ SIGNALS FIX: Criar nova referência para evitar mutação
           this.playerSessionUpdate.set({ ...data });
+        });
+
+        // app antigo não tem estes dois canais
+        globalThis.window.electronAPI.onLolAccountChanged?.((_event: any, data: any) => {
+          this.lolAccountChanged.set({ ...data });
+        });
+        globalThis.window.electronAPI.onLolAccountConflict?.((_event: any, data: any) => {
+          this.lolAccountConflict.set({ ...data });
         });
 
         if (globalThis.window.electronAPI.replayPendingCriticalEvents) {

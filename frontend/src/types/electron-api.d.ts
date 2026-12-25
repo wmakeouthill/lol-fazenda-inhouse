@@ -60,6 +60,8 @@ declare global {
       // === CONNECTION EVENTS ===
       onBackendConnection: (callback: (event: any, data: any) => void) => void;
       onPlayerSessionUpdate: (callback: (event: any, data: any) => void) => void;
+      onLolAccountChanged?: (callback: (event: any, data: any) => void) => void;
+      onLolAccountConflict?: (callback: (event: any, data: any) => void) => void;
 
       // === LCU API ===
       lcu: {

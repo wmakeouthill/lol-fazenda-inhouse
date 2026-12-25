@@ -175,11 +175,18 @@ class GrpcManager {
 
       const request = { timestamp_ms: Date.now() };
 
-      this.client.Heartbeat(request, (error, response) => {
+      // sem prazo, uma conexão morta deixaria o sinal de vida esperando para sempre
+      this.client.Heartbeat(request, { deadline: Date.now() + 4000 }, (error, response) => {
         if (error) {
           console.error('[GrpcManager] Heartbeat failed:', error.message);
           const wasConnected = this.isConnected;
           this.isConnected = false;
+          // o canal pode parecer aberto e não entregar mais nada (PC dormiu): abre outro na volta
+          if (this.stream) {
+            const dead = this.stream;
+            this.stream = null;
+            dead.cancel();
+          }
           if (wasConnected && this.onConnectionChange) {
             this.onConnectionChange({ connected: false, reason: 'heartbeat_failed' });
           }
@@ -211,7 +218,7 @@ class GrpcManager {
 
   confirmIdentity(summonerName, token) {
     return new Promise((resolve, reject) => {
-      if (!this.client) return reject(new Error("Client not initialized"));
+      if (!this.client) return reject(new Error("Sem conexão com o servidor. Tente de novo."));
       if (!token) return reject(new Error("customSessionId required"));
 
       const request = { summoner_name: summonerName, token: token };
@@ -224,7 +231,7 @@ class GrpcManager {
 
   openStream(summonerName, customSessionId, onData, onEnd, onError) {
     if (!this.client) {
-      onError(new Error("Client not initialized"));
+      onError(new Error("Sem conexão com o servidor. Tente de novo."));
       return;
     }
 
@@ -272,16 +279,16 @@ class GrpcManager {
     }
   }
 
-  scheduleStreamReconnect(reason) {
+  scheduleStreamReconnect(reason, delayMs = this.streamReconnectDelayMs) {
     if (!this.streamState || this.streamReconnectTimer || this.stream) {
       return;
     }
 
-    console.log(`[GrpcManager] Scheduling stream reconnect (${reason}) in ${this.streamReconnectDelayMs}ms`);
+    console.log(`[GrpcManager] Scheduling stream reconnect (${reason}) in ${delayMs}ms`);
     this.streamReconnectTimer = setTimeout(() => {
       this.streamReconnectTimer = null;
       void this.restoreStream(reason);
-    }, this.streamReconnectDelayMs);
+    }, delayMs);
   }
 
   async restoreStream(reason = 'restore') {
@@ -309,7 +316,10 @@ class GrpcManager {
     } catch (error) {
       console.error('[GrpcManager] Failed to confirm identity before restoring stream:', error);
       this.isRestoringStream = false;
-      this.scheduleStreamReconnect(`${reason}-confirm-identity-failed`);
+      // conta aberta em outro PC: avisa e insiste devagar
+      const refused = error?.code === 7;
+      if (refused) this.onIdentityRefused?.(summonerName);
+      this.scheduleStreamReconnect(`${reason}-confirm-identity-failed`, refused ? 30000 : undefined);
       return;
     }
 

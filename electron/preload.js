@@ -171,6 +171,8 @@ const electronAPI = {
   // ✅ CONNECTION EVENTS
   onBackendConnection: (callback) => ipcRenderer.on("backend-connection", callback),
   onPlayerSessionUpdate: (callback) => ipcRenderer.on("player-session-update", callback),
+  onLolAccountChanged: (callback) => ipcRenderer.on("lol-account-changed", callback),
+  onLolAccountConflict: (callback) => ipcRenderer.on("lol-account-conflict", callback),
 
   getBackendApiUrl: () => {
     // CONFIGURAÇÃO DE REDE: Altere esta URL para o IP do servidor na rede
@@ -289,6 +291,7 @@ const electronAPI = {
         req.on("error", (err) =>
           reject(err instanceof Error ? err : new Error(String(err)))
         );
+        req.setTimeout(5000, () => req.destroy(new Error("LCU não respondeu")));
         if (payload) req.write(payload);
         req.end();
       });

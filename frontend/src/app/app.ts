@@ -359,6 +359,23 @@ export class App implements OnInit, OnDestroy {
       }
     });
 
+    // o app identificou outra conta no LoL (ou a primeira, com o LoL aberto depois): relê o jogador
+    this.electronEvents.lolAccountChanged$.subscribe(account => {
+      if (!account?.summonerName) return;
+      const current = this.currentPlayer?.gameName && this.currentPlayer?.tagLine
+        ? `${this.currentPlayer.gameName}#${this.currentPlayer.tagLine}`
+        : this.currentPlayer?.summonerName;
+      if (current?.toLowerCase() !== account.summonerName.toLowerCase()) {
+        this.loadPlayerData();
+      }
+    });
+
+    this.electronEvents.lolAccountConflict$.subscribe(conflict => {
+      if (conflict?.message) {
+        this.addNotification('warning', 'Conta em uso', conflict.message);
+      }
+    });
+
     // ✅ PLAYER_SESSION_UPDATE: Notificação de sessão atualizada
     this.electronEvents.playerSessionUpdate$.subscribe(sessionData => {
       if (sessionData) {
