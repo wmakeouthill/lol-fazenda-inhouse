@@ -1,5 +1,6 @@
 import { fullName, sameName } from '../../utils/names';
-import { Component, OnInit, OnDestroy, computed, effect, inject, input, output, ChangeDetectionStrategy, signal, ChangeDetectorRef } from '@angular/core';
+import { countdown } from '../../utils/countdown';
+import { Component, OnInit, OnDestroy, computed, effect, inject, input, output, ChangeDetectionStrategy, signal, untracked, ChangeDetectorRef } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { ProfileIconService } from '../../services/profile-icon.service';
 import { Observable, of } from 'rxjs';
@@ -34,6 +35,8 @@ export class MatchFoundComponent implements OnInit, OnDestroy {
   // ✅ MODERNIZADO: Usando input() para @Input
   matchData = input<MatchFoundData | null>(null);
   isVisible = input<boolean>(false);
+  /** Resposta do próprio jogador: enquanto está no ar ou já aceita, não há novo clique. */
+  responseState = input<'idle' | 'sending' | 'accepted'>('idle');
 
   // ✅ MODERNIZADO: Usando output() para @Output
   acceptMatch = output<number>();
@@ -55,6 +58,16 @@ export class MatchFoundComponent implements OnInit, OnDestroy {
     if (!data) return [];
     return this.getSortedPlayersByLane(this.getRedTeamPlayersInternal(data));
   });
+
+  iAccepted = computed(() => {
+    const data = this.matchData();
+    if (this.responseState() === 'accepted') return true;
+    if (!data) return false;
+    return [...this.getBlueTeamPlayersInternal(data), ...this.getRedTeamPlayersInternal(data)]
+      .some(player => player.isCurrentUser && player.acceptanceStatus === 'accepted');
+  });
+
+  canAnswer = computed(() => this.responseState() === 'idle' && !this.iAccepted());
 
   // ✅ MODERNIZADO: Timer urgente com computed
   isTimerUrgent = computed(() => this.acceptTimeLeft() <= 10);
@@ -97,6 +110,7 @@ export class MatchFoundComponent implements OnInit, OnDestroy {
   private countdownTimer?: number;
   private readonly playerIconMap = new Map<string, number>();
   private currentMatchIdForTimer: number | null = null; // ✅ NOVO: Rastrear matchId atual do timer
+  private serverSeconds: number | null = null; // último tempo recebido do servidor
 
   // ✅ NOVO: Flag para evitar tocar o som múltiplas vezes
   private matchFoundSoundPlayed = false;
@@ -124,14 +138,7 @@ export class MatchFoundComponent implements OnInit, OnDestroy {
           lastPlayedMatchId: this.lastPlayedMatchId
         });
 
-        // ✅ CORRIGIDO: Inicializar timer interno com valor do backend (apenas se for nova partida)
-        const isNewMatchForTimer = this.currentMatchIdForTimer !== data.matchId;
-        if (isNewMatchForTimer && data.acceptanceTimer !== undefined && data.acceptanceTimer !== null) {
-          this.currentMatchIdForTimer = data.matchId;
-          this._acceptTimeLeft.set(data.acceptanceTimer);
-          this.startCountdownTimer();
-          logMatchFound('⏰ [MatchFound] Timer iniciado para matchId:', data.matchId, 'seconds:', data.acceptanceTimer);
-        }
+        this.syncTimer(data);
 
         // Identificar usuário atual
         this.identifyCurrentUser();
@@ -149,21 +156,6 @@ export class MatchFoundComponent implements OnInit, OnDestroy {
           } else {
             logMatchFound('⏭️ [MatchFound] Som já foi tocado - ignorando (soundPlayed:', this.matchFoundSoundPlayed, ', isNewMatch:', isNewMatch, ')');
           }
-        }
-      }
-    });
-
-    // ✅ NOVO: Effect para sincronizar timer quando matchData.acceptanceTimer mudar externamente
-    effect(() => {
-      const data = this.matchData();
-      if (data?.acceptanceTimer !== undefined && data.acceptanceTimer !== null && data.matchId === this.currentMatchIdForTimer) {
-        // Sincronizar timer interno com valor do backend (para correções de sincronização)
-        const currentTimer = this._acceptTimeLeft();
-        const backendTimer = data.acceptanceTimer;
-        // Só atualizar se diferença for significativa (> 2 segundos) para evitar flicker
-        if (Math.abs(currentTimer - backendTimer) > 2) {
-          this._acceptTimeLeft.set(backendTimer);
-          logMatchFound('⏰ [MatchFound] Timer sincronizado com backend:', backendTimer);
         }
       }
     });
@@ -201,29 +193,26 @@ export class MatchFoundComponent implements OnInit, OnDestroy {
   }
 
   /**
-   * ✅ NOVO: Inicia timer de countdown que decrementa automaticamente
+   * Só um tempo NOVO do servidor mexe na contagem: os outros dados da partida chegam com o
+   * tempo antigo junto, e reaplicá-lo fazia o contador voltar.
    */
-  private startCountdownTimer(): void {
-    // Limpar timer anterior se existir
-    if (this.countdownTimer) {
-      clearInterval(this.countdownTimer);
-    }
+  private syncTimer(data: MatchFoundData): void {
+    const seconds = data.acceptanceTimer;
+    if (seconds === undefined || seconds === null) return;
 
-    // Iniciar novo timer que decrementa a cada segundo
-    this.countdownTimer = globalThis.window.setInterval(() => {
-      const current = this._acceptTimeLeft();
-      if (current > 0) {
-        this._acceptTimeLeft.set(current - 1);
-        // ✅ CRÍTICO: Marcar para detecção de mudanças com OnPush
-        this.cdr.markForCheck();
-      } else {
-        // Timer chegou a zero, parar
-        if (this.countdownTimer) {
-          clearInterval(this.countdownTimer);
-          this.countdownTimer = undefined;
-        }
-      }
-    }, 1000);
+    const newMatch = this.currentMatchIdForTimer !== data.matchId;
+    const drifted = seconds !== this.serverSeconds
+      && Math.abs(untracked(this._acceptTimeLeft) - seconds) > 2;
+    this.serverSeconds = seconds;
+    if (!newMatch && !drifted) return;
+
+    this.currentMatchIdForTimer = data.matchId;
+    this._acceptTimeLeft.set(seconds);
+    clearInterval(this.countdownTimer);
+    this.countdownTimer = countdown(seconds, left => {
+      this._acceptTimeLeft.set(left);
+      this.cdr.markForCheck();
+    });
   }
 
   /**
@@ -312,13 +301,6 @@ export class MatchFoundComponent implements OnInit, OnDestroy {
         console.warn('[MatchFound] Erro ao parar som:', err);
       }
       this.acceptMatch.emit(data.matchId);
-
-      // Limpar timer se existir
-      if (this.countdownTimer) {
-        logMatchFound('⚠️ [MatchFound] Timer local encontrado ao aceitar - removendo');
-        clearInterval(this.countdownTimer);
-        this.countdownTimer = undefined;
-      }
     }
   }
 
@@ -333,13 +315,6 @@ export class MatchFoundComponent implements OnInit, OnDestroy {
         console.warn('[MatchFound] Erro ao parar som:', err);
       }
       this.declineMatch.emit(data.matchId);
-
-      // Limpar timer se existir
-      if (this.countdownTimer) {
-        logMatchFound('⚠️ [MatchFound] Timer local encontrado ao recusar - removendo');
-        clearInterval(this.countdownTimer);
-        this.countdownTimer = undefined;
-      }
     }
   }
 

@@ -1,4 +1,5 @@
 import { fullName, sameName } from '../../utils/names';
+import { countdown } from '../../utils/countdown';
 import { timeout } from 'rxjs/operators';
 import { mergeDraftState } from './draft-state';
 import { Component, OnInit, OnDestroy, ChangeDetectorRef, ChangeDetectionStrategy, OnChanges, SimpleChanges, input, output, viewChild, signal, computed, inject } from '@angular/core';
@@ -109,7 +110,6 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
   private updateInProgress: boolean = false;
   private timerUpdateInterval: any = null;
   private draftCountdownTimer?: number; // ✅ NOVO: Timer interno que decrementa automaticamente
-  private currentMatchIdForTimer: number | null = null; // ✅ NOVO: Rastrear matchId atual do timer
   private readonly draftAudio: HTMLAudioElement | null = null;
   private audioInitialized: boolean = false;
 
@@ -292,7 +292,6 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
       this.draftCountdownTimer = undefined;
       console.log('⏰ [ngOnDestroy] Timer de countdown limpo');
     }
-    this.currentMatchIdForTimer = null;
 
     // ✅ PARAR ÁUDIO DO DRAFT
     this.audioService.stopDraftMusic();
@@ -2029,13 +2028,7 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
     // ✅ CORREÇÃO: Sempre usar o valor do backend
     const oldTimeRemaining = this._timeRemaining();
     this._timeRemaining.set(data.timeRemaining);
-    // ✅ CORRIGIDO: Reiniciar timer de countdown quando receber novo valor do backend
-    const currentMatchId = this.matchId() || data.matchId;
-    const isNewMatch = this.currentMatchIdForTimer !== currentMatchId;
-    if (isNewMatch && currentMatchId) {
-      this.currentMatchIdForTimer = currentMatchId;
-      this.startDraftCountdownTimer();
-    }
+    this.startDraftCountdownTimer();
 
     console.log(`⏰ [updateTimerFromBackend] Timer: ${oldTimeRemaining}s → ${data.timeRemaining}s`);
     console.log(`⏰ [updateTimerFromBackend] Modal visível: ${this.showChampionModal}`);
@@ -2441,21 +2434,11 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
       clearInterval(this.draftCountdownTimer);
     }
 
-    // Iniciar novo timer que decrementa a cada segundo
-    this.draftCountdownTimer = globalThis.window.setInterval(() => {
-      const current = this._timeRemaining();
-      if (current > 0) {
-        this._timeRemaining.set(current - 1);
-        // ✅ CRÍTICO: Marcar para detecção de mudanças com OnPush
-        this.cdr.markForCheck();
-      } else {
-        // Timer chegou a zero, parar
-        if (this.draftCountdownTimer) {
-          clearInterval(this.draftCountdownTimer);
-          this.draftCountdownTimer = undefined;
-        }
-      }
-    }, 1000);
+    this.draftCountdownTimer = countdown(this._timeRemaining(), left => {
+      this._timeRemaining.set(left);
+      // ✅ CRÍTICO: Marcar para detecção de mudanças com OnPush
+      this.cdr.markForCheck();
+    });
   }
 
   getDraftTimer(): number {

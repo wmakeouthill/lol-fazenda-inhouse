@@ -278,11 +278,11 @@
       </div>
 
       <div class="action-buttons">
-        <button class="accept-btn" (click)="onAcceptMatch()">
+        <button class="accept-btn" [disabled]="!canAnswer()" (click)="onAcceptMatch()">
           <span class="btn-icon">✓</span>
-          Aceitar
+          {{ iAccepted() ? 'Aceito, aguardando os outros' : 'Aceitar' }}
         </button>
-        <button class="decline-btn" (click)="onDeclineMatch()">
+        <button class="decline-btn" [disabled]="!canAnswer()" (click)="onDeclineMatch()">
           <span class="btn-icon">✕</span>
           Recusar
         </button>

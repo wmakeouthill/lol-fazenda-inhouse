@@ -12,6 +12,8 @@ describe('App: sincronia do draft', () => {
       draftTimer: 30,
       draftData: { matchId: 7, version: 5, currentAction: 4, timeRemaining: 30, phases: [] },
       cdr: { markForCheck() { }, detectChanges() { } },
+      audioService: { stopDraftMusic() { }, stopMatchFound() { } },
+      addNotification() { },
       _showMatchFoundSignal: () => false,
       ...extra,
     });

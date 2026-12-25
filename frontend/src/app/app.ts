@@ -95,6 +95,8 @@ export class App implements OnInit, OnDestroy {
 
   // ✅ MANTIDO: Estados das fases (interface)
   matchFoundData: MatchFoundData | null = null;
+  /** Resposta deste jogador ao aceite: um pedido por vez. */
+  matchResponse: 'idle' | 'sending' | 'accepted' = 'idle';
   private pendingAcceptanceTimer: Record<string, unknown> | null = null;
   private pendingAcceptanceProgress: Record<string, unknown> | null = null;
 
@@ -398,41 +400,17 @@ export class App implements OnInit, OnDestroy {
 
     // ✅ MATCH_CANCELLED: Voltar para fila
     this.electronEvents.matchCancelled$.subscribe(cancelData => {
-      if (cancelData) {
-        console.log('🎯 [App] match-cancelled recebido do Electron:', cancelData);
-        // ✅ CRÍTICO: Parar todos os sons
-        this.audioService.stopDraftMusic();
-        this.audioService.stopMatchFound();
-        this.clearActiveStates();
-        this.currentView = 'queue';
-        this.cdr.detectChanges();
-      }
+      if (cancelData) this.handleCancelled(cancelData);
     });
 
     // ✅ DRAFT_CANCELLED: Voltar para fila
     this.electronEvents.draftCancelled$.subscribe(cancelData => {
-      if (cancelData) {
-        console.log('🎯 [App] draft-cancelled recebido do Electron:', cancelData);
-        // ✅ CRÍTICO: Parar todos os sons
-        this.audioService.stopDraftMusic();
-        this.audioService.stopMatchFound();
-        this.clearActiveStates();
-        this.currentView = 'queue';
-        this.cdr.detectChanges();
-      }
+      if (cancelData) this.handleCancelled(cancelData);
     });
 
     // ✅ GAME_CANCELLED: Voltar para fila
     this.electronEvents.gameCancelled$.subscribe(cancelData => {
-      if (cancelData) {
-        console.log('🎯 [App] game-cancelled recebido do Electron:', cancelData);
-        // ✅ CRÍTICO: Parar todos os sons
-        this.audioService.stopDraftMusic();
-        this.audioService.stopMatchFound();
-        this.clearActiveStates();
-        this.currentView = 'queue';
-        this.cdr.detectChanges();
-      }
+      if (cancelData) this.handleCancelled(cancelData);
     });
 
     // ✅ ACCEPTANCE_TIMER: Atualizar timer de aceitação
@@ -675,11 +653,13 @@ export class App implements OnInit, OnDestroy {
         });
       }
 
+      if (this.includesMe(data.acceptedPlayers)) this.matchResponse = 'accepted';
+
       // ✅ CRÍTICO: Criar nova referência do objeto completo para OnPush + Signals detectarem
       this.matchFoundData = {
         ...this.matchFoundData,
-        acceptedCount: data.acceptedCount,
-        totalPlayers: data.totalPlayers,
+        acceptedCount: data.acceptedCount ?? this.matchFoundData.acceptedCount,
+        totalPlayers: data.totalPlayers ?? this.matchFoundData.totalPlayers,
         teams: {
           blue: {
             ...this.matchFoundData.teams?.blue,
@@ -702,6 +682,35 @@ export class App implements OnInit, OnDestroy {
   /**
    * ✅ NOVO: Atualizar timer do draft
    */
+  private includesMe(names: unknown): boolean {
+    const me = fullName(this.currentPlayer);
+    return Array.isArray(names) && names.some(name => sameName(name, me));
+  }
+
+  private handleCancelled(cancelData: any): void {
+    const data = cancelData.data || cancelData;
+    const matchId = data.matchId ?? data.match_id;
+    const current = this.matchFoundData?.matchId ?? this.draftData?.matchId ?? this.gameData?.matchId ?? this.lastMatchId;
+    if (matchId && current && Number(matchId) !== Number(current)) return;
+
+    const shown = this._showMatchFoundSignal() || this.inDraftPhase || this.inGamePhase;
+    this.audioService.stopDraftMusic();
+    this.audioService.stopMatchFound();
+    this.clearActiveStates();
+    this.currentView = 'queue';
+
+    const declinedBy = data.declined_by || data.declinedBy || /^declined_by_(.+)$/.exec(data.reason ?? '')?.[1];
+    // quem recusou já é avisado pela própria recusa
+    if (shown && !(declinedBy && this.includesMe([declinedBy]))) {
+      let reason = 'A partida foi cancelada.';
+      if (declinedBy) reason = `${declinedBy} recusou a partida.`;
+      else if (data.reason === 'timeout') reason = 'O tempo para aceitar acabou.';
+      else if (data.reason === 'confirmation_timeout') reason = 'O tempo para confirmar o draft acabou.';
+      this.addNotification('warning', 'Partida cancelada', reason);
+    }
+    this.cdr.detectChanges();
+  }
+
   private isOtherMatch(data: any): boolean {
     const current = this.draftData?.matchId;
     return !!data?.matchId && !!current && Number(data.matchId) !== Number(current);
@@ -1562,19 +1571,10 @@ export class App implements OnInit, OnDestroy {
 
         // ✅ Exibir modal de match found se ainda não estiver visível
         if (!this._showMatchFoundSignal()) {
-          this.matchFoundData = {
-            ...activeMatch,
-            matchId: activeMatch.matchId || activeMatch.id,
-            id: activeMatch.matchId || activeMatch.id
-          };
-          this._showMatchFoundSignal.set(true);
+          this.handleMatchFound({ data: { ...activeMatch, matchId: activeMatch.matchId || activeMatch.id } });
           this.inDraftPhase = false;
           this.inGamePhase = false;
-
-          console.log('✅ [App] Modal de match found exibido (transição para draft)');
           this.cdr.markForCheck();
-        } else {
-          console.log('ℹ️ [App] Modal de match found já está visível');
         }
 
       } else {
@@ -1666,110 +1666,10 @@ export class App implements OnInit, OnDestroy {
         this.handleMatchFound(message);
         break;
       case 'acceptance_progress':
-        console.log('📊 [App] Progresso de aceitação recebido:', message);
-        // CRÍTICO: Atualizar dados do MatchFoundComponent em tempo real
-        if (this._showMatchFoundSignal() && this.matchFoundData) {
-          const progressData = message.data || message;
-
-          // ✅ CRÍTICO: Log detalhado para debug
-          console.log('📊 [App] Dados de aceitação:', {
-            acceptedPlayers: progressData.acceptedPlayers,
-            acceptedCount: progressData.acceptedCount,
-            totalPlayers: progressData.totalPlayers,
-            lastAccepted: progressData.lastAccepted,
-            allAccepted: progressData.allAccepted
-          });
-
-          // ✅ CRÍTICO: Criar NOVA referência ao invés de mutar diretamente
-          this.matchFoundData = {
-            ...this.matchFoundData,
-            acceptedCount: progressData.acceptedCount || 0,
-            totalPlayers: progressData.totalPlayers || 10
-          };
-
-          // ✅ OTIMIZADO: Atualizar status individual dos jogadores usando teams.blue/red
-          if (progressData.acceptedPlayers && Array.isArray(progressData.acceptedPlayers)) {
-            console.log('📊 [App] Atualizando status dos jogadores aceitos:', progressData.acceptedPlayers);
-
-            // ✅ CRÍTICO: Criar NOVAS referências dos players ao invés de mutar
-            const bluePlayers = (this.matchFoundData?.teams?.blue?.players || []).map(p => {
-              const isAccepted = progressData.acceptedPlayers.some((name: string) =>
-                p.summonerName === name ||
-                (p.riotIdGameName && p.riotIdTagline && `${p.riotIdGameName}#${p.riotIdTagline}` === name)
-              );
-
-              if (isAccepted && p.acceptanceStatus !== 'accepted') {
-                console.log(`✅ [App] Jogador ${p.summonerName} marcado como aceito (TEMPO REAL)`);
-                return { ...p, acceptanceStatus: 'accepted' as const, acceptedAt: new Date().toISOString() };
-              }
-              return p;
-            });
-
-            const redPlayers = (this.matchFoundData?.teams?.red?.players || []).map(p => {
-              const isAccepted = progressData.acceptedPlayers.some((name: string) =>
-                p.summonerName === name ||
-                (p.riotIdGameName && p.riotIdTagline && `${p.riotIdGameName}#${p.riotIdTagline}` === name)
-              );
-
-              if (isAccepted && p.acceptanceStatus !== 'accepted') {
-                console.log(`✅ [App] Jogador ${p.summonerName} marcado como aceito (TEMPO REAL)`);
-                return { ...p, acceptanceStatus: 'accepted' as const, acceptedAt: new Date().toISOString() };
-              }
-              return p;
-            });
-
-            // ✅ CRÍTICO: Criar nova referência completa com teams atualizados
-            this.matchFoundData = {
-              ...this.matchFoundData,
-              acceptedCount: progressData.acceptedCount || 0,
-              totalPlayers: progressData.totalPlayers || 10,
-              teams: {
-                ...this.matchFoundData.teams,
-                blue: {
-                  ...this.matchFoundData.teams?.blue,
-                  players: bluePlayers
-                },
-                red: {
-                  ...this.matchFoundData.teams?.red,
-                  players: redPlayers
-                }
-              }
-            };
-
-            console.log(`📊 [App] Aceitações atualizadas: ${progressData.acceptedCount}/${progressData.totalPlayers}`);
-          }
-
-          // ✅ CRÍTICO: Forçar detecção de mudanças para OnPush
-          this.cdr.markForCheck();
-          this.cdr.detectChanges();
-        }
+        this.updateAcceptanceProgress(message);
         break;
       case 'match_cancelled':
-        console.log('❌ [App] Match cancelado:', message);
-
-        // ✅ SEMPRE processar cancelamento, mesmo se partida foi restaurada!
-        // O cancelamento é um evento crítico que deve SEMPRE limpar o estado
-        console.log('🔄 [App] Processando match_cancelled (matchId: {})', message.matchId || message.data?.matchId);
-
-        // Limpar estado de match found
-        this._showMatchFoundSignal.set(false);
-        this.matchFoundData = null;
-        this._isInQueueSignal.set(false);
-        this.hasRecentBackendQueueStatus = true; // evita polling sobrescrever imediatamente
-
-        // ✅ CRÍTICO: Limpar estado de draft e game in progress
-        if (this.inDraftPhase || this.inGamePhase) {
-          console.log('❌ [App] Redirecionando para tela inicial (partida cancelada)');
-          this.inDraftPhase = false;
-          this.inGamePhase = false;
-          this.draftData = null;
-          this.gameData = null;
-          this.isRestoredMatch = false; // ✅ LIMPAR flag
-          this.currentView = 'queue'; // ✅ Redirecionar para fila
-          alert('Partida cancelada. Você foi redirecionado para a tela inicial.');
-        }
-
-        this.cdr.detectChanges();
+        this.handleCancelled(message);
         break;
 
       case 'player_session_updated':
@@ -2375,36 +2275,27 @@ export class App implements OnInit, OnDestroy {
     }
 
     // ✅ CRÍTICO: Processar IMEDIATAMENTE (sem delay)
-    const currentPlayerName = this.currentPlayer?.displayName || this.currentPlayer?.summonerName || '';
-    const isInBlue = data.teams.blue.players.some((p: any) => p.summonerName === currentPlayerName);
+    const accepted: string[] = data.acceptedPlayers ?? [];
+    const me = fullName(this.currentPlayer);
+    const enrich = (p: any) => ({
+      ...p,
+      id: p.playerId || p.id,
+      acceptanceStatus: accepted.some(name => sameName(fullName(p), name)) ? 'accepted' as const : 'pending' as const,
+      isCurrentUser: sameName(fullName(p), me)
+    });
+    const isInBlue = data.teams.blue.players.some((p: any) => sameName(fullName(p), me));
 
     // ✅ CRÍTICO: Criar NOVA referência completa (não mutar)
     const enrichedData = {
       ...data,
       teams: {
-        blue: {
-          ...data.teams.blue,
-          players: data.teams.blue.players.map((p: any) => ({
-            ...p,
-            id: p.playerId || p.id,
-            acceptanceStatus: 'pending' as const,
-            isCurrentUser: p.summonerName === currentPlayerName
-          }))
-        },
-        red: {
-          ...data.teams.red,
-          players: data.teams.red.players.map((p: any) => ({
-            ...p,
-            id: p.playerId || p.id,
-            acceptanceStatus: 'pending' as const,
-            isCurrentUser: p.summonerName === currentPlayerName
-          }))
-        }
+        blue: { ...data.teams.blue, players: data.teams.blue.players.map(enrich) },
+        red: { ...data.teams.red, players: data.teams.red.players.map(enrich) }
       },
       playerSide: isInBlue ? 'blue' : 'red',
-      phase: data.phase || 'match_found',
-      acceptanceTimer: data.timeoutSeconds ?? data.timeout_seconds ?? data.acceptanceTimer ?? 30,
-      acceptedCount: 0,
+      phase: 'match_found',
+      acceptanceTimer: data.secondsRemaining ?? data.timeoutSeconds ?? data.timeout_seconds ?? data.acceptanceTimer ?? 30,
+      acceptedCount: data.acceptedCount ?? accepted.length,
       totalPlayers: 10,
       averageMMR: {
         yourTeam: isInBlue ? (data.averageMmrTeam1 || 0) : (data.averageMmrTeam2 || 0),
@@ -2413,6 +2304,7 @@ export class App implements OnInit, OnDestroy {
     };
 
     // ✅ CRÍTICO: Atualizar estado IMEDIATAMENTE (sem delay)
+    this.matchResponse = this.includesMe(accepted) ? 'accepted' : 'idle';
     this.matchFoundData = enrichedData;
     this._showMatchFoundSignal.set(true);
 
@@ -3005,8 +2897,13 @@ export class App implements OnInit, OnDestroy {
       return;
     }
 
+    if (this.matchResponse !== 'idle') return;
+    this.matchResponse = 'sending';
+
     try {
       await firstValueFrom(this.apiService.acceptMatch(matchIdToUse, this.currentPlayer.id || 0, this.currentPlayer.summonerName));
+      this.matchResponse = 'accepted';
+      this.cdr.markForCheck();
       console.log('✅ [App] Aceitação enviada com sucesso');
       logApp('✅ [App] ACCEPT_MATCH_SUCCESS', {
         matchId: matchIdToUse,
@@ -3024,6 +2921,8 @@ export class App implements OnInit, OnDestroy {
         error: error.message || error,
         timestamp: new Date().toISOString()
       });
+      this.matchResponse = 'idle';
+      this.cdr.markForCheck();
       this.addNotification('error', 'Erro', error.message || 'Falha ao aceitar partida');
     }
   }
@@ -3168,6 +3067,9 @@ export class App implements OnInit, OnDestroy {
       return;
     }
 
+    if (this.matchResponse !== 'idle') return;
+    this.matchResponse = 'sending';
+
     try {
       // ✅ CORREÇÃO: Enviar recusa ao backend
       await firstValueFrom(this.apiService.declineMatch(
@@ -3177,6 +3079,7 @@ export class App implements OnInit, OnDestroy {
       ));
 
       console.log('✅ [App] Recusa enviada ao backend com sucesso');
+      this.matchResponse = 'idle';
 
       // ✅ CORREÇÃO: Atualizar estado local imediatamente
       this.lastMatchId = null; // ✅ NOVO: Limpar controle de partida
@@ -3209,6 +3112,7 @@ export class App implements OnInit, OnDestroy {
         error: error.error
       });
 
+      this.matchResponse = 'idle';
       let errorMessage = 'Falha ao recusar partida';
 
       if (error.status === 404) {
@@ -3236,8 +3140,8 @@ export class App implements OnInit, OnDestroy {
         this._showMatchFoundSignal.set(false);
         this.matchFoundData = null;
         this._isInQueueSignal.set(false);
-      } else if (error.error?.message) {
-        errorMessage = error.error.message;
+      } else if (error.message) {
+        errorMessage = error.message;
       }
 
       this.addNotification('error', 'Erro na Recusa', errorMessage);
@@ -4666,17 +4570,26 @@ export class App implements OnInit, OnDestroy {
       if (active) {
         this.missingMatchCount = 0;
         if (active.status === 'draft' || active.status === 'in_progress') await this.checkAndRestoreActiveMatch();
+        else if (active.status === 'accepting' || active.status === 'match_found') this.applyAcceptanceSnapshot(active);
         return;
       }
       // duas respostas seguidas sem partida: o cancelamento se perdeu
       if (++this.missingMatchCount >= 2) {
         this.missingMatchCount = 0;
-        this.clearActiveStates();
-        this.currentView = 'queue';
-        this.cdr.detectChanges();
+        this.handleCancelled({});
       }
     } catch (error) {
       console.warn('⚠️ [App] Falha ao conferir a partida ativa:', error);
+    }
+  }
+
+  /** Aceites e relógio perdidos com o canal fora voltam pelo retrato. */
+  private applyAcceptanceSnapshot(active: any): void {
+    const matchId = active.matchId || active.id;
+    this.handleMatchFound({ data: { ...active, matchId } }); // a mesma partida já na tela é ignorada
+    this.updateAcceptanceProgress({ ...active, matchId });
+    if (active.secondsRemaining !== undefined) {
+      this.updateAcceptanceTimer({ matchId, secondsRemaining: active.secondsRemaining });
     }
   }
 
@@ -5137,6 +5050,7 @@ export class App implements OnInit, OnDestroy {
     });
 
     this._showMatchFoundSignal.set(false);
+    this.matchResponse = 'idle';
     this.inDraftPhase = false;
     this.inGamePhase = false;
     this.matchFoundData = null;

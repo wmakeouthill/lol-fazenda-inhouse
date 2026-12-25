@@ -649,6 +649,12 @@ $dark-panel: #1a1a2e;
       transform: translateY(0) scale(0.98);
     }
 
+    &:disabled {
+      opacity: 0.6;
+      cursor: default;
+      animation: none !important;
+    }
+
     &.accept-btn {
       background: $cyber-green;
       color: $dark-bg;
