@@ -10,10 +10,11 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel
 
+from app.interfaces.api.v1.dependencies.admin import open_to_player, require_admin
 from app.application.services.unified_log_service import LogLevel, LogSource, UnifiedLogService
 from app.interfaces.api.v1.dependencies.services import get_log_service
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(require_admin)])
 
 
 class LogCreate(BaseModel):
@@ -55,6 +56,7 @@ def _parse_source(value: Optional[str]) -> Optional[LogSource]:
 
 
 @router.post("/logs", status_code=201)
+@open_to_player
 async def create_log(
     payload: LogCreate,
     service: UnifiedLogService = Depends(get_log_service),

@@ -8,6 +8,7 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
+from app.interfaces.api.v1.dependencies.admin import require_admin
 from app.infrastructure.external.champion_service import ChampionService, get_champion_service
 
 NOT_FOUND_MESSAGE = "Campeão não encontrado"
@@ -95,7 +96,7 @@ async def get_champion_icon(
     return {"champion_id": champion.id, "image_url": champion.image_url}
 
 
-@router.post("/sync")
+@router.post("/sync", dependencies=[Depends(require_admin)])
 async def sync_champions_from_riot(
     service: ChampionService = Depends(get_champion_service),
 ):

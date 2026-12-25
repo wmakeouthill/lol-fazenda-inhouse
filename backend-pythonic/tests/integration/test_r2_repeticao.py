@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import asyncio
-import time
 from collections import Counter
 
+import pytest
+
+from app.infrastructure.database import session as sessao_do_app
+from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 from tests.integration.conftest import Api, consultar, nomes, sessao_de
 
 
@@ -41,37 +44,56 @@ async def test_e66_aceite_repetido_devolve_a_mesma_resposta(api: Api) -> None:
     assert (repetida.status_code, repetida.json()) == (200, primeira.json())
 
 
-async def test_e89_vinte_aceites_juntos_nao_esgotam_as_conexoes(api: Api) -> None:
+def _vigiar_conexoes(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Cada vez que alguém desiste de esperar uma vaga no banco, mesmo que o erro seja engolido."""
+    pool = sessao_do_app.AsyncSessionLocal.kw["bind"].sync_engine.pool
+    esgotou: list[str] = []
+    pegar = pool._do_get
+
+    def vigiado():
+        try:
+            return pegar()
+        except PoolTimeoutError as erro:
+            esgotou.append(str(erro))
+            raise
+
+    monkeypatch.setattr(pool, "_do_get", vigiado)
+    return esgotou
+
+
+async def test_e89_vinte_aceites_juntos_nao_esgotam_as_conexoes(
+    api: Api, monkeypatch: pytest.MonkeyPatch
+) -> None:
     um, dois = nomes(10, "Um"), nomes(10, "Dois")
     await api.enfileirar(um)
     partida_um = await api.formar()
     await api.enfileirar(dois)
     partida_dois = await api.formar()
 
-    inicio = time.monotonic()
+    esgotou = _vigiar_conexoes(monkeypatch)
     respostas = await asyncio.gather(
         *[api.aceitar(partida_um, n) for n in um],
         *[api.aceitar(partida_dois, n) for n in dois],
     )
-    levou = time.monotonic() - inicio
 
     assert _codigos(respostas) == {200: 20}, _codigos(respostas)
-    assert levou < 15, f"{levou:.1f}s"
+    assert not esgotou, esgotou[:1]
 
 
-async def test_e89_vinte_entradas_juntas_nao_esgotam_as_conexoes(api: Api) -> None:
+async def test_e89_vinte_entradas_juntas_nao_esgotam_as_conexoes(
+    api: Api, monkeypatch: pytest.MonkeyPatch
+) -> None:
     vinte = nomes(20)
     # quem ficou com estado velho obriga a conferir a partida ativa, em outra consulta
     await api.enfileirar(vinte)
     await consultar("delete from queue_players")
     await consultar("update players set state = 'in_match'")
 
-    inicio = time.monotonic()
+    esgotou = _vigiar_conexoes(monkeypatch)
     respostas = await asyncio.gather(*[api.entrar(n) for n in vinte])
-    levou = time.monotonic() - inicio
 
     assert _codigos(respostas) == {201: 20}, _codigos(respostas)
-    assert levou < 15, f"{levou:.1f}s"
+    assert not esgotou, esgotou[:1]
 
 
 async def test_e86_entrar_duas_vezes_juntas_nao_da_erro_interno(api: Api) -> None:

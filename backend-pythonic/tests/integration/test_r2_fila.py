@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import time
 from datetime import datetime
 
 import pytest
@@ -131,18 +130,28 @@ async def test_e118_o_prazo_do_aceite_vem_da_configuracao(
 async def test_e119_bots_nao_seguram_a_formacao_da_proxima_partida(
     api: Api, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from app.infrastructure.config.settings import settings
+    from app.application.services.match_acceptance_service import MatchAcceptanceService
 
-    monkeypatch.setattr(settings, "MATCH_ACCEPTANCE_BOT_DELAY_SECONDS", 4)
+    solta = asyncio.Event()
+    aceitar = MatchAcceptanceService.accept
+
+    async def aceitar_no_portao(self, match_id, nome, *args, **kwargs):
+        if nome == "Bot1":
+            await solta.wait()
+        return await aceitar(self, match_id, nome, *args, **kwargs)
+
+    monkeypatch.setattr(MatchAcceptanceService, "accept", aceitar_no_portao)
     await api.enfileirar(["Bot1", *nomes(9)])
     await consultar("update queue_players set custom_session_id = null"
                     " where summoner_name = 'Bot1'")
 
-    inicio = time.monotonic()
-    partida = await api.formar()
-    levou = time.monotonic() - inicio
-
-    assert levou < 3, f"{levou:.1f}s"
+    try:
+        # o prazo só impede o teste de ficar pendurado: a prova é formar com o bot preso
+        partida = await asyncio.wait_for(api.formar(), 60)
+    except TimeoutError:
+        pytest.fail("a formação esperou o bot aceitar")
+    finally:
+        solta.set()
 
     async def bot_aceitou() -> bool:
         return bool(await consultar(

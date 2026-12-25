@@ -15,6 +15,7 @@ from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, status
 
+from app.interfaces.api.v1.dependencies.admin import require_admin
 from app.interfaces.api.v1.dependencies.names import required_summoner_name_header, summoner_name_header
 from app.domain.names import normalize_identity
 from app.infrastructure.config.settings import settings
@@ -298,7 +299,7 @@ async def leave_queue(
 
 
 @router.post(
-    "/force-sync",
+    "/force-sync", dependencies=[Depends(require_admin)],
     summary="Força sincronização da fila (Admin)",
     description="Sincroniza cache Redis com banco de dados.",
 )
@@ -320,23 +321,20 @@ async def force_sync_queue(
 
 @router.post(
     "/refresh",
-    summary="Alias para sincronização da fila",
-    description="Compatibilidade com frontend legado.",
+    summary="Botão de atualizar do jogador",
+    description="Só leitura: a limpeza da fila é o /force-sync, da lista.",
 )
-async def refresh_queue(
-    service: QueueService = Depends(get_queue_service),
-) -> dict:
-    """Alias de /force-sync para compatibilidade."""
-    removed = await service.cleanup_stale_entries()
+async def refresh_queue() -> dict:
+    """A tela relê a fila em seguida; aqui nada muda."""
     return {
         "success": True,
-        "message": "Fila sincronizada",
-        "removed_stale": removed,
+        "message": "Fila atualizada",
+        "removed_stale": 0,
     }
 
 
 @router.post(
-    "/add-bot",
+    "/add-bot", dependencies=[Depends(require_admin)],
     summary="Adicionar bot à fila",
     description="Adiciona um bot na fila para testes de matchmaking.",
 )

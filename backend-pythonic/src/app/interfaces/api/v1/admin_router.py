@@ -17,6 +17,8 @@ from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.interfaces.admin_access import is_secret_setting, redact
+from app.interfaces.api.v1.dependencies.admin import open_to_player, require_admin
 from app.interfaces.api.v1.dependencies.names import required_summoner_name_header
 from app.application.services.match_service import MatchService
 from app.application.services.match_simulation_service import MatchSimulationService
@@ -45,7 +47,8 @@ from app.interfaces.api.v1.dependencies.services import (
     get_special_user_service,
 )
 
-router = APIRouter()
+# tudo aqui é da lista; a exceção leva @open_to_player
+router = APIRouter(dependencies=[Depends(require_admin)])
 
 MATCH_TEAM_VALUES = {"blue": 1, "1": 1, "red": 2, "2": 2}
 
@@ -103,7 +106,8 @@ async def get_all_settings(
     return [
         {
             "key": s.key,
-            "value": s.value,
+            "value": redact(s.key, s.value),
+            "configured": bool(s.value),
         }
         for s in settings_list
     ]
@@ -123,20 +127,24 @@ async def update_setting(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Valor é obrigatório",
         )
+    if is_secret_setting(key) and not final_value.strip():
+        return {"key": key, "value": ""}  # em branco mantém o segredo atual
     updated = await setting_repo.set_value(key, final_value)
-    return {"key": updated.key, "value": updated.value}
+    return {"key": updated.key, "value": redact(updated.key, updated.value)}
 
 
 @router.get("/special-user/{summoner_name}/status")
+@open_to_player
 async def get_special_user_status(
     summoner_name: str,
     special_user_service: SpecialUserService = Depends(get_special_user_service),
 ) -> bool:
     """Retorna se o jogador está marcado como special user."""
-    return await special_user_service.is_special_user(summoner_name)
+    return await special_user_service.is_admin(summoner_name)
 
 
 @router.get("/special-user/{summoner_name}/config")
+@open_to_player
 async def get_special_user_config(
     summoner_name: str,
     special_user_service: SpecialUserService = Depends(get_special_user_service),

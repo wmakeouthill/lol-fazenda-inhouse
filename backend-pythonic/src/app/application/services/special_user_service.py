@@ -6,6 +6,7 @@ Serviço para gerenciar usuários especiais com privilégios.
 
 import asyncio
 import json
+import logging
 from dataclasses import dataclass
 from typing import Optional, Set
 
@@ -13,6 +14,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.infrastructure.cache.memory_store import memory_store
 from app.infrastructure.cache.concurrency import lock_manager
+from app.domain.names import clean_name, normalize_identity, stored_name
+
+logger = logging.getLogger(__name__)
 
 
 # Cache key para special users
@@ -70,6 +74,17 @@ class SpecialUserService:
         special_users = await self._get_special_users()
         return summoner_name.lower() in {u.lower() for u in special_users}
     
+    async def is_admin(self, summoner_name: str) -> bool:
+        """Para autorizar: lê a lista do banco a cada pedido; na dúvida, nega."""
+        if not normalize_identity(summoner_name):
+            return False
+        try:
+            users = await self._read_special_users()
+        except Exception:
+            logger.exception("Não foi possível ler special_users; acesso negado")
+            return False
+        return stored_name(users, summoner_name) is not None
+
     async def get_vote_weight(self, summoner_name: str) -> int:
         """
         Retorna o peso do voto de um jogador.
@@ -183,12 +198,12 @@ class SpecialUserService:
             True se adicionou, False se já existia
         """
         async with self._lock:
-            special_users = await self._get_special_users()
+            special_users = await self._read_special_users()
             
-            if summoner_name.lower() in {u.lower() for u in special_users}:
+            if stored_name(special_users, summoner_name) is not None:
                 return False
             
-            special_users.add(summoner_name)
+            special_users.add(clean_name(summoner_name))
             await self._save_special_users(special_users)
             
             # Invalida cache
@@ -207,20 +222,14 @@ class SpecialUserService:
             True se removeu, False se não existia
         """
         async with self._lock:
-            special_users = await self._get_special_users()
+            special_users = await self._read_special_users()
+            target = normalize_identity(summoner_name)
+            kept = {u for u in special_users if normalize_identity(u) != target}
             
-            # Busca case-insensitive
-            to_remove = None
-            for user in special_users:
-                if user.lower() == summoner_name.lower():
-                    to_remove = user
-                    break
-            
-            if not to_remove:
+            if kept == special_users:
                 return False
             
-            special_users.discard(to_remove)
-            await self._save_special_users(special_users)
+            await self._save_special_users(kept)
             
             # Invalida cache
             await memory_store.delete(SPECIAL_USERS_KEY)
@@ -244,7 +253,17 @@ class SpecialUserService:
         if cached:
             return set(cached)
         
-        # Busca do banco via Setting
+        users = await self._read_special_users()
+        if users:
+            await memory_store.set(
+                SPECIAL_USERS_KEY,
+                list(users),
+                ttl=SPECIAL_USERS_TTL,
+            )
+        return users
+
+    async def _read_special_users(self) -> Set[str]:
+        """A lista como está no banco agora, sem cache."""
         if self._session:
             from app.infrastructure.repositories.setting_repository_impl import (
                 SQLAlchemySettingRepository,
@@ -266,12 +285,6 @@ class SpecialUserService:
                     # Fallback: trata como CSV
                     users = {u.strip() for u in value.split(",") if u.strip()}
                 
-                # Atualiza cache
-                await memory_store.set(
-                    SPECIAL_USERS_KEY,
-                    list(users),
-                    ttl=SPECIAL_USERS_TTL,
-                )
                 return users
         
         return set()

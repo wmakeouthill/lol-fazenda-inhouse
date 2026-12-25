@@ -12,9 +12,11 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
 
 from app.infrastructure.repositories import SQLAlchemySettingRepository
+from app.interfaces.admin_access import PLAYER_SETTING_KEYS, is_secret_setting, redact
+from app.interfaces.api.v1.dependencies.admin import is_admin_request, open_to_player, require_admin
 from app.interfaces.api.v1.dependencies.services import get_setting_repository
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(require_admin)])
 
 STATUS_NOT_CONFIGURED = "não configurado"
 
@@ -146,8 +148,10 @@ async def get_config_status(
 
 
 @router.get("/settings")
+@open_to_player
 async def get_all_settings(
     setting_repo: SQLAlchemySettingRepository = Depends(get_setting_repository),
+    admin: bool = Depends(is_admin_request),
 ) -> dict[str, Any]:
     """
     Obtém todas as configurações.
@@ -155,10 +159,11 @@ async def get_all_settings(
     Equivalente ao GET /api/config/settings do Spring.
     """
     settings_list = await setting_repo.get_all(limit=500)
-    settings_map = {item.key: item.value for item in settings_list}
+    visible = [s for s in settings_list if admin or s.key in PLAYER_SETTING_KEYS]
 
     return {
-        "settings": settings_map,
+        "settings": {s.key: redact(s.key, s.value) for s in visible},
+        "configured": [s.key for s in visible if s.value],
         "timestamp": datetime.now(timezone.utc).isoformat(),
     }
 
@@ -180,13 +185,15 @@ async def update_setting(
             detail="Valor é obrigatório",
         )
 
-    await setting_repo.set_value(key, request.value)
+    # em branco mantém o segredo atual
+    if request.value.strip() or not is_secret_setting(key):
+        await setting_repo.set_value(key, request.value)
 
     return {
         "success": True,
         "message": "Configuração atualizada com sucesso",
         "key": key,
-        "value": request.value,
+        "value": redact(key, request.value),
     }
 
 

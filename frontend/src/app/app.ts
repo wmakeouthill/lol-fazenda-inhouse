@@ -142,11 +142,10 @@ export class App implements OnInit, OnDestroy {
     discordChannel: '',
     ddragonVersion: '' // ✅ NOVO: Versão do Data Dragon
   };
-  // Lista de usuários especiais carregada do backend (settings.special_users)
-  private specialUsers: string[] = [];
-  // Cache para evitar recálculos constantes no change detection
-  private _isSpecialUserCached: boolean | null = null;
-  private _lastPlayerIdForSpecialCheck: string = '';
+  // Quem decide é o servidor; a tela só pergunta o próprio status (E172)
+  private specialStatus: { id: string; value: boolean } | null = null;
+  // segredos que o servidor diz ter, sem devolver o valor
+  configuredSettings: string[] = [];
   discordStatus = {
     isConnected: false,
     botUsername: '',
@@ -2375,6 +2374,7 @@ export class App implements OnInit, OnDestroy {
 
   // ✅ MANTIDO: Métodos de interface
   setCurrentView(view: 'dashboard' | 'queue' | 'history' | 'leaderboard' | 'settings'): void {
+    this.specialStatus = null; // quem entrou ou saiu da lista vale na próxima tela
     this.currentView = view;
     if (view === 'queue') this.refreshQueueStatus();
     // Ao entrar em Configurações, sempre sincronizar os dados via gateway Electron (como no dashboard)
@@ -2386,92 +2386,23 @@ export class App implements OnInit, OnDestroy {
         this.updateSettingsForm();
       }
 
-      // Carregar lista de special users do backend para habilitar ferramentas
-      this.loadSpecialUsersFromSettings();
-
       // Carregar configurações do Discord
       this.loadDiscordSettings();
     }
   }
 
-  // Carrega a lista de special users da tabela settings (key/value)
-  private loadSpecialUsersFromSettings(): void {
-    console.log('🔐 [App] Carregando special users do backend...');
-
-    this.apiService.getConfigSettings().subscribe({
-      next: (resp: any) => {
-        try {
-          console.log('🔐 [App] Resposta do backend para settings:', resp);
-
-          // Backend retorna: { settings: { "special_users": "[\"FZD Ratoso#fzd\"]", ... } }
-          if (resp?.settings && typeof resp.settings === 'object') {
-            const specialUsersValue = resp.settings['special_users'];
-            console.log('🔐 [App] Valor de special_users encontrado:', specialUsersValue);
-
-            if (specialUsersValue && typeof specialUsersValue === 'string') {
-              const parsed = JSON.parse(specialUsersValue);
-              console.log('🔐 [App] Special users parseados:', parsed);
-
-              if (Array.isArray(parsed)) {
-                this.specialUsers = parsed.map((s: any) => String(s).toLowerCase().trim());
-                // Invalida cache quando lista muda
-                this._isSpecialUserCached = null;
-                console.log('🔐 [App] Special users normalizados:', this.specialUsers);
-              }
-            }
-          }
-          // Fallback: formato antigo com array de objetos
-          else if (Array.isArray(resp) || resp?.settings) {
-            const entries: any[] = Array.isArray(resp) ? resp : (resp?.settings || resp?.data || []);
-            console.log('🔐 [App] Entradas encontradas (formato antigo):', entries);
-
-            const special = entries.find((e: any) => (e?.key || e?.name) === 'special_users');
-            console.log('🔐 [App] Configuração special_users encontrada:', special);
-
-            if (special && typeof special.value === 'string') {
-              const parsed = JSON.parse(special.value);
-              console.log('🔐 [App] Special users parseados (formato antigo):', parsed);
-
-              if (Array.isArray(parsed)) {
-                this.specialUsers = parsed.map((s: any) => String(s).toLowerCase().trim());
-                // Invalida cache quando lista muda
-                this._isSpecialUserCached = null;
-                console.log('🔐 [App] Special users normalizados (formato antigo):', this.specialUsers);
-              }
-            }
-          }
-
-          console.log('🔐 [App] Special users final:', this.specialUsers);
-          this.cdr.detectChanges();
-        } catch (err) {
-          console.warn('⚠️ [App] Falha ao parsear special_users:', err);
-          this.specialUsers = [];
-        }
-      },
-      error: (err) => {
-        console.warn('⚠️ [App] Falha ao carregar settings:', err);
-        this.specialUsers = [];
-      }
-    });
-  }
-
-  // Checa se o jogador atual está na lista de special users (gameName#tagLine)
-  // Usa cache para evitar recálculos constantes no change detection do Angular
+  // Checa se o jogador atual está na lista de special users, perguntando ao servidor
   isSpecialUser(): boolean {
     const id = this.normalizePlayerIdentifier(this.currentPlayer);
-
-    // Retorna cache se player e lista não mudaram
-    if (this._isSpecialUserCached !== null && this._lastPlayerIdForSpecialCheck === id) {
-      return this._isSpecialUserCached;
+    if (id && this.specialStatus?.id !== id) {
+      const status = { id, value: false };
+      this.specialStatus = status;
+      this.apiService.checkSpecialUserStatus(id).subscribe((value) => {
+        status.value = value === true;
+        this.cdr.markForCheck();
+      });
     }
-
-    const isSpecial = !!id && this.specialUsers.includes(id);
-
-    // Atualiza cache
-    this._isSpecialUserCached = isSpecial;
-    this._lastPlayerIdForSpecialCheck = id;
-
-    return isSpecial;
+    return !!id && this.specialStatus?.value === true;
   }
 
   private normalizePlayerIdentifier(playerInfo: any): string {
@@ -3670,12 +3601,12 @@ export class App implements OnInit, OnDestroy {
         return;
       }
 
-      const isSpecial = await firstValueFrom(this.apiService.ensureSpecialUser(summonerName));
+      const isSpecial = await firstValueFrom(this.apiService.checkSpecialUserStatus(summonerName));
       if (!isSpecial) {
         this.addNotification(
           'error',
           'Permissão negada',
-          'Não foi possível marcar o usuário como special user para simulação'
+          'Só quem está na lista de special users pode simular partidas.'
         );
         return;
       }
@@ -3896,6 +3827,7 @@ export class App implements OnInit, OnDestroy {
       next: (resp: any) => {
         try {
           if (resp?.settings) {
+            this.configuredSettings = resp.configured ?? [];
             const oldToken = this.settingsForm.discordBotToken;
             const oldChannel = this.settingsForm.discordChannel;
             const oldGuildId = this.settingsForm.discordGuildId;
@@ -4694,7 +4626,7 @@ export class App implements OnInit, OnDestroy {
     this.apiService.getConfigSettings().subscribe({
       next: (response) => {
         if (response && response.settings) {
-          console.log('📝 [App] Configurações carregadas:', response.settings);
+          console.log('📝 [App] Configurações carregadas:', Object.keys(response.settings));
 
           // 1. Atualizar formulário de settings
           this.settingsForm.riotApiKey = response.settings.riot_api_key || '';
@@ -4703,26 +4635,13 @@ export class App implements OnInit, OnDestroy {
           this.settingsForm.discordGuildId = response.settings.discord_guild_id || '';
           this.settingsForm.ddragonVersion = response.settings.data_dragon_version || '';
 
+          this.configuredSettings = response.configured ?? [];
+
           // 2. Atualizar serviços
           if (response.settings.data_dragon_version) {
             this.dataDragon.setVersion(response.settings.data_dragon_version);
           }
 
-          if (response.settings.special_users) {
-            try {
-              // O backend já garante que special_users é uma string JSON válida ou um array
-              const users = typeof response.settings.special_users === 'string'
-                ? JSON.parse(response.settings.special_users)
-                : response.settings.special_users;
-
-              this.specialUsers = Array.isArray(users) ? users : [];
-              this._isSpecialUserCached = null; // Invalidar cache
-              console.log('👑 [App] Special users carregados:', this.specialUsers.length);
-            } catch (e) {
-              console.error('❌ [App] Erro ao parsear special_users:', e);
-              this.specialUsers = [];
-            }
-          }
         }
       },
       error: (error) => {

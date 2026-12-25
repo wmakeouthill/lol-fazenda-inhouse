@@ -5,11 +5,15 @@ Endpoints para integração com Discord.
 """
 
 import logging
+import re
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional, cast
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, Header, HTTPException, status
 
+from app.interfaces.admin_access import AccessDenied, session_player
+from app.interfaces.api.v1.dependencies.names import summoner_name_header
+from app.interfaces.api.v1.dependencies.admin import open_to_player, require_admin
 from app.domain.entities.discord_config import DiscordConfig as DiscordConfigEntity
 from app.domain.entities.discord_lol_link import DiscordLolLink
 from app.domain.exceptions import DiscordError
@@ -37,7 +41,7 @@ from app.infrastructure.repositories import (
 )
 from app.application.services.match_service import MatchService
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(require_admin)])
 
 logger = logging.getLogger(__name__)
 
@@ -415,6 +419,7 @@ async def _get_discord_runtime(
 
 
 @router.get("/status")
+@open_to_player
 async def get_discord_bot_status(
     config_repo: SQLAlchemyDiscordConfigRepository = Depends(get_discord_config_repository),
 ):
@@ -470,6 +475,7 @@ async def get_discord_config(
 
 
 @router.get("/users")
+@open_to_player
 async def get_discord_users(
     force_refresh: bool = False,  # Query param para forçar atualização
     link_repo: SQLAlchemyDiscordLolLinkRepository = Depends(get_discord_link_repository),
@@ -665,6 +671,7 @@ def _invalidate_discord_users_cache():
 
 
 @router.get("/voice-channels")
+@open_to_player
 async def get_voice_channels(
     config_repo: SQLAlchemyDiscordConfigRepository = Depends(get_discord_config_repository),
 ):
@@ -706,10 +713,12 @@ async def get_voice_channels(
 
 
 @router.post("/auto-link")
+@open_to_player
 async def auto_link_discord_summoner(
     discord_id: str,
     discord_username: str,
-    summoner_name: str,
+    x_summoner_name: Optional[str] = Depends(summoner_name_header),
+    x_custom_session_id: Optional[str] = Header(None, alias="X-Custom-Session-Id"),
     link_repo: SQLAlchemyDiscordLolLinkRepository = Depends(get_discord_link_repository),
     config_repo: SQLAlchemyDiscordConfigRepository = Depends(get_discord_config_repository),
 ):
@@ -723,7 +732,17 @@ async def auto_link_discord_summoner(
     Retorna:
         action: "created" | "updated" | "unchanged"
     """
-    game_name, tag_line, full_name = _summoner_name_parts(summoner_name)
+    # a conta vinculada é a do jogador da sessão, não a que o pedido disser
+    try:
+        player = session_player(x_custom_session_id, x_summoner_name)
+    except AccessDenied as denied:
+        raise HTTPException(status_code=denied.status, detail=denied.message) from denied
+    if not re.fullmatch(r"[0-9]{17,20}", discord_id):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="ID do Discord inválido: são de 17 a 20 números.",
+        )
+    game_name, tag_line, full_name = _summoner_name_parts(player)
 
     existing = await link_repo.get_by_discord_id(discord_id)
 
@@ -929,6 +948,7 @@ async def send_discord_message(
 
 
 @router.get("/users/online")
+@open_to_player
 async def get_online_discord_users(
     config_repo: SQLAlchemyDiscordConfigRepository = Depends(get_discord_config_repository),
 ):

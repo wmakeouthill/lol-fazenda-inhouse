@@ -17,6 +17,7 @@
       </div>
       <button
         class="refresh-total-btn"
+        *ngIf="canRecalculate"
         (click)="refreshTotal()"
         [disabled]="isAnyLoading()"
         title="Recalcula todas as estatísticas baseado nas partidas customizadas (LP, W/L, KDA, etc)"
@@ -25,6 +26,7 @@
       </button>
       <button
         class="refresh-btn"
+        *ngIf="canRecalculate"
         (click)="refresh()"
         [disabled]="isAnyLoading()"
         title="Atualiza dados da Riot API (ranked champions, mastery)"
@@ -211,7 +213,7 @@
     <div class="error-icon">⚠️</div>
     <h3>Erro ao carregar leaderboard</h3>
     <p>{{ error }}</p>
-    <button class="retry-btn" (click)="refresh()">Tentar novamente</button>
+    <button class="retry-btn" (click)="loadLeaderboard()">Tentar novamente</button>
   </div>
 
   <div

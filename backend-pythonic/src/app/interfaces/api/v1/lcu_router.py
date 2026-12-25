@@ -9,6 +9,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
 
+from app.interfaces.api.v1.dependencies.admin import require_admin, require_server_machine_or_admin
 from app.infrastructure.external.lcu_service import LcuService, get_lcu_service
 
 router = APIRouter(prefix="/lcu")
@@ -27,7 +28,7 @@ async def _ensure_connected(service: LcuService) -> None:
         await service.connect()
 
 
-@router.post("/configure")
+@router.post("/configure", dependencies=[Depends(require_server_machine_or_admin)])
 async def configure_lcu(
     request: LcuConfigureRequest,
     service: LcuService = Depends(get_lcu_service),
@@ -107,7 +108,7 @@ async def get_lobby_info(
     return await service.get_lobby()
 
 
-@router.post("/lobby/create")
+@router.post("/lobby/create", dependencies=[Depends(require_admin)])
 async def create_custom_lobby(
     lobby_name: str,
     password: str = "",
@@ -118,7 +119,7 @@ async def create_custom_lobby(
     return await service.create_custom_lobby(name=lobby_name)
 
 
-@router.post("/lobby/invite")
+@router.post("/lobby/invite", dependencies=[Depends(require_admin)])
 async def invite_to_lobby(
     summoner_names: list[str],
     service: LcuService = Depends(get_lcu_service),
@@ -135,7 +136,7 @@ async def invite_to_lobby(
     return {"success": await service.invite_to_lobby(summoner_ids)}
 
 
-@router.post("/lobby/start")
+@router.post("/lobby/start", dependencies=[Depends(require_admin)])
 async def start_champ_select(
     service: LcuService = Depends(get_lcu_service),
 ):
@@ -155,7 +156,7 @@ async def get_champ_select_state(
     )
 
 
-@router.post("/champ-select/pick")
+@router.post("/champ-select/pick", dependencies=[Depends(require_admin)])
 async def pick_champion_lcu(
     champion_id: int,
     service: LcuService = Depends(get_lcu_service),
@@ -167,7 +168,7 @@ async def pick_champion_lcu(
     )
 
 
-@router.post("/champ-select/ban")
+@router.post("/champ-select/ban", dependencies=[Depends(require_admin)])
 async def ban_champion_lcu(
     champion_id: int,
     service: LcuService = Depends(get_lcu_service),
@@ -190,7 +191,7 @@ async def get_game_status(
     return {"phase": phase.value, "live_game": live}
 
 
-@router.post("/reconnect")
+@router.post("/reconnect", dependencies=[Depends(require_admin)])
 async def reconnect_lcu(
     service: LcuService = Depends(get_lcu_service),
 ):

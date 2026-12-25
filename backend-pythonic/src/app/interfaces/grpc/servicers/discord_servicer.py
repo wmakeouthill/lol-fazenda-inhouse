@@ -2,6 +2,7 @@
 import logging
 import grpc
 from typing import cast, Optional
+from app.interfaces.admin_access import deny_grpc_non_admin
 from app.interfaces.grpc.errors import fail
 from app.infrastructure.config.settings import settings
 from app.infrastructure.database.session import AsyncSessionLocal
@@ -157,6 +158,9 @@ class DiscordServicer(discord_pb2_grpc.DiscordServiceServicer):
 
     async def MoveToTeams(self, request, context):
         """Move jogadores para canais de voz dos times."""
+        if await deny_grpc_non_admin(context):
+            return discord_pb2.MoveDiscordToTeamsResponse(success=False, moved_count=0)
+
         match_id = request.match_id
         
         if not match_id:
@@ -227,6 +231,9 @@ class DiscordServicer(discord_pb2_grpc.DiscordServiceServicer):
 
     async def MoveToLobby(self, request, context):
         """Move jogadores de volta para o lobby."""
+        if await deny_grpc_non_admin(context):
+            return discord_pb2.MoveDiscordToLobbyResponse(success=False, moved_count=0)
+
         match_id = request.match_id
         
         if not match_id:

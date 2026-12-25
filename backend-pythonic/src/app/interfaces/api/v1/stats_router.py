@@ -12,6 +12,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, Query
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.interfaces.api.v1.dependencies.admin import require_admin
 from app.application.services.match_history_service import MatchHistoryService
 from app.application.services.player_stats_service import PlayerStatsService
 from app.domain.schemas.custom_rank import resolve_custom_rank_camel_case_fields
@@ -111,7 +112,7 @@ async def get_participants_leaderboard(
     }
 
 
-@router.post("/stats/update-leaderboard")
+@router.post("/stats/update-leaderboard", dependencies=[Depends(require_admin)])
 async def update_leaderboard(
     session: AsyncSession = Depends(get_session),
 ):
@@ -313,7 +314,7 @@ async def _resolve_puuids_background() -> None:
     )
 
 
-@router.post("/stats/resolve-puuids")
+@router.post("/stats/resolve-puuids", dependencies=[Depends(require_admin)])
 async def resolve_puuids(
     background_tasks: BackgroundTasks,
 ):
@@ -329,7 +330,7 @@ async def resolve_puuids(
     }
 
 
-@router.post("/stats/update-champion-stats")
+@router.post("/stats/update-champion-stats", dependencies=[Depends(require_admin)])
 async def update_champion_stats(
     background_tasks: BackgroundTasks,
     forceUpdate: bool = Query(default=False),

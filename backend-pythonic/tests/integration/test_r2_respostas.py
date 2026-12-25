@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from types import SimpleNamespace
 from typing import Any
@@ -9,7 +10,7 @@ from typing import Any
 import grpc
 import pytest
 
-from tests.integration.conftest import Api, ate, nomes, sessao_de
+from tests.integration.conftest import Api, ate, consultar, nomes, sessao_de
 from tests.integration.test_r2_cancelamento import _ate_o_decimo_aceite
 from tests.integration.test_r2_falhas import _falhar_uma_vez
 
@@ -104,7 +105,7 @@ def test_e93_o_websocket_tambem_nao_leva_sessao() -> None:
 
 
 async def test_e93_a_lista_de_sessoes_ativas_nao_mostra_o_identificador(
-    monkeypatch: pytest.MonkeyPatch,
+    api: Api, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from app.interfaces.grpc.event_emitter import grpc_event_emitter
     from app.interfaces.grpc.servicers.session_servicer import SessionServicer
@@ -115,7 +116,18 @@ async def test_e93_a_lista_de_sessoes_ativas_nao_mostra_o_identificador(
         lambda: [{"summoner_name": "A#1", "custom_session_id": sessao_de("A#1")}],
     )
 
-    resposta = await SessionServicer().GetActiveSessions(SimpleNamespace(), _Contexto())
+    # E171: a lista de sessões passou a ser só para quem está em special_users
+    await consultar(
+        "insert into settings (settings_key, value) values ('special_users', '[\"A#1\"]')"
+    )
+    fila: asyncio.Queue = asyncio.Queue()
+    await grpc_event_emitter.register_listener("A#1", fila, sessao_de("A#1"))
+    try:
+        resposta = await SessionServicer().GetActiveSessions(
+            SimpleNamespace(), _Contexto(sessao_de("A#1"))
+        )
+    finally:
+        await grpc_event_emitter.unregister_listener("A#1", fila, sessao_de("A#1"))
 
     assert resposta.total_count == 1
     assert [s.custom_session_id for s in resposta.sessions] == [""]

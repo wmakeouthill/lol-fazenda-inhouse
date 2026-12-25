@@ -18,6 +18,7 @@ try:
 except ImportError:
     pass
 
+from app.interfaces.admin_access import deny_grpc_non_admin
 from app.interfaces.grpc.errors import fail
 from app.application.services.session_takeover_service import take_over_session
 from app.interfaces.grpc.event_emitter import grpc_event_emitter
@@ -179,7 +180,9 @@ class SessionServicer(session_pb2_grpc.SessionServiceServicer):
         request: "session_pb2.GetActiveSessionsRequest",
         context
     ) -> "session_pb2.GetActiveSessionsResponse":
-        """Retorna lista de sessões gRPC ativas."""
+        """Retorna lista de sessões gRPC ativas (só para a lista de special users)."""
+        if await deny_grpc_non_admin(context):
+            return session_pb2.GetActiveSessionsResponse()
         try:
             sessions = grpc_event_emitter.get_active_sessions()
             

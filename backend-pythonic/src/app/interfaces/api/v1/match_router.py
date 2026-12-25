@@ -16,6 +16,8 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.interfaces.admin_access import AccessDenied, require_special_user
+from app.interfaces.api.v1.dependencies.admin import require_admin
 from app.infrastructure.config.settings import settings
 from app.interfaces.api.v1.dependencies.names import summoner_name_header
 from app.domain.names import stored_name
@@ -141,7 +143,7 @@ async def get_match(
     return await service.get_by_id(match_id)
 
 
-@router.post("/", response_model=MatchResponse, status_code=201)
+@router.post("/", dependencies=[Depends(require_admin)], response_model=MatchResponse, status_code=201)
 async def create_match(
     match_data: MatchCreate,
     service: MatchService = Depends(get_match_service),
@@ -150,7 +152,7 @@ async def create_match(
     return await service.create(match_data)
 
 
-@router.put("/{match_id}", response_model=MatchResponse)
+@router.put("/{match_id}", dependencies=[Depends(require_admin)], response_model=MatchResponse)
 async def update_match(
     match_id: int,
     match_data: MatchUpdate,
@@ -166,7 +168,7 @@ async def _authorize_cancel_caller(
     custom_session_id: Optional[str],
     service: MatchService,
 ) -> None:
-    """Só quem tem a sessão de um dos 10 jogadores cancela a partida."""
+    """Cancela um dos 10 jogadores, pela própria sessão, ou quem está na lista."""
     normalized_name = (summoner_name or "").strip()
     normalized_session = (custom_session_id or "").strip()
 
@@ -177,15 +179,19 @@ async def _authorize_cancel_caller(
             status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
         ) from exc
 
-    if not (
+    if (
         normalized_name
         and normalized_session
         and is_custom_session_owner(match, normalized_name, normalized_session)
     ):
+        return
+    try:
+        await require_special_user(normalized_session, normalized_name)
+    except AccessDenied as exc:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Só um jogador da partida pode cancelá-la.",
-        )
+            detail="Só um jogador da partida ou da lista de special users pode cancelá-la.",
+        ) from exc
 
 
 @router.post("/{match_id}/cancel")
@@ -366,7 +372,7 @@ async def get_match_history(
     return await service.get_history(match_id)
 
 
-@router.post("/{match_id}/remake")
+@router.post("/{match_id}/remake", dependencies=[Depends(require_admin)])
 async def remake_match(
     match_id: int,
     service: MatchService = Depends(get_match_service),

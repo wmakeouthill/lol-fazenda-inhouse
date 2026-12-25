@@ -478,8 +478,10 @@ async def test_e149_a_lista_de_campeoes_vem_antes_das_vezes_e_nao_passa_do_prazo
     async def trava() -> Any:
         return SimpleNamespace(close=nada)
 
+    solta = asyncio.Event()
+
     async def parada(self) -> int:  # o Data Dragon não responde
-        await asyncio.sleep(60)
+        await solta.wait()
         return 0
 
     monkeypatch.setattr(champion_service, "_champion_service", None)  # servidor recém-ligado
@@ -505,12 +507,19 @@ async def test_e149_a_lista_de_campeoes_vem_antes_das_vezes_e_nao_passa_do_prazo
         ),
     )
 
-    inicio = time.monotonic()
-    with pytest.raises(_Basta):
-        async with main.lifespan(main.app):
-            pass
+    async def subir() -> None:
+        with pytest.raises(_Basta):
+            async with main.lifespan(main.app):
+                pass
 
-    assert time.monotonic() - inicio < 5
+    try:
+        # o prazo só impede o teste de ficar pendurado: a prova é subir com o portão fechado
+        await asyncio.wait_for(subir(), 60)
+    except TimeoutError:
+        pytest.fail("a subida esperou o Data Dragon")
+    finally:
+        solta.set()
+
     assert ordem and ordem[0][1] > 100  # a vez só volta a contar com a lista pronta
 
 

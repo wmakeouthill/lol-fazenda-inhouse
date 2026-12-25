@@ -10,6 +10,7 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, Query
 
+from app.interfaces.api.v1.dependencies.admin import require_admin
 from app.domain.exceptions import PlayerNotFoundError
 from app.domain.names import normalize_identity
 from app.interfaces.api.v1.dependencies.names import summoner_name_header
@@ -247,7 +248,7 @@ async def get_player(
     return await service.get_by_summoner_name(summoner_name)
 
 
-@router.post("/", response_model=PlayerResponse, status_code=201)
+@router.post("/", dependencies=[Depends(require_admin)], response_model=PlayerResponse, status_code=201)
 async def create_player(
     player_data: PlayerCreate,
     service: PlayerService = Depends(get_player_service),
@@ -256,7 +257,7 @@ async def create_player(
     return await service.create(player_data)
 
 
-@router.put("/{summoner_name}", response_model=PlayerResponse)
+@router.put("/{summoner_name}", dependencies=[Depends(require_admin)], response_model=PlayerResponse)
 async def update_player(
     summoner_name: str,
     player_data: PlayerUpdate,
@@ -266,7 +267,7 @@ async def update_player(
     return await service.update(summoner_name, player_data)
 
 
-@router.delete("/{summoner_name}")
+@router.delete("/{summoner_name}", dependencies=[Depends(require_admin)])
 async def delete_player(
     summoner_name: str,
     service: PlayerService = Depends(get_player_service),
@@ -371,7 +372,7 @@ async def get_player_stats_for_draft(
         return {"success": False, "error": "Erro interno ao buscar estatísticas"}
 
 
-@router.post("/{summoner_name}/reset-stats")
+@router.post("/{summoner_name}/reset-stats", dependencies=[Depends(require_admin)])
 async def reset_player_stats(
     summoner_name: str,
     service: PlayerService = Depends(get_player_service),

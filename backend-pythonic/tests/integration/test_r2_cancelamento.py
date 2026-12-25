@@ -357,6 +357,10 @@ async def test_e167_app_reaberto_no_meio_da_varredura_consegue_aceitar(
     assert resposta.status_code == 200, resposta.text
 
 
+async def _ligado(portao: asyncio.Event) -> bool:
+    return portao.is_set()
+
+
 async def test_e168_discord_lento_nao_atrasa_o_jogo(
     api: Api, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -367,6 +371,7 @@ async def test_e168_discord_lento_nao_atrasa_o_jogo(
     from app.interfaces.discord import event_bridge as ponte
 
     chamadas: list[tuple[str, int]] = []
+    entrou, solta = asyncio.Event(), asyncio.Event()
 
     class DiscordLento:
         status = BotStatus.CONNECTED
@@ -376,7 +381,8 @@ async def test_e168_discord_lento_nao_atrasa_o_jogo(
             pass
 
         async def cleanup_match_channels(self, _guild, partida):
-            await asyncio.sleep(3)
+            entrou.set()
+            await solta.wait()
             chamadas.append(("limpou", partida))
             return 0
 
@@ -408,16 +414,24 @@ async def test_e168_discord_lento_nao_atrasa_o_jogo(
     await api.enfileirar(primeira)
     partida_a = await api.formar()
     await api.enfileirar(segunda)
-    relogio = asyncio.get_running_loop().time
-    inicio = relogio()
 
-    assert (await _cancelar(api, partida_a, primeira[0])).status_code == 200
-    partida_b = await api.formar()
-    for nome in segunda:
-        assert (await api.aceitar(partida_b, nome)).status_code == 200
-    assert await ate(lambda: abriu(partida_b), 10)
+    async def segue_o_jogo() -> int:
+        assert (await _cancelar(api, partida_a, primeira[0])).status_code == 200
+        partida_b = await api.formar()
+        for nome in segunda:
+            assert (await api.aceitar(partida_b, nome)).status_code == 200
+        assert await ate(lambda: abriu(partida_b), 30)
+        return partida_b
 
-    assert relogio() - inicio < 3, "o jogo esperou o Discord"
+    try:
+        # o Discord está preso no portão; o prazo só impede o teste de ficar pendurado
+        partida_b = await asyncio.wait_for(segue_o_jogo(), 90)
+        assert await ate(lambda: _ligado(entrou), 30), "o Discord nem foi chamado"
+        assert not solta.is_set() and chamadas == [], chamadas
+    except TimeoutError:
+        pytest.fail("o jogo esperou o Discord")
+    finally:
+        solta.set()
     await ponte.stop_discord_event_bridges()
     # em ordem, e o desligamento espera o que já estava na fila
     assert chamadas == [("limpou", partida_a), ("criou", partida_b)]

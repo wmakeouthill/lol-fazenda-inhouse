@@ -1,20 +1,10 @@
 from __future__ import annotations
 
 import asyncio
-import sys
-import types
 
 import pytest
 
 from app.infrastructure.cache.state_manager import state_manager
-
-fake_gateway_pb2 = types.ModuleType("gateway_pb2")
-fake_gateway_pb2.GatewayEvent = lambda **kwargs: kwargs
-sys.modules.setdefault(
-    "app.interfaces.grpc.generated.lol_fazenda.gateway.v1.gateway_pb2",
-    fake_gateway_pb2,
-)
-
 from app.interfaces.grpc.event_emitter import GrpcEventEmitter
 
 
@@ -78,8 +68,8 @@ async def test_register_listener_replays_only_latest_pending_critical_event() ->
     await emitter.register_listener("Blue1#BR1", queue, "session-blue1")
 
     replayed_event = await asyncio.wait_for(queue.get(), timeout=0.2)
-    assert replayed_event["event_type"] == "draft.draft_started"
-    assert '"matchId": 903' in replayed_event["payload_json"]
+    assert replayed_event.event_type == "draft.draft_started"
+    assert '"matchId": 903' in replayed_event.payload_json
 
     with pytest.raises(asyncio.QueueEmpty):
         queue.get_nowait()
@@ -151,7 +141,7 @@ async def test_event_targets_custom_session_id_not_summoner_fallback() -> None:
     )
 
     delivered_event = await asyncio.wait_for(target_queue.get(), timeout=0.2)
-    assert delivered_event["event_type"] == "queue.player_joined"
+    assert delivered_event.event_type == "queue.player_joined"
 
     with pytest.raises(asyncio.QueueEmpty):
         other_queue.get_nowait()

@@ -12,6 +12,7 @@ from pydantic import BaseModel
 from sqlalchemy import select, func
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.interfaces.api.v1.dependencies.admin import require_admin
 from app.application.services.active_match_payload_builder import (
     build_active_match_payload,
 )
@@ -133,7 +134,7 @@ async def check_sync(
     )
 
 
-@router.post("/event")
+@router.post("/event", dependencies=[Depends(require_admin)])
 async def receive_event(
     body: dict,
     session: AsyncSession = Depends(get_session),

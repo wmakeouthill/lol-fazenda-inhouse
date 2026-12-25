@@ -1,4 +1,4 @@
-import { Component, OnInit, OnDestroy, ChangeDetectorRef, ChangeDetectionStrategy } from '@angular/core';
+import { Component, OnInit, OnDestroy, ChangeDetectorRef, ChangeDetectionStrategy, Input } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { HttpClient, HttpHeaders } from '@angular/common/http';
 import { interval, Subscription, debounceTime, distinctUntilChanged, Observable, firstValueFrom } from 'rxjs';
@@ -61,6 +61,8 @@ interface CacheData {
   changeDetection: ChangeDetectionStrategy.OnPush
 })
 export class LeaderboardComponent implements OnInit, OnDestroy {
+  /** Recalcular é só de quem está na lista (E171); os demais só leem. */
+  @Input() canRecalculate = false;
   leaderboardData: LeaderboardPlayer[] = [];
   isLoading = true;
   error: string | null = null;

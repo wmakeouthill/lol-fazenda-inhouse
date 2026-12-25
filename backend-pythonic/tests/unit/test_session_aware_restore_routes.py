@@ -2,19 +2,11 @@ from __future__ import annotations
 
 import sys
 from types import SimpleNamespace
-import types
 
 import pytest
 
 from app.domain.enums import MatchStatus
 from app.domain.schemas.match_schema import MatchResponse
-
-fake_gateway_pb2 = types.ModuleType("gateway_pb2")
-fake_gateway_pb2.GatewayEvent = lambda **kwargs: kwargs
-sys.modules.setdefault(
-    "app.interfaces.grpc.generated.lol_fazenda.gateway.v1.gateway_pb2",
-    fake_gateway_pb2,
-)
 
 from app.interfaces.api.v1.queue_router import (
     get_my_active_match,

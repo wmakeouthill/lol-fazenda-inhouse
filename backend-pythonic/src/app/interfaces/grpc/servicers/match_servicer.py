@@ -1,6 +1,7 @@
 
 import logging
 import grpc
+from app.interfaces.admin_access import AccessDenied, require_special_user
 from app.interfaces.grpc.errors import fail
 from app.infrastructure.cache.concurrency import event_bus
 from app.infrastructure.database.session import AsyncSessionLocal
@@ -111,7 +112,7 @@ class MatchServicer(match_pb2_grpc.MatchServiceServicer):
             return match_pb2.DeclineMatchResponse(success=False)
 
     async def CancelMatch(self, request, context):
-        """Cancela uma partida (Admin ou Sistema)."""
+        """Cancela uma partida: um dos 10 dela ou quem está na lista."""
         match_id = request.match_id
         summoner_name = request.summoner_name
         reason = request.reason or "Cancelado via gRPC"
@@ -129,9 +130,14 @@ class MatchServicer(match_pb2_grpc.MatchServiceServicer):
                 context.set_details(f"Partida {match_id} não encontrada")
                 return match_pb2.CancelMatchResponse(success=False)
             if not is_custom_session_owner(match, summoner_name, custom_session_id):
-                context.set_code(grpc.StatusCode.PERMISSION_DENIED)
-                context.set_details("Esta sessão do app não é de um jogador da partida.")
-                return match_pb2.CancelMatchResponse(success=False)
+                try:
+                    await require_special_user(custom_session_id, summoner_name)
+                except AccessDenied:
+                    context.set_code(grpc.StatusCode.PERMISSION_DENIED)
+                    context.set_details(
+                        "Só um jogador da partida ou da lista de special users pode cancelá-la."
+                    )
+                    return match_pb2.CancelMatchResponse(success=False)
 
             service = MatchService(
                 match_repository,

@@ -258,6 +258,13 @@ class GrpcEventEmitter:
 
             return True
 
+    def player_of_session(self, custom_session_id) -> str:
+        """O jogador ligado a esta sessão agora; vazio se ela não está conectada."""
+        session_id = self._normalize_session_id(custom_session_id)
+        if not self._listeners.get(session_id):
+            return ""
+        return (self._session_metadata.get(session_id) or {}).get("summoner_name") or ""
+
     def get_active_sessions(self) -> list[dict]:
         """Retorna lista de sessoes ativas."""
         now_ms = int(time.time() * 1000)

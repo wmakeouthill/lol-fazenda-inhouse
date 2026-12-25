@@ -86,7 +86,7 @@
     <!-- Leaderboard -->
     @case ('leaderboard') {
     <div class="view-container leaderboard-view">
-      <app-leaderboard></app-leaderboard>
+      <app-leaderboard [canRecalculate]="isSpecialUser()"></app-leaderboard>
     </div>
     }
     <!-- Settings -->
@@ -443,7 +443,7 @@
                 Riot API Key:
               </label>
               <input type="password" id="riotApiKey" [(ngModel)]="settingsForm.riotApiKey" name="riotApiKey"
-                placeholder="RGAPI-xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" style="
+                [placeholder]="configuredSettings.includes('riot_api_key') ? 'Já configurado; preencha só para trocar' : 'RGAPI-xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx'" style="
                   width: 100%;
                   padding: 12px;
                   border: 2px solid #463714;
@@ -516,7 +516,7 @@
                 Discord Bot Token:
               </label>
               <input type="password" id="discordBotToken" [(ngModel)]="settingsForm.discordBotToken"
-                name="discordBotToken" placeholder="MTxxxxxxxxxxxxxxxxxxxxxxxxxx.xxxxxx.xxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+                name="discordBotToken" [placeholder]="configuredSettings.includes('discord_token') || configuredSettings.includes('discord_bot_token') ? 'Já configurado; preencha só para trocar' : 'MTxxxxxxxxxxxxxxxxxxxxxxxxxx.xxxxxx.xxxxxxxxxxxxxxxxxxxxxxxxxxxxx'"
                 style="
                   width: 100%;
                   padding: 12px;

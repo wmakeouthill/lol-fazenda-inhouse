@@ -867,7 +867,7 @@ async def test_ca4_reabrir_no_mesmo_pc_retoma_a_vaga(novos) -> None:
     antiga = await da_vez.reabrir()
     inicio = time.monotonic()
     retrato = await da_vez.partida_ativa()
-    assert time.monotonic() - inicio < 5
+    assert time.monotonic() - inicio < 5  # o prazo é a regra do CA4: retrato em até 5 s
     assert retrato and retrato["matchId"] == match_id, retrato
     assert isinstance(retrato["version"], int) and retrato["actionIndex"] == 0
 
