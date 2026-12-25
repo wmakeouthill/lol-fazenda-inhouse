@@ -13,6 +13,12 @@ def same_installation(current_session_id: str, new_session_id: str) -> bool:
     )
 
 
+def installation_of(session_id: str) -> str:
+    """O PC de uma sessão do app; vazio quando não dá para saber."""
+    parts = str(session_id or "").split("__")
+    return parts[-2] if len(parts) >= 3 and parts[0].startswith("player_") else ""
+
+
 _SESSION_KEYS = frozenset(
     {
         "customSessionId",

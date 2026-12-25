@@ -69,7 +69,6 @@ declare global {
 
       // === PLAYER IDENTIFICATION ===
       identifyPlayer: (payload: any) => Promise<{ success: boolean; error?: string }>;
-      getLCULockfileInfo: () => any;
 
       // === STORAGE API ===
       storage: {

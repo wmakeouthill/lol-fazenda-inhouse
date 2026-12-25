@@ -1,4 +1,4 @@
-import { headerName } from '../utils/names';
+import { sameName, headerName } from '../utils/names';
 import { Injectable, Inject } from '@angular/core';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Observable, throwError, Subject, firstValueFrom, of, forkJoin, from } from 'rxjs';
@@ -100,15 +100,6 @@ export class ApiService {
     // ✅ CORREÇÃO: Inicializar baseUrl aqui, quando o contexto está pronto
     this.baseUrl = this.getBaseUrl();
 
-    // ❌ REMOVIDO: Configuração LCU global no startup
-    // LCU será configurado por jogador via WebSocket /client-ws no Electron
-    // if (this.isElectron()) {
-    //   this.configureLCUFromElectron().catch(err => {
-    //     console.warn('⚠️ [ApiService] Falha ao auto-configurar LCU via Electron:', err);
-    //   });
-    //   this.retryLCUAutoConfig();
-    // }
-
     // Log de diagnóstico inicial
     console.log('🔧 ApiService inicializado:', {
       baseUrl: this.baseUrl,
@@ -135,36 +126,6 @@ export class ApiService {
     try { this.setupUnloadHandler(); } catch { }
   }
 
-  // ✅ NOVO: Configurar LCU a partir do lockfile via Electron
-  private async configureLCUFromElectron(): Promise<void> {
-    try {
-      const electronAPI = (globalThis.window as any).electronAPI;
-      if (!electronAPI?.getLCULockfileInfo) {
-        console.log('ℹ️ [ApiService] electronAPI.getLCULockfileInfo não disponível');
-        return;
-      }
-
-      const info = electronAPI.getLCULockfileInfo();
-      if (!info) {
-        console.log('ℹ️ [ApiService] Lockfile do LCU não encontrado');
-        return;
-      }
-
-      console.log('🔧 [ApiService] Configurando LCU via /api/lcu/configure com dados do lockfile...');
-      const url = this.normalizeUrl(this.baseUrl, 'lcu/configure');
-      await firstValueFrom(this.http.post(url, info).pipe(
-        catchError(err => {
-          console.warn('⚠️ [ApiService] Erro ao configurar LCU:', err);
-          return of(null);
-        })
-      ));
-
-      console.log('✅ [ApiService] Configuração de LCU enviada');
-    } catch (e) {
-      console.warn('⚠️ [ApiService] Exceção ao configurar LCU:', e);
-    }
-  }
-
   // ✅ NOVO: Aguardar backend estar pronto antes de conectar WebSocket
   private async waitForBackendAndConnect() {
     console.log('🔍 [ApiService] Verificando se backend está pronto...');
@@ -186,38 +147,6 @@ export class ApiService {
 
     console.warn('⚠️ [ApiService] Backend não ficou pronto, tentando WebSocket mesmo assim...');
     this.connectWebSocket();
-  }
-
-  // Tenta garantir que o backend central reconheça o LCU local (modo híbrido)
-  private async ensureLCUConfigured(): Promise<void> {
-    if (!this.isElectron()) return;
-    try {
-      const status: any = await firstValueFrom(this.getLCUStatus().pipe(catchError(() => of(null))));
-      const connected = !!status?.isConnected || !!status?.status?.connected;
-      if (connected) return;
-      await this.configureLCUFromElectron();
-    } catch {
-      // ignore
-    }
-  }
-
-  // Faz algumas tentativas de configurar o LCU automaticamente no início (Electron)
-  private retryLCUAutoConfig(): void {
-    let attempts = 0;
-    const maxAttempts = 8;
-    const tick = async () => {
-      attempts++;
-      await this.ensureLCUConfigured();
-      try {
-        const status: any = await firstValueFrom(this.getLCUStatus().pipe(catchError(() => of(null))));
-        const connected = !!status?.isConnected || !!status?.status?.connected;
-        if (connected || attempts >= maxAttempts) return;
-      } catch {
-        // ignore
-      }
-      setTimeout(tick, 1500);
-    };
-    setTimeout(tick, 500);
   }
 
   /**
@@ -781,9 +710,18 @@ export class ApiService {
       );
   }
 
+  /** A conta deste PC está aberta em outro: o servidor recusou esta sessão (E147). */
+  isRefusedAccount(summonerName: string): boolean {
+    const recusada = (globalThis.window as any).electronAPI?.getSessionContext?.()?.recusada;
+    return !!recusada && sameName(recusada, summonerName);
+  }
+
   // New: join queue (used by app.ts)
   joinQueue(player: Player, preferences?: any): Observable<any> {
     const summonerName = player?.displayName || player?.summonerName || '';
+    if (this.isRefusedAccount(summonerName)) {
+      return throwError(() => new Error('Esta conta já está aberta em outro computador.'));
+    }
 
     // Normalizar lanes: converter "bot" para "adc" (backend espera "adc", não "bot")
     const normalizeLane = (lane: string | undefined): string => {
@@ -1621,136 +1559,6 @@ export class ApiService {
     );
   }
 
-  /**
-   * Obtém dados do jogador atual via LCU (método usado pelo app.ts)
-   */
-  getPlayerFromLCU(): Observable<Player> {
-    // Em Electron, preferir o backend central (que pode usar gateway/RPC) e
-    // só cair para o conector local se o backend falhar. Isso mantém uma única
-    // fonte de verdade e garante que o formato retornado seja o mesmo do modo web.
-    if (this.isElectron()) {
-      // ✅ CRÍTICO: Incluir header X-Summoner-Name para evitar dados de outros jogadores
-      const headers: any = this._currentSummonerName
-        ? { 'X-Summoner-Name': this._currentSummonerName }
-        : undefined;
-
-      const options = headers ? { headers } : {};
-
-      return this.http.get<any>(`${this.baseUrl}/player/current-details`, options).pipe(
-        map(response => {
-          if (response && response.success && response.player) {
-            const playerData = response.player;
-            // Process ranked data from LCU (like old frontend)
-            const lcuRankedStats = playerData.lcuRankedStats || null;
-            console.log('🔍 [FRONTEND] LCU Ranked Stats received:', lcuRankedStats);
-            const rankedData = this.processRankedData(playerData, lcuRankedStats);
-            console.log('🔍 [FRONTEND] Processed ranked data:', rankedData);
-
-            // ✅ CORREÇÃO: summonerName deve SEMPRE incluir tagLine se disponível
-            const summonerName = playerData.gameName && playerData.tagLine
-              ? `${playerData.gameName}#${playerData.tagLine}`
-              : (playerData.summonerName || playerData.gameName || 'Unknown');
-
-            const player: Player = {
-              id: playerData.id || 0,
-              summonerName: summonerName,
-              gameName: playerData.gameName || playerData.summonerName || 'Unknown',
-              tagLine: playerData.tagLine || '',
-              region: playerData.region || 'br1',
-              puuid: playerData.puuid || '',
-              summonerId: playerData.summonerId || '',
-              summonerLevel: playerData.summonerLevel || 1,
-              profileIconId: playerData.profileIconId || 0,
-              currentMMR: this.calculateMMRFromData(playerData, lcuRankedStats),
-              displayName: summonerName,
-              registeredAt: new Date().toISOString(),
-              updatedAt: new Date().toISOString(),
-              // ✅ ADICIONADO: Mapear dados de ranked processados do LCU
-              rank: rankedData.soloQueue ? this.extractRankData(rankedData.soloQueue) : { tier: 'UNRANKED', rank: '', lp: 0, wins: 0, losses: 0 },
-              wins: rankedData.soloQueue?.wins || playerData.wins || 0,
-              losses: rankedData.soloQueue?.losses || playerData.losses || 0,
-              // ✅ ADICIONADO: Campo rankedData para compatibilidade com dashboard
-              rankedData: rankedData
-            };
-            return player;
-          }
-
-          // If backend didn't provide player, fall through to local electron API
-          throw new Error(response?.error || 'Backend não retornou dados do jogador');
-        }),
-        catchError(err => {
-          // Fallback: try direct electronAPI (local LCU) to avoid blocking UI
-          if ((globalThis.window as any).electronAPI?.lcu?.getCurrentSummoner) {
-            return new Observable<Player>(observer => {
-              (globalThis.window as any).electronAPI.lcu.getCurrentSummoner()
-                .then((lcuData: any) => {
-                  if (!lcuData) throw new Error('Dados do League of Legends não disponíveis');
-
-                  const displayName = (lcuData.gameName && lcuData.tagLine)
-                    ? `${lcuData.gameName}#${lcuData.tagLine}`
-                    : (lcuData.displayName || undefined);
-
-                  const player: Player = {
-                    id: lcuData.summonerId || 0,
-                    summonerName: lcuData.gameName || lcuData.displayName || 'Unknown',
-                    displayName,
-                    gameName: lcuData.gameName || null,
-                    tagLine: lcuData.tagLine || null,
-                    summonerId: (lcuData.summonerId || '0').toString(),
-                    puuid: lcuData.puuid || '',
-                    profileIconId: lcuData.profileIconId || 29,
-                    summonerLevel: lcuData.summonerLevel || 30,
-                    region: 'br1',
-                    currentMMR: 1200,
-                    rank: undefined,
-                    wins: undefined,
-                    losses: undefined
-                  };
-
-                  observer.next(player);
-                })
-                .catch((e: any) => observer.error(e))
-                .finally(() => observer.complete());
-            }).pipe(catchError(this.handleError));
-          }
-          return throwError(() => err);
-        })
-      );
-    }
-
-    // Modo web: usar backend
-    return this.http.get<any>(`${this.baseUrl}/player/current-details`, {
-      headers: this.getAuthenticatedHeaders()
-    }).pipe(
-      map(response => {
-        if (response.success && response.player) {
-          const playerData = response.player;
-          const player: Player = {
-            id: playerData.id || 0,
-            summonerName: playerData.summonerName || playerData.gameName || 'Unknown',
-            gameName: playerData.gameName || playerData.summonerName || 'Unknown',
-            tagLine: playerData.tagLine || '',
-            region: playerData.region || 'br1',
-            puuid: playerData.puuid || '',
-            summonerId: playerData.summonerId || '',
-            summonerLevel: playerData.summonerLevel || 1,
-            profileIconId: playerData.profileIconId || 0,
-            currentMMR: playerData.currentMMR || playerData.mmr || 1200,
-            displayName: playerData.gameName && playerData.tagLine ? `${playerData.gameName}#${playerData.tagLine}` : playerData.summonerName || 'Unknown',
-            registeredAt: new Date().toISOString(),
-            updatedAt: new Date().toISOString()
-          };
-          return player;
-        } else {
-          throw new Error(response.error || 'League of Legends fechado ou dados não disponíveis');
-        }
-      }),
-      catchError(error => {
-        console.error('❌ [ApiService] Erro ao carregar dados do jogador:', error);
-        return throwError(() => error);
-      })
-    );
-  }
 
   // ✅ NOVO: Aceitar ready-check do LCU localmente (Electron)
   acceptLocalReadyCheck(): Observable<any> {
@@ -2110,70 +1918,6 @@ export class ApiService {
 
   // ========== MÉTODOS DE PROCESSAMENTO DE DADOS DE RANKED (do frontend antigo) ==========
 
-  private processRankedData(riotApi: any, lcuRankedStats: any): any {
-    const result = {
-      soloQueue: null as any,
-      flexQueue: null as any
-    };
-
-    // Priority 1: Use Riot API data if available
-    if (riotApi?.soloQueue || riotApi?.rankedData?.soloQueue) {
-      result.soloQueue = riotApi.soloQueue || riotApi.rankedData.soloQueue;
-    }
-
-    if (riotApi?.flexQueue || riotApi?.rankedData?.flexQueue) {
-      result.flexQueue = riotApi.flexQueue || riotApi.rankedData.flexQueue;
-    }
-
-    // Priority 2: Use LCU ranked stats as fallback or supplement
-    if (lcuRankedStats?.queues) {
-      lcuRankedStats.queues.forEach((queue: any) => {
-        if (queue.queueType === 'RANKED_SOLO_5x5' && !result.soloQueue) {
-          result.soloQueue = {
-            tier: queue.tier,
-            rank: queue.division,
-            leaguePoints: queue.leaguePoints,
-            wins: queue.wins,
-            losses: queue.losses,
-            isProvisional: queue.isProvisional || false
-          };
-        } else if (queue.queueType === 'RANKED_FLEX_SR' && !result.flexQueue) {
-          result.flexQueue = {
-            tier: queue.tier,
-            rank: queue.division,
-            leaguePoints: queue.leaguePoints,
-            wins: queue.wins,
-            losses: queue.losses,
-            isProvisional: queue.isProvisional || false
-          };
-        }
-      });
-    }
-
-    return result;
-  }
-
-  private calculateMMRFromData(data: any, lcuRankedStats?: any): number {
-    // Try Riot LCU data first
-    if (lcuRankedStats?.queues) {
-      const lcuSoloQueue = lcuRankedStats.queues.find((q: any) => q.queueType === 'RANKED_SOLO_5x5');
-      if (lcuSoloQueue?.tier) {
-        return this.calculateMMRFromRankData({
-          tier: lcuSoloQueue.tier,
-          rank: lcuSoloQueue.division,
-          leaguePoints: lcuSoloQueue.leaguePoints
-        });
-      }
-      // Try API ranked stats as fallback
-      const soloQueue = data.soloQueue || data.rankedData?.soloQueue;
-      if (soloQueue?.tier) {
-        return this.calculateMMRFromRankData(soloQueue);
-      }
-    }
-
-    return 1200; // Default MMR
-  }
-
   // ✅ PUBLIC: Permite que outros componentes calculem MMR baseado em rank
   calculateMMRFromRankData(rankData: any): number {
     if (!rankData?.tier) return 1200;
@@ -2193,20 +1937,6 @@ export class ApiService {
     const lpBonus = (rankData.leaguePoints || 0) * 0.8;
 
     return Math.round(baseMMR + rankBonus + lpBonus);
-  }
-
-  private extractRankData(data: any): any {
-    const soloQueue = data.soloQueue || data.rankedData?.soloQueue;
-    if (!soloQueue || !soloQueue.tier) return undefined;
-
-    return {
-      tier: soloQueue.tier,
-      rank: soloQueue.rank,
-      lp: soloQueue.leaguePoints,
-      wins: soloQueue.wins,
-      losses: soloQueue.losses,
-      display: `${soloQueue.tier} ${soloQueue.rank}`
-    };
   }
 
   // =================== MATCH VOTING API ===================

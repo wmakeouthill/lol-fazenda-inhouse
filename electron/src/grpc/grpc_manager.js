@@ -3,6 +3,9 @@ const protoLoader = require('@grpc/proto-loader');
 const path = require('path');
 const { app } = require('electron');
 
+// sem teto, a espera entre tentativas do grpc-js cresce até 120 s: servidor de volta, app parado
+const CHANNEL_OPTIONS = { 'grpc.max_reconnect_backoff_ms': 3000 };
+
 class GrpcManager {
   constructor() {
     this.client = null;
@@ -80,44 +83,51 @@ class GrpcManager {
     const SessionService = this.protoDescriptor.lol_fazenda.gateway.v1.SessionService;
     this.client = new SessionService(
       this.backendUrl,
-      grpc.credentials.createInsecure()
+      grpc.credentials.createInsecure(),
+      CHANNEL_OPTIONS
     );
 
 
     const QueueService = this.protoDescriptor.lol_fazenda.gateway.v1.QueueService;
     this.queueClient = new QueueService(
       this.backendUrl,
-      grpc.credentials.createInsecure()
+      grpc.credentials.createInsecure(),
+      CHANNEL_OPTIONS
     );
 
     const MatchService = this.protoDescriptor.lol_fazenda.gateway.v1.MatchService;
     this.matchClient = new MatchService(
       this.backendUrl,
-      grpc.credentials.createInsecure()
+      grpc.credentials.createInsecure(),
+      CHANNEL_OPTIONS
     );
 
     const DraftService = this.protoDescriptor.lol_fazenda.gateway.v1.DraftService;
     this.draftClient = new DraftService(
       this.backendUrl,
-      grpc.credentials.createInsecure()
+      grpc.credentials.createInsecure(),
+      CHANNEL_OPTIONS
     );
 
     const GameService = this.protoDescriptor.lol_fazenda.gateway.v1.GameService;
     this.gameClient = new GameService(
       this.backendUrl,
-      grpc.credentials.createInsecure()
+      grpc.credentials.createInsecure(),
+      CHANNEL_OPTIONS
     );
 
     const DiscordService = this.protoDescriptor.lol_fazenda.gateway.v1.DiscordService;
     this.discordClient = new DiscordService(
       this.backendUrl,
-      grpc.credentials.createInsecure()
+      grpc.credentials.createInsecure(),
+      CHANNEL_OPTIONS
     );
 
     const LcuProxyService = this.protoDescriptor.lol_fazenda.gateway.v1.LcuProxyService;
     this.lcuClient = new LcuProxyService(
       this.backendUrl,
-      grpc.credentials.createInsecure()
+      grpc.credentials.createInsecure(),
+      CHANNEL_OPTIONS
     );
 
     // Initial heartbeat to verify connection
@@ -151,6 +161,18 @@ class GrpcManager {
     }
 
     void this.restoreStream('manual-start');
+  }
+
+  /** Este app deixa de ouvir pela conta atual, sem tentar de novo. */
+  stopStream() {
+    this.clearStreamReconnectTimer();
+    this.streamState = null;
+    if (this.stream) {
+      try {
+        this.stream.cancel();
+      } catch (_error) {}
+      this.stream = null;
+    }
   }
 
   buildSessionMetadata(customSessionId = null, required = false) {
@@ -190,6 +212,7 @@ class GrpcManager {
           if (wasConnected && this.onConnectionChange) {
             this.onConnectionChange({ connected: false, reason: 'heartbeat_failed' });
           }
+          this.checkWhenReady(checkHeartbeat);
         } else {
           if (!this.isConnected) {
             console.log('[GrpcManager] Connected to backend! Latency:', Date.now() - response.server_timestamp_ms, 'ms');
@@ -214,6 +237,19 @@ class GrpcManager {
     // Check immediately then every 5s
     checkHeartbeat();
     this.heartbeatInterval = setInterval(checkHeartbeat, 5000);
+  }
+
+  /** Canal caído: confere assim que ele voltar, sem esperar a próxima batida de 5 s. */
+  checkWhenReady(check) {
+    const client = this.client;
+    // canal pronto e batida falhando é outro problema: esperar por ele viraria um laço
+    const ready = client.getChannel().getConnectivityState(false) === grpc.connectivityState.READY;
+    if (ready || this.waitingReady === client) return;
+    this.waitingReady = client;
+    client.waitForReady(Date.now() + 60000, (error) => {
+      this.waitingReady = null;
+      if (!error && this.client === client) check();
+    });
   }
 
   confirmIdentity(summonerName, token) {
@@ -296,8 +332,11 @@ class GrpcManager {
       return;
     }
 
+    // o motivo do registro é a origem mais o último tropeço, sem acumular (E166)
+    const origin = String(reason).split('/')[0];
+
     if (!this.client || !this.isConnected) {
-      this.scheduleStreamReconnect(`${reason}-waiting-connection`);
+      this.scheduleStreamReconnect(`${origin}/waiting-connection`);
       return;
     }
 
@@ -319,14 +358,14 @@ class GrpcManager {
       // conta aberta em outro PC: avisa e insiste devagar
       const refused = error?.code === 7;
       if (refused) this.onIdentityRefused?.(summonerName);
-      this.scheduleStreamReconnect(`${reason}-confirm-identity-failed`, refused ? 30000 : undefined);
+      this.scheduleStreamReconnect(`${origin}/confirm-identity-failed`, refused ? 30000 : undefined);
       return;
     }
 
     // a conta mudou enquanto confirmava: abre o canal da nova
     if (this.streamState.customSessionId !== customSessionId) {
       this.isRestoringStream = false;
-      this.scheduleStreamReconnect(`${reason}-session-changed`);
+      this.scheduleStreamReconnect(`${origin}/session-changed`);
       return;
     }
 
@@ -353,7 +392,7 @@ class GrpcManager {
       );
     } catch (error) {
       console.error('[GrpcManager] Failed to restore stream:', error);
-      this.scheduleStreamReconnect(`${reason}-open-stream-failed`);
+      this.scheduleStreamReconnect(`${origin}/open-stream-failed`);
     } finally {
       this.isRestoringStream = false;
     }

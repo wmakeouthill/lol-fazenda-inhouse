@@ -187,8 +187,8 @@ function appendLogLine(line, logFile = LOG_FILE) {
 
 function safeLog(...args) {
   try {
-    // Keep normal console output for dev
-    console.log("[electron]", ...args);
+    // Keep normal console output for dev (sem senha: o lockfile passa por aqui)
+    console.log("[electron]", ...args.map((a) => sanitizeForLog(a)));
   } catch (e) {
     logInternalError("safeLog console output failed", e);
   }
@@ -1202,6 +1202,15 @@ async function syncLolAccount() {
 
 function warnIdentityRefused(summonerName, customSessionId) {
   if (refusedSession !== customSessionId) {
+    refusedSummoner = summonerName;
+    // o LoL mudou para uma conta presa em outro PC: a anterior sai deste app e a tela segue o LoL
+    if (lastKnownSummoner && lastKnownSummoner !== summonerName) {
+      GrpcManager.stopStream();
+      lastKnownSummoner = null;
+      lastKnownCustomSessionId = null;
+      lastKnownPuuid = null;
+    }
+    sendToRenderer("lol-account-changed", { summonerName });
     sendToRenderer("lol-account-conflict", {
       summonerName,
       message: "Esta conta já está aberta em outro computador.",
@@ -1760,6 +1769,7 @@ let lastKnownPuuid = null;
 let lastKnownSummoner = null;
 let lastKnownCustomSessionId = null;
 let refusedSession = null; // conta recusada por estar aberta em outro PC
+let refusedSummoner = null;
 let refusedUntil = 0;
 let currentBackendBaseUrl = null;
 const pendingCriticalRendererEvents = new Map();
@@ -3323,11 +3333,16 @@ ipcMain.handle("gateway:replay-pending-critical-events", async () => {
   };
 });
 
-ipcMain.on("session:get-context", (event) => {
-  event.returnValue = {
+function contextoDaSessao() {
+  return {
     customSessionId: lastKnownCustomSessionId || null,
     summonerName: lastKnownSummoner || null,
+    recusada: refusedSession ? refusedSummoner : null,
   };
+}
+
+ipcMain.on("session:get-context", (event) => {
+  event.returnValue = contextoDaSessao();
 });
 
 ipcMain.handle("gateway:request-draft-state", async (_event, payload) => {

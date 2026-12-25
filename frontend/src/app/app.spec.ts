@@ -47,23 +47,6 @@ describe('App', () => {
     fixture.destroy();
   });
 
-  it('E69: conta trocada no LoL recarrega o jogador; a mesma conta não', () => {
-    const recarrega = spyOn(App.prototype as any, 'loadPlayerData');
-    const fixture = TestBed.createComponent(App);
-    const app = fixture.componentInstance as any;
-    const eventos = TestBed.inject(ElectronEventsService);
-    app.currentPlayer = { gameName: 'Antiga', tagLine: 'BR1' };
-
-    eventos.lolAccountChanged.set({ summonerName: 'Antiga#BR1' });
-    fixture.detectChanges();
-    expect(recarrega).not.toHaveBeenCalled();
-
-    eventos.lolAccountChanged.set({ summonerName: 'Nova#BR1' });
-    fixture.detectChanges();
-    expect(recarrega).toHaveBeenCalledTimes(1);
-    fixture.destroy();
-  });
-
   it('E83: avisa quando a conta já está aberta em outro computador', () => {
     const aviso = spyOn(App.prototype as any, 'addNotification');
     const fixture = TestBed.createComponent(App);

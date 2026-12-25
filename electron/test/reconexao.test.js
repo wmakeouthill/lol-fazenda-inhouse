@@ -1,0 +1,90 @@
+// GrpcManager REAL contra um servidor gRPC de mentira que cai e volta. Rodar: npm test
+// QUEDA_S muda o tempo fora (padrão 70 s, o do teste pela tela).
+const test = require("node:test");
+const assert = require("node:assert");
+const path = require("node:path");
+const Module = require("node:module");
+
+const carregarModulo = Module._load;
+Module._load = function (pedido, ...resto) {
+  if (pedido === "electron") return { app: {} };
+  return carregarModulo.call(this, pedido, ...resto);
+};
+
+const grpc = require("@grpc/grpc-js");
+const protoLoader = require("@grpc/proto-loader");
+const GrpcManager = require("../src/grpc/grpc_manager");
+
+const protos = path.join(__dirname, "..", "protos");
+const { SessionService } = grpc.loadPackageDefinition(
+  protoLoader.loadSync(path.join(protos, "lol_fazenda", "gateway", "v1", "session.proto"), {
+    keepCase: true,
+    includeDirs: [protos],
+  })
+).lol_fazenda.gateway.v1;
+
+function ligarServidor(porta) {
+  const servidor = new grpc.Server();
+  servidor.addService(SessionService.service, {
+    Heartbeat: (_chamada, responder) => responder(null, { server_timestamp_ms: Date.now(), pong: true }),
+    ConfirmIdentity: (_chamada, responder) => responder(null, { success: true }),
+    OpenEventStream: (chamada) => chamada.write({ event_type: "CONNECTED", payload_json: "{}" }),
+  });
+  return new Promise((resolver, rejeitar) =>
+    servidor.bindAsync(`127.0.0.1:${porta}`, grpc.ServerCredentials.createInsecure(), (erro, ligada) =>
+      erro ? rejeitar(erro) : resolver({ servidor, porta: ligada })
+    )
+  );
+}
+
+const esperar = (ms) => new Promise((resolver) => setTimeout(resolver, ms));
+
+test("E166: o motivo da reconexão não cresce a cada tentativa", async () => {
+  const motivos = [];
+  const registro = console.log;
+  console.log = (texto) => String(texto).includes("reconnect") && motivos.push(String(texto));
+  try {
+    GrpcManager.streamReconnectDelayMs = 1;
+    GrpcManager.streamState = { summonerName: "Eu#BR1", customSessionId: "s", onData() {} };
+    await GrpcManager.restoreStream("stream-error");
+    await esperar(100);
+  } finally {
+    console.log = registro;
+    GrpcManager.clearStreamReconnectTimer();
+    GrpcManager.streamState = null;
+    GrpcManager.streamReconnectDelayMs = 1500;
+  }
+  assert.ok(motivos.length > 3, `só ${motivos.length} tentativas`);
+  assert.strictEqual(motivos.at(-1), motivos[1]);
+});
+
+test("E141: depois de o servidor voltar, os eventos voltam em até 5 s", async () => {
+  const fora = Number(process.env.QUEDA_S || 70) * 1000;
+  const { log, warn, error } = console;
+  console.log = console.warn = console.error = () => {};
+  let chegou;
+  const proximoEvento = () => new Promise((resolver) => (chegou = resolver));
+  let ligado = await ligarServidor(0);
+  try {
+    const primeiro = proximoEvento();
+    GrpcManager.init(`127.0.0.1:${ligado.porta}`);
+    GrpcManager.startStream("Eu#BR1", "player_eu__install_a__session_1", (e) => chegou?.(e));
+    await primeiro;
+
+    ligado.servidor.forceShutdown();
+    await esperar(fora);
+    const depois = proximoEvento();
+    ligado = await ligarServidor(ligado.porta);
+    const voltou = Date.now();
+    await depois;
+    const levou = (Date.now() - voltou) / 1000;
+    process.stdout.write(`# E141: ${fora / 1000} s fora, eventos de volta em ${levou.toFixed(1)} s\n`);
+    assert.ok(levou <= 5, `levou ${levou.toFixed(1)} s`);
+  } finally {
+    GrpcManager.stopStream();
+    clearInterval(GrpcManager.heartbeatInterval);
+    for (const cliente of Object.values(GrpcManager)) if (cliente instanceof grpc.Client) cliente.close();
+    ligado.servidor.forceShutdown();
+    Object.assign(console, { log, warn, error });
+  }
+});

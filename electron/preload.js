@@ -69,47 +69,6 @@ function readLockfile() {
   return null;
 }
 
-async function postJson(url, body, timeoutMs = 5000) {
-  const fetchFn = globalThis.fetch || require("node-fetch");
-  const controller =
-    typeof AbortController !== "undefined" ? new AbortController() : null;
-  const signal = controller ? controller.signal : undefined;
-  if (controller) setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const res = await fetchFn(url, {
-      method: "POST",
-      body: JSON.stringify(body),
-      headers: { "Content-Type": "application/json" },
-      signal,
-    });
-    try {
-      appendLogLinePre(
-        "[preload] postJson " +
-          url +
-          " -> status=" +
-          res.status +
-          " payload=" +
-          JSON.stringify(sanitizeBody(body))
-      );
-    } catch (e) {}
-    return { status: res.status, ok: Boolean(res.ok) };
-  } catch (e) {
-    try {
-      appendLogLinePre(
-        "[preload] postJson " +
-          url +
-          " -> error=" +
-          (e && e.message ? e.message : String(e))
-      );
-    } catch (err) {}
-    return {
-      status: 0,
-      ok: false,
-      error: e instanceof Error ? e.message : String(e),
-    };
-  }
-}
-
 const electronAPI = {
   getVersion: () => process.versions?.electron || "unknown",
 
@@ -417,21 +376,6 @@ electronAPI.gameActionHeartbeat = (heartbeatData) => {
   }
 };
 
-electronAPI.getLCULockfileInfo = () => {
-  const info = readLockfile();
-  if (!info) return null;
-  const overrideHost =
-    process.env && process.env["LCU_HOST"]
-      ? String(process.env["LCU_HOST"])
-      : "127.0.0.1";
-  return {
-    host: overrideHost,
-    port: info.port,
-    protocol: info.protocol,
-    password: info.password,
-  };
-};
-
 // ✅ NOVO: Sistema de cache por usuário usando arquivos
 electronAPI.storage = {
   // Salvar dados do jogador em arquivo específico do usuário
@@ -623,50 +567,3 @@ try {
   );
 }
 
-// Auto-configure backend once: read lockfile and POST to BACKEND_URL/api/lcu/configure
-(async function autoConfigure() {
-  try {
-    const info = readLockfile();
-    if (!info) return;
-
-    // CONFIGURAÇÃO DE REDE: Use a mesma URL configurada acima
-    const HARDCODED_BACKEND_URL = "http://204.216.170.224";
-
-    const backend =
-      process.env && process.env["BACKEND_URL"]
-        ? String(process.env["BACKEND_URL"]).replace(/\/+$/, "")
-        : HARDCODED_BACKEND_URL.replace(/\/+$/, "");
-    const url = backend.endsWith("/api")
-      ? `${backend}/lcu/configure`
-      : `${backend}/api/lcu/configure`;
-    const explicitHost =
-      process.env && process.env["LCU_HOST"]
-        ? String(process.env["LCU_HOST"])
-        : null;
-    const candidateHosts = explicitHost
-      ? [explicitHost]
-      : ["host.docker.internal", "127.0.0.1"];
-    let configured = false;
-    for (const h of candidateHosts) {
-      const payload = {
-        host: h,
-        port: info.port,
-        protocol: info.protocol,
-        password: info.password,
-      };
-      try {
-        const res = await postJson(url, payload, 5000);
-        if (res.ok) {
-          configured = true;
-          break;
-        }
-      } catch (e) {
-        console.log(
-          "[preload] autoConfigure attempt failed for host=",
-          h,
-          String(e)
-        );
-      }
-    }
-  } catch {}
-})();

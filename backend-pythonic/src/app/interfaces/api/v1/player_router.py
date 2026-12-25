@@ -5,10 +5,13 @@ Endpoints para gerenciamento de jogadores.
 """
 
 import logging
+from contextlib import suppress
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Header, Query
+from fastapi import APIRouter, Depends, Query
 
+from app.domain.exceptions import PlayerNotFoundError
+from app.domain.names import normalize_identity
 from app.interfaces.api.v1.dependencies.names import summoner_name_header
 from app.application.services.player_service import PlayerService
 from app.infrastructure.external.riot_api_service import get_riot_api_service
@@ -134,11 +137,17 @@ async def get_current_player_details(
     except Exception:
         summoner = None
 
+    # com nome no pedido, ele manda: o LoL da máquina do servidor pode ser de outra pessoa (E139)
+    if summoner and x_summoner_name:
+        if normalize_identity(summoner.display_name) != normalize_identity(x_summoner_name):
+            summoner = None
+
     ranked_data: Optional[dict] = None
-    try:
-        ranked_data = await lcu_service.get_ranked_stats()
-    except Exception:
-        pass
+    if summoner:
+        try:
+            ranked_data = await lcu_service.get_ranked_stats()
+        except Exception:
+            pass
 
     # Extrair dados do summoner
     if summoner:
@@ -179,7 +188,13 @@ async def get_current_player_details(
     )
 
     try:
-        player = await service.create_or_update_on_login(
+        # sem o LoL de quem pediu não há elo: o cadastro que existe fica como está
+        player = None
+        if not summoner:
+            with suppress(PlayerNotFoundError):
+                player = await service.get_by_summoner_name(summoner_name)
+                current_mmr = player.current_mmr or current_mmr
+        player = player or await service.create_or_update_on_login(
             summoner_name=summoner_name,
             current_mmr=current_mmr,
             summoner_id=summoner_id,

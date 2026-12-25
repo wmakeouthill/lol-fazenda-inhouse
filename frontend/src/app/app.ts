@@ -94,6 +94,7 @@ export class App implements OnInit, OnDestroy {
 
   // ✅ MANTIDO: Estados das fases (interface)
   matchFoundData: MatchFoundData | null = null;
+  private lolAccount: string | null = null;
   /** Resposta deste jogador ao aceite: um pedido por vez. */
   matchResponse: 'idle' | 'sending' | 'accepted' = 'idle';
   private pendingAcceptanceTimer: Record<string, unknown> | null = null;
@@ -332,14 +333,16 @@ export class App implements OnInit, OnDestroy {
       }
     });
 
-    // o app identificou outra conta no LoL (ou a primeira, com o LoL aberto depois): relê o jogador
+    // conta identificada no LoL deste PC. Outra que a da tela: recomeça, sem nada da anterior (E138)
     this.electronEvents.lolAccountChanged$.subscribe(account => {
       if (!account?.summonerName) return;
+      this.lolAccount = account.summonerName;
       const current = this.currentPlayer?.gameName && this.currentPlayer?.tagLine
         ? `${this.currentPlayer.gameName}#${this.currentPlayer.tagLine}`
         : this.currentPlayer?.summonerName;
-      if (!sameName(current, account.summonerName)) {
-        this.loadPlayerData();
+      if (current && !sameName(current, account.summonerName)) {
+        this.reloadApp();
+        return;
       }
       // identificado: a fila já pode responder "sou eu" (botão e rotas)
       this.refreshQueueStatus();
@@ -2248,25 +2251,6 @@ export class App implements OnInit, OnDestroy {
     // Placeholder: implementar se houver polling específico do draft
   }
 
-  private async savePlayerData(player: any): Promise<void> {
-    const summonerName = player.summonerName || player.displayName || '';
-
-    // ❌ REMOVIDO: localStorage pode causar race condition com Redis locks
-    // Se múltiplos users usarem o mesmo Electron, localStorage mantém dados antigos
-    // causando conflito: sessão WebSocket de UserB registrada como UserA no Redis!
-    //
-    // SOLUÇÃO: SOMENTE LCU é fonte da verdade. Electron storage OK (por summonerName).
-    if (this.isElectron && (globalThis.window as any).electronAPI?.storage && summonerName) {
-      try {
-        const result = await (globalThis.window as any).electronAPI.storage.savePlayerData(summonerName, player);
-        console.log(`💾 [Electron] Dados salvos para: ${summonerName}`, result);
-      } catch (error) {
-        console.error('❌ [Electron] Erro ao salvar via Electron storage:', error);
-      }
-    }
-    // ❌ REMOVIDO: Não usar localStorage - causa conflito de sessão WebSocket!
-  }
-
   /**
    * ✅ NOVO: Aguarda o LCU estar realmente pronto fazendo retry até conseguir dados válidos
    */
@@ -2951,48 +2935,9 @@ export class App implements OnInit, OnDestroy {
     return notification.id;
   }
 
-  // ✅ CORRIGIDO: Métodos necessários para carregamento de dados
-  private loadPlayerData(): void {
-    console.log('👤 [App] Carregando dados do jogador...');
-
-    // Strategy 1: Try to get player from LCU (best option if LoL is running)
-    this.apiService.getPlayerFromLCU().subscribe({
-      next: (player: Player) => {
-        console.log('✅ [App] Dados do jogador carregados do LCU:', player);
-        this.currentPlayer = player;
-
-        // ✅ CRÍTICO: Armazenar summonerName no ApiService ANTES de qualquer API call
-        const playerName = player.gameName && player.tagLine
-          ? `${player.gameName}#${player.tagLine}`
-          : player.displayName || player.summonerName || '';
-
-        if (playerName) {
-          this.apiService.setCurrentSummonerName(playerName);
-          console.log(`✅ [App] SummonerName configurado no ApiService: ${playerName}`);
-        } else {
-          console.error('❌ [App] Não foi possível extrair summonerName do player:', player);
-        }
-
-        // ✅ GARANTIR: Atualizar CurrentSummonerService explicitamente
-        this.updateCurrentSummonerService();
-        console.log('✅ [App] CurrentSummonerService atualizado após carregar do LCU');
-
-        this.savePlayerData(player).catch(err => console.error('Erro ao salvar dados:', err));
-        this.updateSettingsForm();
-
-        // ✅ CRÍTICO: Identificar jogador no backend (registrar sessionId no Redis)
-        console.log('🔗 [App] Identificando jogador no backend após carregar do LCU...');
-        this.identifyCurrentPlayerOnConnect();
-
-        this.addNotification('success', 'Dados Carregados', 'Dados do jogador carregados do League of Legends');
-      },
-      error: (error) => {
-        console.error('❌ [App] Erro ao carregar do LCU:', error);
-        // ❌ REMOVIDO: localStorage causa race condition com Redis locks
-        // NÃO fazer fallback - usuário DEVE ter LCU conectado para usar o app
-        this.addNotification('error', 'League of Legends fechado', 'Conecte-se ao League of Legends para usar o app');
-      }
-    });
+  /** Recarrega a tela: estado, relógios e pedidos em voo morrem juntos. */
+  private reloadApp(): void {
+    globalThis.location.reload();
   }
 
   // O LoL pode abrir depois do app: tenta até ter o jogador
@@ -3001,7 +2946,11 @@ export class App implements OnInit, OnDestroy {
       try {
         const response = await firstValueFrom(this.apiService.getCurrentPlayerDetails().pipe(timeout(5000)));
         // response.data.lcu (Electron) ou response.player (backend)
-        if (response.data?.lcu?.summonerId || (response.player as any)?.summonerId) {
+        const lcu = response.data?.lcu;
+        // leitura da conta que já saiu do LoL não entra: lê de novo
+        const antiga = !!(this.lolAccount && lcu?.gameName && lcu?.tagLine
+          && !sameName(`${lcu.gameName}#${lcu.tagLine}`, this.lolAccount));
+        if (!antiga && (lcu?.summonerId || (response.player as any)?.summonerId)) {
           await this.processPlayerData(response);
           return;
         }
@@ -3153,6 +3102,9 @@ export class App implements OnInit, OnDestroy {
       console.log('🔄 [App] Change detection forçado - Dashboard deve atualizar agora');
 
       this.addNotification('success', 'Jogador Detectado', `Logado como: ${player.summonerName}`);
+      if (this.apiService.isRefusedAccount(displayName)) {
+        this.addNotification('warning', 'Conta em uso', 'Esta conta já está aberta em outro computador.');
+      }
 
       // ✅ NOVO: Identificar jogador no WebSocket após carregar dados
       this.identifyCurrentPlayerOnConnect();

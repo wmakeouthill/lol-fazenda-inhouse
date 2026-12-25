@@ -54,7 +54,7 @@ function carregar({ lcu, grpc = {} } = {}) {
     [
       "var gatewayEventChain = Promise.resolve(); var streamStartTimer = null;",
       "var lastIdentifiedSession = null, lastIdentificationTimestamp = 0, IDENTIFICATION_COOLDOWN = 30000;",
-      "var lastKnownPuuid = null, lastKnownSummoner = null, lastKnownCustomSessionId = null;",
+      "var lastKnownPuuid = null, lastKnownSummoner = null, lastKnownCustomSessionId = null, refusedSummoner = null;",
       "var currentBackendBaseUrl = 'http://falso', refusedSession = null, refusedUntil = 0;",
       funcoes,
       bloco("const GRPC_EVENT_MAPPING", "\n};"),
@@ -218,7 +218,7 @@ function carregarCanal(timers = []) {
     module: modulo,
     __dirname: path.join(__dirname, "..", "src", "grpc"),
     console: { log() {}, warn() {}, error() {} },
-    require: (nome) => (nome === "path" ? path : {}),
+    require: (nome) => (nome === "path" ? path : { connectivityState: { READY: "pronto" } }),
     setTimeout: (fn, ms) => timers.push({ fn, ms }),
     clearTimeout() {},
     setInterval: (fn) => timers.push({ fn, intervalo: true }),
@@ -233,8 +233,13 @@ test("E76: sinal de vida falhou: o canal velho é fechado e outro é aberto na v
   let falha = null;
   let fechado = 0;
   let reabertos = 0;
+  let canalVoltou = null;
   Object.assign(manager, {
-    client: { Heartbeat: (_pedido, ...resto) => resto.at(-1)(falha, { server_timestamp_ms: 0 }) },
+    client: {
+      Heartbeat: (_pedido, ...resto) => resto.at(-1)(falha, { server_timestamp_ms: 0 }),
+      getChannel: () => ({ getConnectivityState: () => "caido" }),
+      waitForReady: (_prazo, avisar) => (canalVoltou = avisar),
+    },
     isConnected: true,
     stream: { cancel: () => fechado++ },
     streamState: { summonerName: "Eu#BR1", customSessionId: "a" },
@@ -247,6 +252,8 @@ test("E76: sinal de vida falhou: o canal velho é fechado e outro é aberto na v
   assert.strictEqual(fechado, 1);
   assert.strictEqual(manager.stream, null);
   falha = null;
+  canalVoltou(); // E141: sem esperar a próxima batida
+  assert.strictEqual(reabertos, 1);
   bater();
   assert.strictEqual(reabertos, 1);
 });
@@ -397,7 +404,7 @@ test("troca de conta durante a reconexão abre o canal da conta nova", async () 
     module: modulo,
     __dirname: path.join(__dirname, "..", "src", "grpc"),
     console: { log() {}, warn() {}, error() {} },
-    require: (nome) => (nome === "path" ? path : {}),
+    require: (nome) => (nome === "path" ? path : { connectivityState: { READY: "pronto" } }),
     setTimeout: () => 1,
     clearTimeout() {},
   });
@@ -426,4 +433,39 @@ test("um tratamento preso no LoL não segura os eventos seguintes", async () => 
   const app = carregar({ lcu, grpc: { streamState: null } });
   app.contexto.setTimeout = (fn) => globalThis.setTimeout(fn, 10);
   assert.deepStrictEqual(await entregar(app), emOrdem.slice(1));
+});
+
+test("E138/E147: LoL mudou para conta aberta em outro PC: a anterior sai do app e a tela segue o LoL", async () => {
+  let parou = 0;
+  const app = comLol({
+    confirmIdentity: async (nome) => {
+      if (nome === "Ocupada#BR1") throw Object.assign(new Error("7 PERMISSION_DENIED"), { code: 7 });
+    },
+    stopStream() {
+      parou += 1;
+      this.streamState = null;
+      this.stream = null;
+    },
+  });
+  app.lol.conta = "Antiga";
+  await app.ligar();
+  app.lol.conta = "Ocupada";
+  await app.passo();
+  await app.passo();
+
+  assert.strictEqual(parou, 1);
+  // valores criados dentro do vm: comparar campo a campo
+  const sessao = app.contexto.contextoDaSessao();
+  assert.strictEqual(sessao.customSessionId, null);
+  assert.strictEqual(sessao.summonerName, null);
+  assert.strictEqual(sessao.recusada, "Ocupada#BR1");
+  assert.deepStrictEqual(
+    app.tela.filter((i) => i.canal === "lol-account-changed").map((i) => i.dados.summonerName),
+    ["Antiga#BR1", "Ocupada#BR1"]
+  );
+
+  app.lol.conta = "Antiga";
+  await app.passo();
+  assert.strictEqual(app.contexto.contextoDaSessao().recusada, null);
+  assert.strictEqual(app.contexto.contextoDaSessao().summonerName, "Antiga#BR1");
 });
