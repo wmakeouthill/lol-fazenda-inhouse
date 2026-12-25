@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import json
+from datetime import UTC, datetime, timedelta
+from urllib.parse import quote
 
 import pytest
 
@@ -143,6 +146,30 @@ async def test_a_fila_e_o_jogo_sobrevivem_ao_reinicio(
     assert ativa.status_code == 200 and ativa.json()["status"] == "in_progress", ativa.text
     assert (await _cancelar(api, partida, dez[0])).status_code == 200
     assert await _status(partida) == "cancelled"
+
+
+async def test_e326_a_duracao_conta_do_inicio_do_jogo_guardado_no_servidor(api: Api) -> None:
+    dez = nomes(10)
+    partida = await api.ate_o_draft(dez)
+    await api.jogar(partida)
+    for nome in dez:
+        assert (await api.confirmar(partida, nome)).status_code == 200
+
+    async def reaberto() -> dict:
+        resposta = await api.pedir(
+            f"/queue/my-active-match?summonerName={quote(dez[0])}", nome=dez[0], metodo="GET"
+        )
+        return resposta.json()
+
+    assert 0 <= (await reaberto())["elapsedSeconds"] < 60
+    # o jogo "começou há 3 minutos": o relógio é atrasado no banco, sem esperar
+    dados = await api.dados_do_draft(partida)
+    dados["gameStartedAt"] = (datetime.now(UTC) - timedelta(minutes=3)).isoformat()
+    await consultar(
+        "update custom_matches set pick_ban_data = $2::text::json where id = $1",
+        partida, json.dumps(dados),
+    )
+    assert 180 <= (await reaberto())["elapsedSeconds"] < 240
 
 
 @pytest.mark.parametrize("instante", ["antes_de_gravar", "antes_do_aceite_existir"])

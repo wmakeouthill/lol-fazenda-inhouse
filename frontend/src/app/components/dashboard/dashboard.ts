@@ -1,4 +1,4 @@
-import { nameKey } from '../../utils/names';
+import { customMatchResult } from '../../utils/match-result';
 import { Component, Input, Output, EventEmitter, OnInit, OnDestroy, OnChanges, ChangeDetectorRef, ChangeDetectionStrategy } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
@@ -266,7 +266,8 @@ export class DashboardComponent implements OnInit, OnDestroy, OnChanges {
     return `${remainingSeconds}s`;
   }
 
-  formatMatchDuration(seconds: number): string {
+  formatMatchDuration(seconds: number | null): string {
+    if (seconds == null) return '—';
     const minutes = Math.floor(seconds / 60);
     const remainingSeconds = seconds % 60;
     return `${minutes}:${remainingSeconds.toString().padStart(2, '0')}`;
@@ -295,6 +296,7 @@ export class DashboardComponent implements OnInit, OnDestroy, OnChanges {
 
     let streak = 0;
     const lastResult = this.recentMatches[0].isVictory;
+    if (lastResult === null) return 0; // resultado desconhecido não faz sequência
 
     for (const match of this.recentMatches) {
       if (match.isVictory === lastResult) {
@@ -311,6 +313,7 @@ export class DashboardComponent implements OnInit, OnDestroy, OnChanges {
     if (!this.recentMatches || this.recentMatches.length === 0) return 'sem dados';
 
     const isWinStreak = this.recentMatches[0].isVictory;
+    if (isWinStreak === null) return 'sem dados';
     const streak = this.getCurrentStreak();
 
     if (streak === 0) return 'sem sequência';
@@ -827,7 +830,8 @@ export class DashboardComponent implements OnInit, OnDestroy, OnChanges {
     const playerIdentifier = this.getPlayerIdentifier(this.player);
     console.log('🎯 [DASHBOARD] Using player identifier for search:', playerIdentifier);
 
-    const customMatchesSub = this.apiService.getCustomMatches(playerIdentifier, 0, 3)
+    // a lista mostra três; a sequência e as vitórias de hoje precisam de mais
+    const customMatchesSub = this.apiService.getCustomMatches(playerIdentifier, 0, 20)
       .subscribe({
         next: (response) => {
           if (response && response.success && response.matches && response.matches.length > 0) {
@@ -836,7 +840,7 @@ export class DashboardComponent implements OnInit, OnDestroy, OnChanges {
             // Convert custom matches to dashboard format
             const customMatchesForDashboard = this.convertCustomMatchesToDashboard(response.matches);
             // Marcar matches customizadas para exibir MMR/LP
-            this.recentMatches = customMatchesForDashboard.slice(0, 3).map(m => ({ ...m, isCustomMatch: true }));
+            this.recentMatches = customMatchesForDashboard;
 
             console.log('🎯 [DASHBOARD] Recent matches from database:', this.recentMatches.length);
             this.isLoadingMatches = false;
@@ -910,145 +914,27 @@ export class DashboardComponent implements OnInit, OnDestroy, OnChanges {
     this.subscriptions.push(lcuSub);
   }
 
+  /** Vitória, LP, duração e campeão como o Histórico os lê; sem dado, traço (E330). */
   private convertCustomMatchesToDashboard(customMatches: any[]): any[] {
-    console.log('🔄 [Dashboard] convertCustomMatchesToDashboard called with', customMatches.length, 'matches');
-    return customMatches.map((match: any, index: number) => {
-      console.log(`🔍 [Dashboard] Processing match ${index + 1}:`, {
-        id: match.id,
-        rawMatchData: match, // ✅ LOG COMPLETO DA PARTIDA
-        hasParticipantsData: !!match.participants_data,
-        participantsDataType: typeof match.participants_data,
-        participantsDataLength: Array.isArray(match.participants_data) ? match.participants_data.length : 'not array'
-      });
-
-      // O backend já processa os dados com DataDragonService, então podemos usar diretamente
-      let playerChampion = 'Unknown';
-      let playerKDA = '0/0/0';
-      let playerStats = null;
-
-      // Identificadores do jogador atual
-      const currentPlayerName = nameKey(this.player?.summonerName);
-      const currentGameName = nameKey(this.player?.gameName);
-      const currentDisplayName = nameKey(this.player?.displayName);
-
-      console.log(`🎯 [Dashboard] Looking for player:`, {
-        summonerName: currentPlayerName,
-        gameName: currentGameName,
-        displayName: currentDisplayName
-      });
-
-      // Usar os dados já processados do backend
-      if (match.participants_data && Array.isArray(match.participants_data)) {
-        console.log(`📊 [Dashboard] Participants data found:`, match.participants_data.length, 'participants');
-
-        // Log dos primeiros participantes para debug
-        match.participants_data.slice(0, 2).forEach((p: any, i: number) => {
-          console.log(`👤 [Dashboard] Participant ${i + 1}:`, {
-            riotIdGameName: p.riotIdGameName,
-            gameName: p.gameName,
-            summonerName: p.summonerName,
-            championName: p.championName,
-            championId: p.championId,
-            kills: p.kills,
-            deaths: p.deaths,
-            assists: p.assists
-          });
-        });
-
-        // Buscar o participante atual nos dados já processados
-        playerStats = match.participants_data.find((participant: any) => {
-          const participantRiotId = nameKey(participant.riotIdGameName);
-          const participantGameName = nameKey(participant.gameName);
-          const participantSummonerName = nameKey(participant.summonerName);
-
-          const isMatch = participantRiotId === currentGameName ||
-            participantGameName === currentGameName ||
-            participantSummonerName === currentPlayerName ||
-            participantRiotId === currentDisplayName ||
-            participantGameName === currentDisplayName;
-
-          if (isMatch) {
-            console.log(`✅ [Dashboard] Found player match:`, {
-              participant: {
-                riotIdGameName: participantRiotId,
-                gameName: participantGameName,
-                summonerName: participantSummonerName
-              },
-              current: {
-                summonerName: currentPlayerName,
-                gameName: currentGameName,
-                displayName: currentDisplayName
-              }
-            });
-          }
-
-          return isMatch;
-        });
-
-        if (playerStats) {
-          // Usar o championName já processado pelo backend
-          playerChampion = playerStats.championName || 'Unknown';
-          playerKDA = `${playerStats.kills || 0}/${playerStats.deaths || 0}/${playerStats.assists || 0}`;
-
-          console.log(`🏆 [Dashboard] Player stats found:`, {
-            championName: playerChampion,
-            kda: playerKDA,
-            rawStats: {
-              kills: playerStats.kills,
-              deaths: playerStats.deaths,
-              assists: playerStats.assists
-            }
-          });
-        } else {
-          console.warn(`⚠️ [Dashboard] Player not found in participants data for match ${match.id}`);
-        }
-      } else {
-        console.warn(`⚠️ [Dashboard] No participants_data found for match ${match.id}`);
-      }
-
-      // Fallback: Se não encontramos nos participants_data, tentar pick_ban_data
-      if (playerChampion === 'Unknown' && match.pick_ban_data) {
-        try {
-          const pickBanData = typeof match.pick_ban_data === 'string' ?
-            JSON.parse(match.pick_ban_data) : match.pick_ban_data;
-
-          if (pickBanData && pickBanData.team1Picks) {
-            const playerTeam = match.player_team || (match.player_won && match.winner_team === 1 ? 1 : 2);
-            const picks = playerTeam === 1 ? pickBanData.team1Picks : pickBanData.team2Picks;
-
-            if (picks && picks.length > 0) {
-              const currentPlayerName = nameKey(this.player?.summonerName);
-              let playerPick = picks.find((pick: any) =>
-                pick.player && nameKey(pick.player).includes(currentPlayerName)
-              );
-
-              if (!playerPick && picks.length > 0) {
-                playerPick = picks[0]; // Fallback to first pick
-              }
-
-              if (playerPick && playerPick.champion) {
-                playerChampion = playerPick.champion;
-              }
-            }
-          }
-        } catch (e) {
-          console.warn('⚠️ Error extracting player champion from pick_ban_data:', e);
-        }
-      }
-
-      // Usar o MMR change já calculado pelo backend
-      const mmrChange = match.player_mmr_change || match.player_lp_change || (match.player_won ? 15 : -10);
+    return customMatches.map((match: any) => {
+      const { won, lpChange, participant } = customMatchResult(match, this.player);
+      const written = String(participant?.championName ?? '');
+      const champion = (participant?.championId && this.championService.getChampionName(participant.championId))
+        || (/^\D/.test(written) ? written : '—');
+      const kda = participant?.kills === undefined
+        ? '—'
+        : `${participant.kills}/${participant.deaths ?? 0}/${participant.assists ?? 0}`;
 
       return {
-        id: match.id || match.match_id,
-        timestamp: new Date(match.created_at).getTime(),
-        isVictory: match.player_won || false,
-        duration: (match.duration || 25) * 60, // Convert minutes to seconds
-        mmrChange: mmrChange,
+        id: match.id || match.matchId,
+        timestamp: new Date(match.createdAt ?? match.created_at).getTime(),
+        isVictory: won,
+        duration: match.duration ?? null, // segundos
+        mmrChange: lpChange,
         gameMode: 'Personalizada',
-        champion: playerChampion,
-        kda: playerKDA,
-        isCustomMatch: true // Flag to identificar custom matches
+        champion,
+        kda,
+        isCustomMatch: true
       };
     });
   }

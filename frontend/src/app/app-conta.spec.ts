@@ -79,6 +79,24 @@ describe('Conta do jogador', () => {
     TestBed.inject(HttpTestingController).expectNone((p) => p.url.includes('/queue/join'));
   });
 
+  it('E316: o cartão mostra o LP como LP, o MMR como MMR e as partidas da casa', async () => {
+    const fixture = TestBed.createComponent(App);
+    const app = fixture.componentInstance as any;
+    // o que o servidor manda: wins/losses são da ranqueada do LoL, custom_* são da casa
+    const cadastro = { custom_mmr: 1532, custom_lp: 32, custom_wins: 2, custom_losses: 1, wins: 0, losses: 0 };
+    const cartao = () => [app.currentPlayer.currentMMR, app.currentPlayer.customLp, app.currentPlayer.wins, app.currentPlayer.losses];
+    spyOn(app, 'identifyCurrentPlayerOnConnect');
+    const sincroniza = spyOn(app.apiService, 'syncPlayerWithBackend').and.returnValue(of({ success: false }));
+
+    await app.processPlayerData({ ...conta('Ana'), player: cadastro });
+    expect(cartao()).toEqual([1532, 32, 2, 1]);
+
+    sincroniza.and.returnValue(of({ success: true, player: { ...cadastro, custom_lp: 0, custom_wins: 3 } }));
+    app.syncPlayerDataInBackground('Ana#BR1');
+    expect(cartao()).toEqual([1532, 0, 3, 1]);
+    fixture.destroy();
+  });
+
   it('E147: aberta a tela já recusada, o aviso aparece', async () => {
     (window as any).electronAPI = { isElectron: () => false, getSessionContext: () => ({ recusada: 'Ana#BR1' }) };
     const aviso = spyOn(App.prototype as any, 'addNotification');

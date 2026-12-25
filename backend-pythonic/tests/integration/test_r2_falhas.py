@@ -273,6 +273,8 @@ async def test_e97_os_emissores_ligam_antes_da_retomada(monkeypatch: pytest.Monk
     monkeypatch.setattr(main, "acquire_single_instance_lock", trava)
     monkeypatch.setattr(main, "register_realtime_event_bridges", lambda: ordem.append("websocket"))
     monkeypatch.setattr(main, "register_discord_event_bridges", lambda: ordem.append("discord"))
+    # a subida para antes do desligamento: o bot de verdade ficaria ligado para os testes seguintes
+    monkeypatch.setattr(main.discord_runtime, "start", lambda: None)
     monkeypatch.setattr(
         grpc_event_emitter, "subscribe_to_event_bus", lambda: ordem.append("grpc")
     )
@@ -490,6 +492,7 @@ async def test_e149_a_lista_de_campeoes_vem_antes_das_vezes_e_nao_passa_do_prazo
     monkeypatch.setattr(main, "acquire_single_instance_lock", trava)
     monkeypatch.setattr(main, "register_realtime_event_bridges", lambda: None)
     monkeypatch.setattr(main, "register_discord_event_bridges", lambda: None)
+    monkeypatch.setattr(main.discord_runtime, "start", lambda: None)  # idem: não há desligamento
     monkeypatch.setattr(grpc_event_emitter, "subscribe_to_event_bus", lambda: None)
     monkeypatch.setattr(MatchSessionRecoveryService, "restore_accepting_matches", nada)
     monkeypatch.setattr(MatchSessionRecoveryService, "restore_draft_matches", retomou)

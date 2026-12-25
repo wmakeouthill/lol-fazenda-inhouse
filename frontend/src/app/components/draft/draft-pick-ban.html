@@ -257,7 +257,8 @@
 
   <!-- ✅ NOVO: Modal de Espectadores -->
   <app-spectators-modal *ngIf="showSpectatorsModal()" [matchId]="draftMatchId()" [summonerName]="summonerName()"
-    (closed)="closeSpectatorsModal()">
+    [myTurn]="isMyTurn()" [timeRemaining]="timeRemaining()" (closed)="closeSpectatorsModal()"
+    (backToPick)="closeSpectatorsModal(); openChampionModal()">
   </app-spectators-modal>
 </div>
 

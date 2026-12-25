@@ -37,6 +37,7 @@ logger = logging.getLogger(__name__)
 
 _RIOT_TIMEOUT = 5.0  # conferir a conta é um extra; o pedido não espera a Riot (E188)
 
+_UNDO_SECONDS = 5.0  # desfazer um mute pela metade não prende a trava da partida (E319)
 _TEAM_CHANNELS = ("🔵 Time Azul #", "🔴 Time Vermelho #")  # azul, vermelho
 _CHANNEL_NAME = re.compile(r"^(?:🔵 Time Azul|🔴 Time Vermelho) #(\d+)$")
 
@@ -699,7 +700,8 @@ class DiscordService:
                 "discordId": str(member.id),
                 "discordUsername": member.display_name,
                 "channelName": channel.name,
-                "isMuted": all(c.overwrites_for(member).speak is False for c in channels),
+                # um canal calado basta: o botão vira Desmutar e limpa os dois (E319)
+                "isMuted": any(c.overwrites_for(member).speak is False for c in channels),
             }
             for channel in channels
             for member in channel.members
@@ -734,37 +736,47 @@ class DiscordService:
         owner = getattr(member.guild_permissions, "administrator", False)
         if owner or member.id == self._require_bot().get_guild(int(guild_id)).owner_id:
             raise DiscordError("Não dá para calar o dono ou um administrador do servidor do Discord.")
-        done: list[Any] = []
+        # como cada canal estava: é para lá que o desfazer volta
+        before = [(c, c.overwrites_for(member).speak is False) for c in channels]
+        done = 0
         try:
             for target in channels:
                 if muted:
                     await target.set_permissions(member, speak=False, reason="Espectador mutado")
                 else:
                     await target.set_permissions(member, overwrite=None, reason="Espectador liberado")
-                done.append(target)
+                done += 1
+        except asyncio.CancelledError:
+            # o prazo do pedido venceu no meio: o canal em curso pode ter entrado também
+            await self._undo_mute(before[: done + 1], member)
+            raise
         except discord.Forbidden as exc:
-            await self._undo_mute(done, member, muted)
+            await self._undo_mute(before[:done], member)
             raise DiscordError(
                 "O bot está sem permissão para editar os canais da partida: dê a ele "
                 "Gerenciar canais e Gerenciar permissões no servidor do Discord."
             ) from exc
         except discord.HTTPException as exc:
-            await self._undo_mute(done, member, muted)
+            await self._undo_mute(before[:done], member)
             raise DiscordError("O Discord recusou o pedido. Tente de novo.") from exc
         # a permissão vale ao entrar no canal: quem já está nele sai para o lobby e volta.
         # Protegido do prazo do pedido: ninguém fica no lobby pela metade
         await asyncio.shield(self._reenter(guild_id, member, channel))
 
-    async def _undo_mute(self, channels: list[Any], member: Any, muted: bool) -> None:
-        """Um canal mudado e o outro não: desfaz o que entrou."""
-        for channel in channels:
+    async def _undo_mute(self, before: list[tuple[Any, bool]], member: Any) -> None:
+        """Um canal mudado e o outro não: cada um volta a como estava, com prazo próprio."""
+
+        async def restore(channel: Any, was_muted: bool) -> None:
             try:
-                if muted:
-                    await channel.set_permissions(member, overwrite=None)
-                else:
-                    await channel.set_permissions(member, speak=False)
+                async with asyncio.timeout(_UNDO_SECONDS):
+                    if was_muted:
+                        await channel.set_permissions(member, speak=False)
+                    else:
+                        await channel.set_permissions(member, overwrite=None)
             except Exception as exc:
-                logger.error("Erro ao desfazer permissão em %s: %s", channel.name, exc)
+                logger.error("Erro ao desfazer permissão em %s: %r", channel.name, exc)
+
+        await asyncio.gather(*(restore(channel, was_muted) for channel, was_muted in before))
 
     async def _reenter(self, guild_id: str, member: Any, channel: Any) -> None:
         config = self._guild_configs.get(guild_id)

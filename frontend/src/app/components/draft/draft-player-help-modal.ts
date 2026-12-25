@@ -5,6 +5,7 @@ import { firstValueFrom } from 'rxjs';
 import { ApiService } from '../../services/api';
 import { ChampionService } from '../../services/champion.service';
 import { ModalKeysDirective } from '../../utils/modal-keys';
+import { DraftTurnBarComponent } from './draft-turn-bar';
 
 interface ChampionDraftStats {
   championId: number;
@@ -43,7 +44,7 @@ interface PlayerChampionData {
 @Component({
   selector: 'app-draft-player-help-modal',
   standalone: true,
-  imports: [CommonModule, ModalKeysDirective],
+  imports: [CommonModule, ModalKeysDirective, DraftTurnBarComponent],
   templateUrl: './draft-player-help-modal.html',
   styleUrls: ['./draft-player-help-modal.scss']
 })

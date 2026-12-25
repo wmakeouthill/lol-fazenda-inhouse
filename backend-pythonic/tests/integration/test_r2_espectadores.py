@@ -8,6 +8,7 @@ rotas, a ponte, o serviço e o banco são os de verdade.
 import asyncio
 from types import SimpleNamespace
 
+import pytest
 from conftest import Api, consultar, nomes, sessao_de
 from test_r2_admin import _conectar, _lista
 from test_r2_canais import _em_dia, _id, _partida, _recusa, discord_de_mentira  # noqa: F401
@@ -230,7 +231,73 @@ async def test_liberar_limpa_o_canal_que_ficou_calado_sozinho(api: Api, discord_
     canal = next(c for c in cena.guilda.voice_channels if c.name.endswith(f"#{partida}"))
     canal.falas[int(FORA)] = False
 
+    # um canal calado já é "mutado": o botão da tela vira Desmutar (E319)
+    lista = await _lista_de(api, jogadores[0], partida)
     resposta = await _pedir(api, jogadores[0], partida, FORA, "unmute")
 
+    assert lista.json()["spectators"][0]["isMuted"] is True, lista.text
     assert resposta.status_code == 200, resposta.text
     assert _falas(cena, partida, FORA) == [None, None]
+
+
+def _travar_no_vermelho(cena, partida: int, vezes: int) -> None:
+    """O Discord aplica a mudança no segundo canal e não responde (nas primeiras `vezes`)."""
+    vermelho = [c for c in cena.guilda.voice_channels if c.name.endswith(f"#{partida}")][1]
+    aplicar, restantes = vermelho.set_permissions, [vezes]
+
+    async def aplicar_e_travar(alvo, **opcoes):
+        await aplicar(alvo, **opcoes)
+        if restantes[0]:
+            restantes[0] -= 1
+            await asyncio.Event().wait()
+
+    vermelho.set_permissions = aplicar_e_travar
+
+
+@pytest.mark.parametrize(("acao", "antes"), [("mute", [None, None]), ("unmute", [False, False])])
+async def test_prazo_vencido_no_meio_desfaz_o_que_entrou(
+    api: Api, discord_de_mentira, monkeypatch, acao, antes
+) -> None:
+    from app.interfaces.discord import event_bridge as ponte
+
+    cena = discord_de_mentira
+    partida, jogadores, _ = await _cena(api, cena)
+    if acao == "unmute":
+        await _pedir(api, jogadores[0], partida, FORA, "mute")
+    monkeypatch.setattr(ponte, "_MUTE_SECONDS", 0.3)
+    _travar_no_vermelho(cena, partida, 1)
+
+    resposta = await _pedir(api, jogadores[0], partida, FORA, acao)
+    lista = await _lista_de(api, jogadores[0], partida)
+
+    assert resposta.status_code == 503 and "demorou" in resposta.text, resposta.text
+    assert _falas(cena, partida, FORA) == antes
+    assert lista.json()["spectators"][0]["isMuted"] is (acao == "unmute"), lista.text
+
+
+async def test_desfazer_que_tambem_trava_tem_prazo_e_a_lista_mostra_o_que_ficou(
+    api: Api, discord_de_mentira, monkeypatch
+) -> None:
+    from app.interfaces.discord import event_bridge as ponte
+
+    cena = discord_de_mentira
+    partida, jogadores, _ = await _cena(api, cena)
+    monkeypatch.setattr(ponte, "_MUTE_SECONDS", 0.3)
+    monkeypatch.setattr(ds, "_UNDO_SECONDS", 0.3, raising=False)
+    _travar_no_vermelho(cena, partida, 1)
+    vermelho = [c for c in cena.guilda.voice_channels if c.name.endswith(f"#{partida}")][1]
+    travando = vermelho.set_permissions
+
+    async def nunca_desfaz(alvo, **opcoes):
+        if "speak" not in opcoes:  # o Discord parou de responder: o desfazer não entra
+            await asyncio.Event().wait()
+        await travando(alvo, **opcoes)
+
+    vermelho.set_permissions = nunca_desfaz
+
+    resposta = await asyncio.wait_for(_pedir(api, jogadores[0], partida, FORA, "mute"), 5)
+    lista = await _lista_de(api, jogadores[0], partida)
+
+    assert resposta.status_code == 503, resposta.text
+    assert _falas(cena, partida, FORA) == [None, False]
+    assert lista.json()["spectators"][0]["isMuted"] is True, lista.text

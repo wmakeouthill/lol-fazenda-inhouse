@@ -6,6 +6,7 @@ Serviço para buscar dados de campeões do Data Dragon da Riot.
 
 import asyncio
 import logging
+import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta, UTC
 from typing import Optional
@@ -16,6 +17,9 @@ from app.infrastructure.cache.concurrency import event_bus
 from app.infrastructure.external.champion_fallback import CHAMPION_ID_TO_KEY
 
 logger = logging.getLogger(__name__)
+
+# o que dados antigos guardaram no lugar do nome: "32", "Champion_32", "Champion 32"
+_ONLY_ID = re.compile(r"(?:champion[_ ]?)?(\d+)", re.IGNORECASE)
 
 
 @dataclass
@@ -180,6 +184,24 @@ class ChampionService:
     def is_unknown(self, champion_id: int) -> bool:
         """A lista está carregada e este id não está nela."""
         return bool(self._champions) and champion_id not in self._champions
+
+    def name_of(self, champion_id: object, name: object = None) -> str:
+        """Nome pelo id, na lista já carregada; sem ele, o nome gravado ou "Champion_N" (E328)."""
+        written = str(name or "").strip()
+        numbered = _ONLY_ID.fullmatch(written)
+        number = str(champion_id or "")
+        number = numbered.group(1) if numbered else number if number.isdigit() else ""
+        known = self._champions.get(int(number)) if number else None
+        if known:
+            return known.name
+        if written and not numbered:
+            return written
+        return f"Champion_{number}" if number else ""
+
+    async def load_if_numbered(self, *names: object) -> None:
+        """Carrega a lista só quando há nome gravado só com número."""
+        if any(_ONLY_ID.fullmatch(str(name or "").strip()) for name in names):
+            await self.get_all()
 
     async def get_by_id(self, champion_id: int) -> Optional[Champion]:
         """Busca campeão por ID."""

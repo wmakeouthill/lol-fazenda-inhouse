@@ -42,11 +42,16 @@ export class ConfirmService {
 
   /** Número da partida em andamento. O App informa; sem ele, nada é conferido. */
   currentMatch?: () => unknown;
-  private readonly checks = new Set<() => void>();
+  private readonly checks = new Set<(dismiss?: boolean) => void>();
 
   /** Fecha, como "não", as perguntas sobre uma partida que acabou ou mudou (E262). */
   recheck(): void {
     this.checks.forEach((check) => check());
+  }
+
+  /** Fecha, como "não", tudo o que está aberto: chegou algo com prazo (E317). */
+  dismissAll(): void {
+    this.checks.forEach((check) => check(true));
   }
 
   /** Aviso de um botão só, no lugar do `alert` do navegador (E276). */
@@ -81,7 +86,7 @@ export class ConfirmService {
         resolve(answer);
       };
       // fora da detecção de mudanças: não se desmonta uma janela no meio dela
-      const check = () => { if (stale()) queueMicrotask(() => close(false)); };
+      const check = (dismiss?: boolean) => { if (dismiss || stale()) queueMicrotask(() => close(false)); };
       this.checks.add(check);
       ref.instance.answered.subscribe((answer) => close(answer && !stale()));
     });

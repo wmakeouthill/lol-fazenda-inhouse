@@ -91,10 +91,7 @@ class MatchmakingOrchestratorTask(BackgroundTask):
                     removed, away = await queue_service.sweep_presence()
                     if removed:
                         await session.commit()
-                        state = await queue_service.get_queue_state()
-                        names = {player.summoner_name for player in state.players}
-                        names.update(gone["summonerName"] for gone in removed)
-                        await publish_queue_update(state, sorted(names), removed)
+                        await queue_service.publish_removals(removed)
 
                     ready_players = await queue_service.check_ready_for_match(away)
                 

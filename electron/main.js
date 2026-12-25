@@ -792,33 +792,37 @@ async function getPreGeneratedSessionInfo() {
 // Discord aberto neste PC (IPC local)
 // ---------------------------------------------------------------------------
 
-/** Singleton do cliente Discord IPC (reutilizado entre chamadas). */
-let _discordIpcClient = null;
-
 /**
  * Qual Discord está aberto neste PC, pelo pipe local (sem OAuth, sem navegador).
  * Só lê: quem grava o vínculo é a tela, com a sessão do jogador.
- * @returns {Promise<{success: true, id: string, username: string} | {success: false, error: string}>}
+ * Cada pedido abre uma conversa nova: a guardada só sabe quem estava nela ao abrir (E323).
+ * `closed` separa o Discord fechado (some o Vincular) da recusa ou demora (a tela mantém o último).
+ * @returns {Promise<{success: true, id: string, username: string} | {success: false, closed: boolean, error: string}>}
  */
 async function localDiscordUser() {
   const clientId = process.env.DISCORD_CLIENT_ID;
-  if (!clientId) return { success: false, error: "DISCORD_CLIENT_ID não configurado" };
+  if (!clientId) return { success: false, closed: true, error: "DISCORD_CLIENT_ID não configurado" };
 
-  if (!_discordIpcClient?.isConnected || !_discordIpcClient.user) {
-    _discordIpcClient = new DiscordIpcClient(clientId);
-    _discordIpcClient.on("disconnected", () => {
-      _discordIpcClient = null;
-    });
-    try {
-      await _discordIpcClient.connect();
-    } catch (err) {
-      safeLog("[discord-ipc] Não foi possível conectar ao Discord:", String(err));
-      _discordIpcClient = null;
-      return { success: false, error: "Discord não encontrado — abra o Discord primeiro" };
-    }
+  const client = new DiscordIpcClient(clientId);
+  client.on("error", () => {}); // sem ouvinte, um erro do pipe derrubaria o app
+  let deadline;
+  try {
+    // Discord que aceita a conexão e não responde não prende a leitura
+    await Promise.race([
+      client.connect(),
+      new Promise((_, reject) => {
+        deadline = setTimeout(() => reject(new Error("Discord não respondeu")), 3000);
+      }),
+    ]);
+    const { id, username } = client.user;
+    return { success: true, id, username };
+  } catch (err) {
+    safeLog("[discord-ipc] Não foi possível conectar ao Discord:", String(err));
+    return { success: false, closed: err?.closed === true, error: "Discord não encontrado — abra o Discord primeiro" };
+  } finally {
+    clearTimeout(deadline);
+    client.disconnect();
   }
-  const { id, username } = _discordIpcClient.user;
-  return { success: true, id, username };
 }
 
 ipcMain.handle("discord:local-user", () => localDiscordUser());

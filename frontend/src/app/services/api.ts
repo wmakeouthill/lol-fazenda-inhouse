@@ -48,16 +48,6 @@ interface LCUStatus {
   lobby?: any;
 }
 
-interface MatchHistory {
-  id: number;
-  matchId: number;
-  team1Players: number[];
-  team2Players: number[];
-  winnerTeam?: number;
-  createdAt: string;
-  completedAt?: string;
-}
-
 @Injectable({
   providedIn: 'root'
 })
@@ -547,32 +537,7 @@ export class ApiService {
     );
   }
 
-  getPlayer(playerId: number): Observable<Player> {
-    return this.http.get<Player>(`${this.baseUrl}/player/${playerId}`, {
-      headers: this.getAuthenticatedHeaders()
-    })
-      .pipe(
-        catchError(this.handleError)
-      );
-  }
-
-  getPlayerBySummoner(summonerName: string): Observable<Player> {
-    return this.http.get<Player>(`${this.baseUrl}/player/summoner/${summonerName}`, {
-      headers: this.getAuthenticatedHeaders()
-    })
-      .pipe(
-        catchError(this.handleError)
-      );
-  }
-
-  getPlayerStats(playerId: number): Observable<any> {
-    return this.http.get(`${this.baseUrl}/player/${playerId}/stats`, {
-      headers: this.getAuthenticatedHeaders()
-    })
-      .pipe(
-        catchError(this.handleError)
-      );
-  }  // Novo método para buscar dados detalhados do jogador atual
+  // Novo método para buscar dados detalhados do jogador atual
   // Endpoint para obter dados completos do jogador logado no LCU
   getCurrentPlayerDetails(): Observable<any> {
     // Se está no Electron, usar apenas LCU (não tentar Riot API)
@@ -795,25 +760,6 @@ export class ApiService {
     }).pipe(catchError(this.handleError));
   }
 
-  getRecentMatches(): Observable<MatchHistory[]> {
-    return this.http.get<MatchHistory[]>(`${this.baseUrl}/matches/recent`, {
-      headers: this.getAuthenticatedHeaders()
-    })
-      .pipe(
-        catchError(this.handleError)
-      );
-  }
-
-  // ✅ NOVO: Cancelar partida e apagar do banco
-  cancelMatch(matchId: number): Observable<any> {
-    return this.http.delete(`${this.baseUrl}/matches/${matchId}`, {
-      headers: this.getAuthenticatedHeaders()
-    })
-      .pipe(
-        catchError(this.handleError)
-      );
-  }
-
   // ✅ NOVO: Cancelar partida em progresso (draft/in_progress)
   cancelMatchInProgress(matchId: number): Observable<any> {
     return this.http.delete(`${this.baseUrl}/match/${matchId}/cancel`, {
@@ -830,36 +776,8 @@ export class ApiService {
       headers: this.getAuthenticatedHeaders()
     })
       .pipe(
-        catchError(() => this.http.post(`${this.baseUrl}/debug/simulate-last-match`, lcuMatchData, {
-          headers: this.getAuthenticatedHeaders()
-        }).pipe(catchError(this.handleError)))
-      );
-  }
-
-  getMatchHistory(playerId: string, offset: number = 0, limit: number = 10): Observable<any> {
-    return this.http.get(`${this.baseUrl}/match-history/${playerId}?offset=${offset}&limit=${limit}`, {
-      headers: this.getAuthenticatedHeaders()
-    })
-      .pipe(
         catchError(this.handleError)
       );
-  }
-
-  // Simulation helpers (frontend triggers a simulated match payload to the backend)
-  simulateMatch(simulatedMatch: any): Observable<any> {
-    // If there's no dedicated endpoint, use /match/finish for simulation if payload fits.
-    // But backend doesn't expose a generic simulate endpoint; try /matches/simulate if exists, else /match/finish.
-    const simulateUrl = `${this.baseUrl}/matches/simulate`;
-    return this.http.post(simulateUrl, simulatedMatch, {
-      headers: this.getAuthenticatedHeaders()
-    }).pipe(
-      catchError((err) => {
-        // Fallback to finish endpoint
-        return this.http.post(`${this.baseUrl}/match/finish`, simulatedMatch, {
-          headers: this.getAuthenticatedHeaders()
-        }).pipe(catchError(this.handleError));
-      })
-    );
   }
 
   // LCU endpoints
@@ -1058,52 +976,9 @@ export class ApiService {
   }
 
   resetBotCounter(): Observable<any> {
-    const url = `${this.baseUrl}/queue/reset-bot-counter`;
-    return this.http.post(url, {}, {
+    return this.http.post(`${this.baseUrl}/admin/reset-bot-counter`, {}, {
       headers: this.getAuthenticatedHeaders()
-    }).pipe(
-      catchError((err) => {
-        console.warn('⚠️ [API] Falha no endpoint /queue/reset-bot-counter:', err);
-        return this.http.post(`${this.baseUrl}/admin/reset-bot-counter`, {}, {
-          headers: this.getAuthenticatedHeaders()
-        }).pipe(
-          catchError(() => this.http.post(`${this.baseUrl}/debug/reset-bot-counter`, {}, {
-            headers: this.getAuthenticatedHeaders()
-          }).pipe(catchError(this.handleError)))
-        );
-      })
-    );
-  }
-
-  simulateLastMatch(): Observable<any> {
-    const url = `${this.baseUrl}/matches/simulate-last`;
-    return this.http.post(url, {}, {
-      headers: this.getAuthenticatedHeaders()
-    }).pipe(
-      catchError((err) => {
-        console.warn('⚠️ [API] Falha no endpoint /matches/simulate-last:', err);
-        return this.http.post(`${this.baseUrl}/admin/simulate-last-match`, {}, {
-          headers: this.getAuthenticatedHeaders()
-        }).pipe(
-          catchError(() => this.http.post(`${this.baseUrl}/debug/simulate-last-match`, {}, {
-            headers: this.getAuthenticatedHeaders()
-          }).pipe(catchError(this.handleError)))
-        );
-      })
-    );
-  }
-
-  // Cleanup test matches (admin/debug) - try multiple endpoints
-  cleanupTestMatches(): Observable<any> {
-    const url = `${this.baseUrl}/matches/cleanup`;
-    return this.http.post(url, {}, {
-      headers: this.getAuthenticatedHeaders()
-    }).pipe(catchError((err) => {
-      // fallback to /matches/clear or /matches/reset
-      return this.http.post(`${this.baseUrl}/matches/clear`, {}, {
-        headers: this.getAuthenticatedHeaders()
-      }).pipe(catchError(this.handleError));
-    }));
+    }).pipe(catchError(this.handleError));
   }
 
   // Check sync status for a given player identifier
@@ -1165,16 +1040,6 @@ export class ApiService {
     }
 
     return this.onlyInApp('A conta do LoL');
-  }
-
-  // Settings endpoints
-  saveSettings(settings: any): Observable<any> {
-    return this.http.post(`${this.baseUrl}/settings`, settings, {
-      headers: this.getAuthenticatedHeaders()
-    })
-      .pipe(
-        catchError(this.handleError)
-      );
   }
 
   updateSetting(key: string, value: string): Observable<any> {
@@ -1247,16 +1112,6 @@ export class ApiService {
     return this.http.post(`${this.baseUrl}/discord/auto-link?${params.toString()}`, null, {
       headers: this.getAuthenticatedHeaders()
     }).pipe(catchError(this.handleError));
-  }
-
-  // Método para registrar comandos slash do Discord
-  registerDiscordCommands(): Observable<any> {
-    return this.http.post(`${this.baseUrl}/discord/register-commands`, {}, {
-      headers: this.getAuthenticatedHeaders()
-    })
-      .pipe(
-        catchError(this.handleError)
-      );
   }
 
   // Métodos para Discord via Electron Gateway
@@ -1890,63 +1745,6 @@ export class ApiService {
         return throwError(() => error);
       })
     );
-  }
-
-  /**
-   * Remover voto de uma partida
-   */
-  removeVote(matchId: number): Observable<any> {
-    return this.http.delete(`${this.baseUrl}/match/${matchId}/vote`, {
-      body: { playerId: this.getCurrentPlayerId() },
-      headers: this.getAuthenticatedHeaders()
-    }).pipe(
-      tap(() => console.log(`🗑️ [API] Voto removido: Match ${matchId}`)),
-      catchError(error => {
-        console.error(`❌ [API] Erro ao remover voto:`, error);
-        return throwError(() => error);
-      })
-    );
-  }
-
-  /**
-   * Obter ID do jogador atual (helper)
-   */
-  private getCurrentPlayerId(): number {
-    // 1. Tentar obter do currentPlayer no sessionStorage OU localStorage (principal)
-    const currentPlayerStr = sessionStorage.getItem('currentPlayer') || localStorage.getItem('currentPlayer');
-    if (currentPlayerStr) {
-      try {
-        const currentPlayer = JSON.parse(currentPlayerStr);
-        if (currentPlayer && currentPlayer.id) {
-          console.log('✅ [API] Player ID obtido do currentPlayer:', currentPlayer.id);
-          return currentPlayer.id;
-        }
-      } catch (e) {
-        console.error('❌ [API] Erro ao parsear currentPlayer:', e);
-      }
-    }
-
-    // 2. Fallback: tentar obter de currentPlayerId direto
-    const playerIdStr = sessionStorage.getItem('currentPlayerId') || localStorage.getItem('currentPlayerId');
-    if (playerIdStr) {
-      const playerId = parseInt(playerIdStr, 10);
-      console.log('✅ [API] Player ID obtido do storage direto:', playerId);
-      return playerId;
-    }
-
-    // 3. Último fallback: verificar se há summoner name no sessionStorage/localStorage
-    const summonerName = sessionStorage.getItem('summonerName') || localStorage.getItem('summonerName');
-    if (summonerName) {
-      // Usar hash simples do summoner name como ID temporário
-      const tempId = summonerName.split('').reduce((acc, char) => acc + char.charCodeAt(0), 0);
-      console.warn('⚠️ [API] Usando ID temporário baseado no summoner name:', tempId);
-      return tempId;
-    }
-
-    console.error('❌ [API] Player ID não encontrado em nenhum storage');
-    console.error('❌ [API] sessionStorage keys:', Object.keys(sessionStorage));
-    console.error('❌ [API] localStorage keys:', Object.keys(localStorage));
-    throw new Error('Player ID não encontrado. Faça login primeiro.');
   }
 
   // ✅ NOVO: Métodos para special user

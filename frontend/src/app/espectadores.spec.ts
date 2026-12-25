@@ -1,6 +1,9 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
+import { Subject } from 'rxjs';
+import { ConfirmService } from './components/confirm-dialog/confirm-dialog';
+import { ApiService } from './services/api';
 import { GameInProgressComponent } from './components/game-in-progress/game-in-progress';
 import { SpectatorsModalComponent } from './components/spectators-modal/spectators-modal.component';
 
@@ -67,6 +70,35 @@ describe('Espectadores', () => {
     fixture.destroy();
   });
 
+  it('E322: Atualizar limpa o erro da ação; a releitura de fundo não', () => {
+    const { fixture, tela, botao, responder } = janela();
+    responder();
+    botao().click();
+    http().expectOne((r) => r.url.endsWith('/spectator/7/mute'))
+      .flush({ detail: 'Sem permissão para mutar.' }, { status: 403, statusText: 'x' });
+    responder(); // a releitura que segue a recusa (E319)
+    const aviso = () => tela.querySelector('[role="alert"]')?.textContent ?? '';
+
+    fixture.componentInstance.loadSpectators(); // a de 5 em 5 segundos
+    responder();
+    expect(aviso()).toContain('Sem permissão para mutar.');
+
+    (tela.querySelector('.manual-refresh-btn') as HTMLButtonElement).click();
+    responder();
+    expect(aviso()).toBe('');
+    fixture.destroy();
+  });
+
+  it('E320: "Tentar novamente" usa o botão do projeto', () => {
+    const { fixture, tela } = janela();
+    http().expectOne((r) => r.url.endsWith('/spectators')).flush('erro', { status: 500, statusText: 'x' });
+    fixture.detectChanges();
+
+    const botao = tela.querySelector('.retry-btn') as HTMLButtonElement;
+    expect(Array.from(botao.classList)).toEqual(jasmine.arrayContaining(['btn', 'btn-primary']));
+    fixture.destroy();
+  });
+
   it('a recusa mostra o motivo do servidor e a lista continua', () => {
     const { fixture, tela, botao, responder } = janela();
     responder();
@@ -110,6 +142,48 @@ describe('Espectadores', () => {
     } finally {
       jasmine.clock().uninstall();
     }
+  });
+
+  it('E319: depois de um pedido que falhou, a lista é relida e o botão segue o Discord', () => {
+    for (const calado of [true, false]) {
+      const { fixture, botao, responder } = janela();
+      responder([espectador(!calado)]);
+
+      botao().click();
+      http().expectOne((r) => r.url.endsWith(calado ? '/spectator/7/mute' : '/spectator/7/unmute'))
+        .flush({ detail: 'O Discord demorou a responder.' }, { status: 503, statusText: 'Unavailable' });
+      responder([espectador(calado)]);
+
+      expect(botao().textContent).toContain(calado ? 'Desmutar' : 'Mutar');
+      expect(fixture.nativeElement.textContent).toContain('demorou');
+      fixture.destroy();
+    }
+  });
+
+  it('E317: a escolha do vencedor fecha a de espectadores e a pergunta aberta', async () => {
+    const jogo = TestBed.createComponent(GameInProgressComponent);
+    jogo.componentRef.setInput('gameData', { matchId: 7, team1: [], team2: [] });
+    jogo.detectChanges();
+    const historico = new Subject<any>();
+    spyOn(TestBed.inject(ApiService), 'getLCUCustomGamesWithDetails').and.returnValue(historico);
+    const partida = jogo.componentInstance;
+
+    const escolha = partida.retryAutoDetection();
+    partida.openSpectatorsModal();
+    let resposta: boolean | undefined;
+    void TestBed.inject(ConfirmService).ask('Cancelar?', 'Cancelar partida').then((valor) => (resposta = valor));
+    expect(partida.showSpectatorsModal()).toBeTrue();
+
+    historico.next({ success: true, matches: [{ gameId: 1, participants: Array(10).fill({}), teams: [] }] });
+    historico.complete();
+    await escolha;
+    await Promise.resolve();
+
+    expect(partida.showWinnerConfirmationModal()).toBeTrue();
+    expect(partida.showSpectatorsModal()).toBeFalse();
+    expect(resposta).toBeFalse();
+    document.querySelector('app-confirm-dialog')?.parentElement?.remove();
+    jogo.destroy();
   });
 
   it('o botão Espectadores está na partida em andamento', () => {

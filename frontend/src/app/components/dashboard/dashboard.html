@@ -27,7 +27,7 @@
           <div class="stat-pill">
             <span class="stat-icon">⚡</span>
             <span class="stat-value"
-              >{{ player.customLp || player.currentMMR || player.mmr || 'N/A'
+              >{{ player.currentMMR || player.mmr || 'N/A'
               }}</span
             >
             <span class="stat-label">MMR</span>
@@ -213,13 +213,13 @@
       <div
         class="match-item"
         *ngFor="let match of recentMatches.slice(0, 3)"
-        [class.victory]="match.isVictory"
-        [class.defeat]="!match.isVictory"
+        [class.victory]="match.isVictory === true"
+        [class.defeat]="match.isVictory === false"
       >
         <div class="match-result">
-          <span class="result-icon">{{ match.isVictory ? '🏆' : '💔' }}</span>
+          <span class="result-icon">{{ match.isVictory ? '🏆' : match.isVictory === false ? '💔' : '' }}</span>
           <span class="result-text"
-            >{{ match.isVictory ? 'Vitória' : 'Derrota' }}</span
+            >{{ match.isVictory ? 'Vitória' : match.isVictory === false ? 'Derrota' : '—' }}</span
           >
         </div>
 
@@ -251,17 +251,16 @@
 
         <div
           class="match-mmr"
-          *ngIf="match.isCustomMatch && match.mmrChange != null"
+          *ngIf="match.isCustomMatch"
         >
           <span
             class="mmr-change"
             [class.positive]="(match.mmrChange || 0) > 0"
             [class.negative]="(match.mmrChange || 0) < 0"
           >
-            {{ (match.mmrChange || 0) > 0 ? '+' : '' }}{{ match.mmrChange || 0
-            }}
+            {{ match.mmrChange == null ? '—' : (match.mmrChange > 0 ? '+' : '') + match.mmrChange }}
           </span>
-          <span class="mmr-label">MMR</span>
+          <span class="mmr-label">LP</span>
         </div>
 
         <div class="match-date">
@@ -320,7 +319,7 @@
           <span class="perf-title">Vitórias Hoje</span>
         </div>
         <div class="perf-value">{{ getTodayWins() }}</div>
-        <div class="perf-subtitle">Últimas 24h</div>
+        <div class="perf-subtitle">Desde a meia-noite</div>
       </div>
 
       <div class="performance-card">

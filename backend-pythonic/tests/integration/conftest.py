@@ -267,3 +267,22 @@ async def api(monkeypatch: pytest.MonkeyPatch):
 
     sessao_do_app.AsyncSessionLocal.configure(bind=sessao_do_app.engine)
     await motor.dispose()
+
+
+async def entregar_fila(api: "Api", ouvintes: list[str]) -> dict[str, list[dict[str, Any]]]:
+    """O que o app de cada um recebe, pelo canal de verdade, das atualizações de fila publicadas."""
+    from app.interfaces.grpc.event_emitter import grpc_event_emitter
+
+    caixas: dict[str, asyncio.Queue] = {nome: asyncio.Queue() for nome in ouvintes}
+    for nome, caixa in caixas.items():
+        await grpc_event_emitter.register_listener(nome, caixa, sessao_de(nome))
+    for evento, dados in api.eventos:
+        if evento == "queue.queue_update":
+            await grpc_event_emitter.emit(evento, dados)
+    recebido = {
+        nome: [json.loads(caixa.get_nowait().payload_json) for _ in range(caixa.qsize())]
+        for nome, caixa in caixas.items()
+    }
+    for nome, caixa in caixas.items():
+        await grpc_event_emitter.unregister_listener(nome, caixa, sessao_de(nome))
+    return recebido

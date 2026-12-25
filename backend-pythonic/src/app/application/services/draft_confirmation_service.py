@@ -8,6 +8,7 @@ import logging
 import asyncio
 from copy import deepcopy
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any, Optional
 
 from app.domain.bots import is_system_bot
@@ -330,6 +331,7 @@ class DraftConfirmationService:
                     ) or current_pick_ban_data
                     current_pick_ban_data["phase"] = "in_game"
                     current_pick_ban_data["status"] = "in_game"
+                    current_pick_ban_data["gameStartedAt"] = datetime.now(UTC).isoformat()
                     await persistence_service._update_pick_ban_data(
                         match_id,
                         current_pick_ban_data,

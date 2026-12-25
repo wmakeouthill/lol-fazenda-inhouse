@@ -290,8 +290,7 @@ class QueueService:
                     continue
                 await self._queue_repo.remove_by_summoner_name(name)
                 await self._player_repo.update_state(name, PlayerState.IDLE)
-                reason = "left_channel" if link else "unlinked"
-                removed.append({"summonerName": name, "reason": reason})
+                removed.append(_removal(entry, "left_channel" if link else "unlinked"))
         _absent_since.clear()
         _absent_since.update(absent)
         return removed, away
@@ -452,6 +451,10 @@ class QueueService:
         player.recalculate_custom_mmr()
         return int(player.custom_lp or 0), int(player.custom_mmr)
 
+    async def reset_bot_counter(self) -> None:
+        """O próximo bot volta a ser o Bot1 (nome já na fila é pulado)."""
+        await memory_store.delete(self.BOT_COUNTER_KEY)
+
     async def add_bot_to_queue(self, region: str = "br1") -> dict:
         """
         Adiciona um bot à fila para testes.
@@ -528,21 +531,18 @@ class QueueService:
             Número de jogadores removidos
         """
         cutoff = datetime.now(timezone.utc) - timedelta(minutes=self.MAX_QUEUE_TIME_MINUTES)
-        players = await self._queue_repo.get_all_in_queue()
+        async with DistributedLock("queue").acquire():
+            players = await self._queue_repo.get_all_in_queue()
+            stale = [p for p in players if p.join_time and p.join_time < cutoff]
+            if stale:
+                stale_names = [p.summoner_name for p in stale]
+                gone = [_removal(p, "stale") for p in stale]
+                await self._queue_repo.remove_many(stale_names)
+                await self._player_repo.bulk_update_state(stale_names, PlayerState.IDLE)
+                await self._queue_repo.commit()
+                await self.publish_removals(gone)
         
-        stale_names = [
-            p.summoner_name for p in players
-            if p.join_time and p.join_time < cutoff
-        ]
-        
-        if stale_names:
-            await self._queue_repo.remove_many(stale_names)
-            await self._player_repo.bulk_update_state(
-                stale_names,
-                PlayerState.IDLE,
-            )
-        
-        return len(stale_names)
+        return len(stale)
     
     async def clear_queue(self) -> int:
         """
@@ -554,6 +554,7 @@ class QueueService:
         async with DistributedLock("queue").acquire():
             players = await self._queue_repo.get_all_in_queue()
             summoner_names = [p.summoner_name for p in players]
+            gone = [_removal(p, "admin_clear") for p in players if not is_system_bot(p.summoner_name)]
             
             count = await self._queue_repo.clear_all()
             
@@ -562,8 +563,26 @@ class QueueService:
                     summoner_names,
                     PlayerState.IDLE,
                 )
+                await self._queue_repo.commit()  # o aviso só sai com a fila já gravada
+                await self.publish_removals(gone)
             
             return count
+
+    async def publish_removals(self, removed: list[dict[str, str]]) -> None:
+        """Fila atual para quem ficou e para quem acabou de ser tirado. Só depois do commit."""
+        state = await self.get_queue_state()
+        names = {player.summoner_name for player in state.players}
+        names.update(gone["summonerName"] for gone in removed)
+        await publish_queue_update(state, sorted(names), removed)
+
+
+def _removal(entry: QueuePlayer, reason: str) -> dict[str, str]:
+    # a sessão só endereça o aviso a quem saiu: publish_queue_update a tira do conteúdo
+    return {
+        "summonerName": entry.summoner_name,
+        "reason": reason,
+        "customSessionId": entry.custom_session_id,
+    }
 
 
 async def publish_queue_update(
@@ -584,6 +603,9 @@ async def publish_queue_update(
         }
         for position, player in enumerate(state.players, start=1)
     ]
+    removed = removed or []
+    sessions = [player.custom_session_id for player in state.players]
+    sessions += [gone.get("customSessionId") for gone in removed]
     await event_bus.publish(
         "queue.queue_update",
         {
@@ -594,11 +616,11 @@ async def publish_queue_update(
             "playersInQueueList": players,
             "data": players,
             "isActive": True,
-            "removed": removed or [],
-            "recipients": recipients,
-            "customSessionIds": [
-                player.custom_session_id for player in state.players if player.custom_session_id
+            "removed": [
+                {"summonerName": gone["summonerName"], "reason": gone["reason"]} for gone in removed
             ],
+            "recipients": recipients,
+            "customSessionIds": [session for session in sessions if session],
         },
     )
 

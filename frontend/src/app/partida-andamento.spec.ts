@@ -1,0 +1,76 @@
+import { provideHttpClient } from '@angular/common/http';
+import { provideHttpClientTesting } from '@angular/common/http/testing';
+import { TestBed } from '@angular/core/testing';
+import { Subject } from 'rxjs';
+import { GameInProgressComponent } from './components/game-in-progress/game-in-progress';
+import { ChampionService } from './services/champion.service';
+
+// Partida em andamento ao reabrir o app (E324, E326)
+describe('Partida em andamento', () => {
+  const inicio = new Date('2026-12-25T12:00:00Z');
+  let onerror: OnErrorEventHandler;
+  let onrejection: typeof window.onunhandledrejection;
+
+  beforeEach(async () => {
+    onerror = window.onerror;
+    onrejection = window.onunhandledrejection;
+    jasmine.clock().install();
+    jasmine.clock().mockDate(inicio);
+    await TestBed.configureTestingModule({
+      imports: [GameInProgressComponent],
+      providers: [provideHttpClient(), provideHttpClientTesting()],
+    }).compileComponents();
+  });
+
+  afterEach(() => {
+    jasmine.clock().uninstall();
+    window.onerror = onerror;
+    window.onunhandledrejection = onrejection;
+  });
+
+  function reaberta(dados: any) {
+    const campeoes = new Subject<any>();
+    let chegaram = false;
+    const servico = TestBed.inject(ChampionService);
+    spyOn(servico, 'getChampionById').and.returnValue(campeoes);
+    spyOn(servico, 'getChampionName').and.callFake((id: number) => chegaram ? `Campeao ${id}` : `Champion ${id}`);
+    const fixture = TestBed.createComponent(GameInProgressComponent);
+    fixture.componentRef.setInput('gameData', { matchId: 7, team1: [], team2: [], ...dados });
+    fixture.detectChanges();
+    const texto = () => (fixture.nativeElement.textContent as string).replace(/\s+/g, ' ');
+    const chegar = () => {
+      chegaram = true;
+      campeoes.next({});
+      jasmine.clock().tick(1100);
+      fixture.detectChanges();
+    };
+    return { fixture, texto, chegar };
+  }
+
+  it('E324: sem os campeões ainda, diz "Carregando", nunca "não selecionado" nem ban genérico', () => {
+    const jogador = { summonerName: 'Ana#BR1', actions: [{ type: 'pick', championId: 32 }] };
+    const { fixture, texto, chegar } = reaberta({ team1: [jogador], team2: [{ summonerName: 'Bia#BR1' }], blueBans: [1] });
+
+    expect(texto()).toContain('Carregando campeão');
+    expect(texto()).not.toContain('não selecionado');
+    expect(fixture.nativeElement.querySelector('.ban-champion').textContent.trim()).toBe('Carregando…');
+
+    chegar();
+    expect(texto()).toContain('Campeao 32');
+    expect(fixture.nativeElement.querySelector('.ban-champion').textContent.trim()).toBe('Campeao 1');
+    expect(texto()).toContain('Campeão não selecionado'); // a Bia não escolheu mesmo
+    fixture.destroy();
+  });
+
+  it('E326: a duração continua do tempo que o servidor conta, sem recomeçar em 0:00', () => {
+    const { fixture, texto } = reaberta({
+      team1: [{ summonerName: 'Ana#BR1' }], team2: [{ summonerName: 'Bia#BR1' }], pickBanData: { elapsedSeconds: 754 },
+    });
+
+    expect(texto()).toMatch(/Duração: ?12:34/);
+    jasmine.clock().tick(2000);
+    fixture.detectChanges();
+    expect(texto()).toMatch(/Duração: ?12:36/);
+    fixture.destroy();
+  });
+});

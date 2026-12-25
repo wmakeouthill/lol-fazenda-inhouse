@@ -77,6 +77,30 @@ describe('Confirmação: o que o jogador vê', () => {
     fixture.destroy();
   });
 
+  it('E306: "(Você)" não se parte quando a "escolha automática" aperta a coluna do nome', () => {
+    const nome = 'Jogador01#BR1';
+    const jogador = { ...session.blueTeam[0], summonerName: nome };
+    const { fixture, screen } = open({
+      currentPlayer: { summonerName: nome },
+      session: { ...session, blueTeam: [jogador], teams: { blue: { players: [jogador] }, red: { players: [] } } },
+    });
+    document.body.appendChild(screen);
+    const coluna = screen.querySelector<HTMLElement>('.team-picks .player-info')!;
+    const voce = screen.querySelector<HTMLElement>('.you-indicator')!;
+    // sem rede a fonte de pixel não carrega: a Courier a 13,33px ocupa os mesmos 8px por letra
+    for (const trecho of [screen.querySelector<HTMLElement>('.team-picks .player-name')!, voce]) trecho.style.fontSize = '13.33px';
+    // em 1024 e 1040 a coluna fica entre o nome (104px) e o nome com a marca (152px)
+    for (const largura of [120, 135, 150]) {
+      coluna.style.cssText = `flex: 0 0 ${largura}px; min-width: 0`;
+      const texto = document.createRange();
+      texto.selectNodeContents(voce);
+      expect(texto.getClientRects().length).withContext(`coluna de ${largura}px`).toBe(1); // um retângulo por linha
+    }
+    expect(screen.querySelector('.team-picks .auto-choice')).not.toBeNull();
+    screen.remove();
+    fixture.destroy();
+  });
+
   it('E128: a escolha automática também aparece marcada na confirmação', () => {
     const { fixture, screen } = open();
     expect(screen.querySelector('.team-picks')!.textContent).toContain('escolha automática');

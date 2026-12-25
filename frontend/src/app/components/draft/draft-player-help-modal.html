@@ -9,10 +9,7 @@
       <button class="close-btn" aria-label="Fechar" (click)="close()">✕</button>
     </div>
 
-    <div class="turn-bar" *ngIf="myTurn">
-      <span><span role="status">⏰ Sua vez</span>: {{ timeRemaining }}s</span>
-      <button type="button" (click)="backToPick.emit()">Voltar para a escolha</button>
-    </div>
+    <app-turn-bar *ngIf="myTurn" [time]="timeRemaining" (back)="backToPick.emit()"></app-turn-bar>
 
     <!-- Tabs -->
     <div class="tabs">

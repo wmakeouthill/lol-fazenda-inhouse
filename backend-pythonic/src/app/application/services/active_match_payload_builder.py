@@ -9,6 +9,7 @@ Objetivo:
 from __future__ import annotations
 
 from copy import deepcopy
+from datetime import UTC, datetime
 from typing import Any
 
 from app.domain.schemas.match_schema import MatchResponse
@@ -19,6 +20,11 @@ def build_active_match_payload(match: MatchResponse) -> dict[str, Any]:
     payload = match.model_dump(by_alias=True)
     pick_ban_data = deepcopy(match.pick_ban_data or {})
     payload.update(pick_ban_data)
+
+    # segundos de jogo pelo relógio do servidor: o do PC do jogador não entra na conta (E326)
+    if inicio := pick_ban_data.get("gameStartedAt"):
+        decorrido = datetime.now(UTC) - datetime.fromisoformat(inicio)
+        payload["elapsedSeconds"] = max(0, int(decorrido.total_seconds()))
 
     payload["status"] = _normalize_status(payload.get("status"))
     payload["matchId"] = payload.get("matchId") or payload.get("id")

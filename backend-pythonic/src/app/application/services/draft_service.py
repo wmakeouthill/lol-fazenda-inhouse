@@ -476,6 +476,11 @@ class DraftService:
         Returns:
             Resultado da ação
         """
+        # o nome é o do servidor, o da tela não entra (E328); a lista carrega fora da trava
+        champions = get_champion_service()
+        await champions.get_all()
+        champion_name = champions.name_of(champion_id)
+
         async with self._lock:
             if not _bypass_session_check:
                 await self._ensure_player_session_owner(

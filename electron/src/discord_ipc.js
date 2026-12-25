@@ -87,6 +87,8 @@ class DiscordIpcClient extends EventEmitter {
     this._buf = Buffer.alloc(0);
     this._connected = false;
     this._user = null;
+    this._trying = null; // canal ainda sem resposta
+    this._stopped = false;
   }
 
   /** Usuário Discord logado, ou null se não conectado ainda. */
@@ -109,14 +111,17 @@ class DiscordIpcClient extends EventEmitter {
     });
   }
 
-  _tryConnect(index, resolve, reject) {
+  _tryConnect(index, resolve, reject, closed = true) {
+    if (this._stopped) return;
     if (index > 9) {
-      reject(new Error("Discord não encontrado (pipes 0-9 testados)"));
+      // fechado só quando os dez pipes não existem: ocupado, negado ou lento é outra coisa (E323)
+      reject(Object.assign(new Error("Discord não encontrado (pipes 0-9 testados)"), { closed }));
       return;
     }
 
     const pipePath = getIpcPath(index);
     const socket = net.createConnection(pipePath);
+    this._trying = socket;
     socket.setTimeout(2000);
 
     socket.once("connect", () => {
@@ -138,12 +143,12 @@ class DiscordIpcClient extends EventEmitter {
 
     socket.once("timeout", () => {
       socket.destroy();
-      this._tryConnect(index + 1, resolve, reject);
+      this._tryConnect(index + 1, resolve, reject, false);
     });
 
-    socket.once("error", () => {
+    socket.once("error", (err) => {
       socket.destroy();
-      this._tryConnect(index + 1, resolve, reject);
+      this._tryConnect(index + 1, resolve, reject, closed && err.code === "ENOENT");
     });
 
     // Guarda resolve/reject para usar quando o READY chegar
@@ -217,6 +222,7 @@ class DiscordIpcClient extends EventEmitter {
   }
 
   disconnect() {
+    this._stopped = true; // nenhuma tentativa nova começa
     if (this.socket) {
       try {
         this._send(OP_CLOSE, {});
@@ -224,6 +230,7 @@ class DiscordIpcClient extends EventEmitter {
       } catch (_) {}
       this.socket = null;
     }
+    this._trying?.destroy(); // depois do aviso de fim, se for o mesmo canal
     this._connected = false;
     this._user = null;
   }

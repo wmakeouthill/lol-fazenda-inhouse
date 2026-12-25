@@ -16,6 +16,7 @@ from app.domain.names import normalize_identity
 from app.interfaces.admin_access import AccessDenied, session_player
 from app.interfaces.api.v1.dependencies.names import summoner_name_header
 from app.application.services.player_service import PlayerService
+from app.application.services.player_stats_service import merged_champion_cards
 from app.infrastructure.external.riot_api_service import get_riot_api_service
 from app.domain.schemas.player_schema import (
     PlayerCreate,
@@ -340,8 +341,10 @@ async def get_player_stats_for_draft(
         # --- Enriquecer player_stats_draft com championId ---
         # Banco armazena {championName, gamesPlayed, wins, losses, winRate}
         # Frontend precisa de championId para exibir imagens
+        if player.player_stats_draft or player.favorite_champion:
+            await champion_svc.get_all()
         enriched_draft = []
-        for item in (player.player_stats_draft or []):
+        for item in merged_champion_cards(player.player_stats_draft, champion_svc):
             item_copy = dict(item)
             if not item_copy.get("championId"):
                 champ_name = item_copy.get("championName", "")
@@ -391,7 +394,7 @@ async def get_player_stats_for_draft(
             "customWins": player.custom_wins,
             "customLosses": player.custom_losses,
             "kdaRatio": player.kda_ratio,
-            "favoriteChampion": player.favorite_champion,
+            "favoriteChampion": champion_svc.name_of(None, player.favorite_champion) or None,
         }
     except Exception:
         logger.exception("[DraftStats] Erro ao buscar stats de %s", summoner_name)

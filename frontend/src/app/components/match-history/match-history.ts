@@ -1,4 +1,5 @@
-import { nameKey } from '../../utils/names';
+import { fullName, nameKey, sameName } from '../../utils/names';
+import { customMatchResult, winnerTeamNumber } from '../../utils/match-result';
 import { Component, Input, OnInit, OnDestroy, ChangeDetectorRef, Inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { ApiService } from '../../services/api';
@@ -326,7 +327,7 @@ export class MatchHistoryComponent implements OnInit, OnDestroy {
         pickBanData?.lcu_match_data
       );
       const gameVersion = match.gameVersion ?? match.game_version ?? lcuMatchData?.gameVersion;
-      const winnerTeam = this.getWinnerTeamNumber(match.winnerTeam ?? match.winner_team);
+      const winnerTeam = winnerTeamNumber(match.winnerTeam ?? match.winner_team);
       const lpChangesSource = match.lpChanges ?? match.lp_changes;
       const participantsData = this.extractCustomMatchParticipants(match);
 
@@ -342,82 +343,20 @@ export class MatchHistoryComponent implements OnInit, OnDestroy {
         winnerTeam
       });
 
-      // Encontrar dados do jogador atual
-      const currentPlayerName = nameKey(this.player?.summonerName);
-      const currentPlayerTagLine = this.player?.tagLine || '';
-      const fullPlayerName = currentPlayerTagLine ? `${currentPlayerName}#${currentPlayerTagLine}` : currentPlayerName;
-
-      // Função auxiliar para verificar se é o jogador atual
-      const isCurrentPlayer = (p: any): boolean => {
-        const pName = nameKey(p.summonerName);
-        const pRiotId = p.riotIdGameName && p.riotIdTagline ?
-          nameKey(`${p.riotIdGameName}#${p.riotIdTagline}`) : '';
-        return pName === currentPlayerName ||
-          pName.includes(currentPlayerName) ||
-          pRiotId === nameKey(fullPlayerName) ||
-          pRiotId.includes(nameKey(fullPlayerName));
-      };
-
+      // quem sou eu nesta partida, se venci e quanto LP: a mesma regra do Dashboard (E330)
+      const isCurrentPlayer = (p: any): boolean =>
+        sameName(fullName(p), fullName(this.player)) || sameName(p?.summonerName, fullName(this.player));
       const playerData = participantsData.find(isCurrentPlayer);
-
-      const playerTeam = playerData?.teamId || 100;
-      const playerWon = (playerTeam === 100 && winnerTeam === 1) ||
-        (playerTeam === 200 && winnerTeam === 2);
-
-      // Parse lpChanges para obter LP do jogador
-      let lpChanges: any = {};
-      let playerLpChange = 0;
-
-      console.log('🔍 [LP DEBUG] Raw match data:', {
-        matchId,
-        lpChanges_raw: lpChangesSource,
-        lpChanges_type: typeof lpChangesSource,
-        playerSummonerName: playerData?.summonerName
-      });
-
-      try {
-        if (lpChangesSource) {
-          lpChanges = typeof lpChangesSource === 'string' ? JSON.parse(lpChangesSource) : lpChangesSource;
-
-          console.log('🔍 [LP DEBUG] Parsed lpChanges:', lpChanges);
-          console.log('🔍 [LP DEBUG] Looking for player:', playerData?.summonerName);
-          console.log('🔍 [LP DEBUG] Available keys:', Object.keys(lpChanges));
-
-          // Encontrar LP do jogador atual no JSON
-          if (playerData?.summonerName && lpChanges[playerData.summonerName]) {
-            playerLpChange = lpChanges[playerData.summonerName];
-            console.log('✅ [LP DEBUG] Found player LP:', playerLpChange);
-          } else {
-            console.warn('⚠️ [LP DEBUG] Player not found in lpChanges');
-          }
-        } else {
-          console.warn('⚠️ [LP DEBUG] No lpChanges in match data');
-        }
-      } catch (e) {
-        console.error('❌ Erro ao parsear lpChanges:', e);
-      }
-
-      console.log('🔍 [mapApiMatchesToModel] Jogador detectado:', {
-        playerName: currentPlayerName,
-        fullPlayerName,
-        foundPlayer: !!playerData,
-        playerChampion: playerData?.championId,
-        playerChampionName: playerData?.championName,
-        playerLaneBadge: playerData?.laneBadge,
-        playerLane: playerData?.lane,
-        playerAssignedLane: playerData?.assignedLane,
-        playerPrimaryLane: playerData?.primaryLane,
-        playerSecondaryLane: playerData?.secondaryLane,
-        playerTeam,
-        playerWon,
-        playerLpChange
-      });
+      const result = customMatchResult({ ...match, participantsData }, this.player);
+      const playerWon = result.won ?? false;
+      const playerLpChange = result.lpChange ?? 0;
+      const lpChanges: any = this.parseJsonObject(lpChangesSource);
 
       // Mapear participantes para estrutura do frontend
       const mappedMatch = {
         id: matchId,
         createdAt: new Date(createdAt),
-        duration: match.duration || 1500,
+        duration: match.duration || 0,
         gameMode,
         gameVersion,
 
@@ -698,16 +637,6 @@ export class MatchHistoryComponent implements OnInit, OnDestroy {
     } catch {
       return null;
     }
-  }
-
-  private getWinnerTeamNumber(value: any): number | null {
-    if (value === 'team1' || value === 'blue' || value === 1 || value === '1') {
-      return 1;
-    }
-    if (value === 'team2' || value === 'red' || value === 2 || value === '2') {
-      return 2;
-    }
-    return null;
   }
 
   private extractLcuParticipants(match: any, pickBanData: any): any[] {
@@ -1061,6 +990,7 @@ export class MatchHistoryComponent implements OnInit, OnDestroy {
 
   // ========== UTILITY METHODS (from original component) ==========
   getMatchDuration(match: Match): string {
+    if (!match.duration) return '—';
     const minutes = Math.floor(match.duration / 60);
     const seconds = match.duration % 60;
     return `${minutes}m ${seconds}s`;

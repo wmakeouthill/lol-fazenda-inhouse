@@ -265,7 +265,8 @@ export class QueueComponent implements OnInit, OnDestroy {
       if (hasChanged) {
         this.discordUsersOnline.set(newUsers);
       }
-      void this.findLocalDiscord(); // o Discord pode ter sido aberto depois do app
+      // o Discord pode ter sido aberto ou trocado depois do app; o pipe dele recusa excesso
+      if (Date.now() - this.discordReadAt >= 30_000) void this.findLocalDiscord();
     });
 
     // ✅ Verificar dados stale periodicamente
@@ -722,11 +723,27 @@ export class QueueComponent implements OnInit, OnDestroy {
     return '[Vinculado]';
   }
 
-  private async findLocalDiscord(): Promise<void> {
+  private discordReading: Promise<boolean> | null = null;
+  private discordReadAt = 0;
+  private checkingDiscord = false;
+
+  /**
+   * Relê o Discord deste PC (E323). Uma leitura por vez: nenhuma resposta velha passa na frente.
+   * Devolve se a leitura valeu.
+   */
+  private findLocalDiscord(): Promise<boolean> {
+    return this.discordReading ??= this.readLocalDiscord().finally(() => (this.discordReading = null));
+  }
+
+  private async readLocalDiscord(): Promise<boolean> {
     const app = (window as any).electronAPI;
-    if (this.localDiscord() || !app?.discordLocalUser) return;
-    const found = await app.discordLocalUser();
-    if (found?.success) this.localDiscord.set({ id: found.id, username: found.username });
+    if (!app?.discordLocalUser) return false;
+    this.discordReadAt = Date.now();
+    const found = await app.discordLocalUser().catch(() => ({ closed: false }));
+    // recusa ou demora: fica o último conhecido. App antigo não diz `closed`: conta como fechado
+    if (!found?.success && found?.closed === false) return false;
+    this.localDiscord.set(found?.success ? { id: found.id, username: found.username } : null);
+    return true;
   }
 
   // Confirma pelo app o vínculo do Discord aberto neste PC com o jogador deste LoL (D2)
@@ -737,24 +754,34 @@ export class QueueComponent implements OnInit, OnDestroy {
       return;
     }
 
+    if (this.checkingDiscord) return; // a pergunta do primeiro clique ainda vem
+    this.checkingDiscord = true;
+    // a leitura que já estava no ar pode ser de antes da troca: espera e lê de novo
+    await this.discordReading;
+    const read = await this.findLocalDiscord();
+    this.checkingDiscord = false;
+    if (!read) {
+      void this.confirmation.tell('Não deu para conferir o Discord deste PC. Tente de novo em instantes.');
+      return;
+    }
     const local = this.localDiscord();
-    if (!local || user?.id !== local.id) return;
+    if (!local || user?.id !== local.id) {
+      this.discordService.requestDiscordUsers();
+      return;
+    }
     const summonerName = player.displayName;
     if (!await this.confirmation.ask(`Vincular o Discord ${local.username} à conta ${summonerName}?`, 'Vincular')) {
       return;
     }
+    if (this.localDiscord()?.id !== local.id) return; // trocou com a pergunta aberta
     const discordId = local.id;
 
     // Optimistic update: patch the user locally before the backend re-fetch arrives.
     // The component's comparison only checks IDs/length so it won't re-render on its
     // own when only linkedNickname changes — we force it here immediately.
-    const [gameName, tagLine] = summonerName.includes('#')
-      ? summonerName.split('#', 2)
-      : [summonerName, 'BR1'];
-
     const patchedUsers = this.discordUsersOnline().map((u: any) =>
       u.id === discordId
-        ? { ...u, linkedNickname: { gameName, tagLine }, hasAppOpen: true }
+        ? { ...u, linkedNickname: summonerName, hasAppOpen: true }
         : u
     );
     this.discordUsersOnline.set(patchedUsers);

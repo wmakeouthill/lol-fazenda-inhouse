@@ -629,6 +629,7 @@ $dark-panel: #1a1a2e;
   }
 
   .you-indicator {
+    white-space: nowrap; // "(Você)" desce inteiro, não se parte (E306)
     font-family: $pixel-font;
     font-size: $player-card-font-size;
     color: $cyber-yellow;

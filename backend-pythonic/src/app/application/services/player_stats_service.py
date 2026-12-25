@@ -25,6 +25,7 @@ from app.domain.names import normalize_identity
 from app.domain.entities.match import Match
 from app.domain.entities.player import Player
 from app.domain.enums.match_status import MatchStatus
+from app.infrastructure.external.champion_service import ChampionService, get_champion_service
 
 logger = logging.getLogger(__name__)
 
@@ -71,13 +72,16 @@ class PlayerStatsService:
                 key = normalize_identity(summoner)
                 index.setdefault(key, []).append(match)
 
+        champions = get_champion_service()
+        await champions.get_all()  # nome pelo id, para o mesmo campeão não virar dois (E328)
+
         # 4. Calcular e aplicar stats para cada jogador
         updated = 0
         for player in players:
             try:
                 player_matches = index.get(normalize_identity(player.summoner_name), [])
                 if player_matches:
-                    acc = self._accumulate(player.summoner_name, player_matches)
+                    acc = self._accumulate(player.summoner_name, player_matches, champions)
                     self._apply_stats(player, acc)
                 else:
                     logger.info(
@@ -151,7 +155,9 @@ class PlayerStatsService:
 
     # ------------------------------------------------------------------
 
-    def _accumulate(self, summoner: str, matches: list[Match]) -> "_StatsAccumulator":
+    def _accumulate(
+        self, summoner: str, matches: list[Match], champions: ChampionService
+    ) -> "_StatsAccumulator":
         """
         Processa partidas em ordem cronológica (matches já chegam ordenados por ID).
         Calcula LP acumulado, W/L, streak atual, KDA e top 5 campeões.
@@ -197,11 +203,9 @@ class PlayerStatsService:
                 acc.total_deaths += float(participant.get("deaths", 0) or 0)
                 acc.total_assists += float(participant.get("assists", 0) or 0)
 
-                champ = participant.get("championName") or ""
-                if not champ:
-                    champ_id = participant.get("championId")
-                    if champ_id:
-                        champ = str(champ_id)
+                champ = champions.name_of(
+                    participant.get("championId"), participant.get("championName")
+                )
                 if champ:
                     entry = acc.champion_stats.setdefault(
                         champ,
@@ -242,25 +246,9 @@ class PlayerStatsService:
 
         # Campeão favorito = mais jogado; player_stats_draft = top 5
         if acc.champion_stats:
-            sorted_champs = sorted(
-                acc.champion_stats.values(),
-                key=lambda c: c["gamesPlayed"],
-                reverse=True,
-            )
-            fav = sorted_champs[0]
-            player.favorite_champion = fav["championName"]
-
             # Top 5 com winRate calculado — equivale ao Spring extractTop5CustomChampions()
-            top5 = []
-            for c in sorted_champs[:5]:
-                gp = c["gamesPlayed"]
-                top5.append({
-                    "championName": c["championName"],
-                    "gamesPlayed": gp,
-                    "wins": c["wins"],
-                    "losses": c["losses"],
-                    "winRate": round(c["wins"] / gp * 100, 1) if gp > 0 else 0.0,
-                })
+            top5 = _ranked_cards(acc.champion_stats)[:5]
+            player.favorite_champion = top5[0]["championName"]
             player.player_stats_draft = top5
         else:
             player.favorite_champion = None
@@ -282,6 +270,34 @@ class PlayerStatsService:
 
 # ------------------------------------------------------------------
 # Helpers
+
+
+def merged_champion_cards(
+    cards: list[dict[str, Any]] | None, champions: ChampionService
+) -> list[dict[str, Any]]:
+    """O que já estava gravado pode ter o mesmo campeão como número e como nome (E328)."""
+    merged: dict[str, dict[str, Any]] = {}
+    for card in cards or []:
+        name = champions.name_of(card.get("championId"), card.get("championName"))
+        entry = merged.setdefault(
+            name, {"championName": name, "gamesPlayed": 0, "wins": 0, "losses": 0}
+        )
+        for key in ("gamesPlayed", "wins", "losses"):
+            entry[key] += int(card.get(key) or 0)
+    return _ranked_cards(merged)
+
+
+def _ranked_cards(cards: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+    """Do mais jogado ao menos, já com a taxa de vitória."""
+    ordered = sorted(cards.values(), key=lambda card: card["gamesPlayed"], reverse=True)
+    return [
+        {
+            **card,
+            "winRate": round(card["wins"] / card["gamesPlayed"] * 100, 1)
+            if card["gamesPlayed"] > 0 else 0.0,
+        }
+        for card in ordered
+    ]
 
 
 def _zero_kda(player: Player) -> None:

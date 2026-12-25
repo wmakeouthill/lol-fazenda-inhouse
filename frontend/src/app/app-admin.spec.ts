@@ -93,6 +93,29 @@ describe('Administrador na tela (E171 a E173)', () => {
     expect(avisos).toEqual(['Só quem está na lista de special users pode simular partidas.']);
   });
 
+  it('E334: zerar a contagem dos bots chama só a rota que existe, e não há botão de apagar partidas', () => {
+    const api = TestBed.inject(ApiService);
+    spyOn(api, 'checkSpecialUserStatus').and.returnValue(of(true));
+    spyOn(api, 'getConfigSettings').and.returnValue(of({ settings: {} }));
+    const controle = TestBed.inject(HttpTestingController);
+    const fixture = TestBed.createComponent(App);
+    const app = fixture.componentInstance as any;
+    app.currentPlayer = { ...ana, rank: undefined };
+    app.setCurrentView('settings');
+    fixture.detectChanges();
+    const texto = fixture.nativeElement.textContent as string;
+    expect(texto).toContain('Resetar Contador de Bots');
+    expect(texto).not.toContain('Limpar Partidas de Teste');
+    controle.match(() => true);
+
+    app.resetBotCounter();
+    const pedido = controle.expectOne((p) => p.method === 'POST');
+    expect(pedido.request.url).toMatch(/\/admin\/reset-bot-counter$/);
+    pedido.flush('erro', { status: 500, statusText: 'x' });
+
+    expect(controle.match((p) => p.method === 'POST')).toEqual([]);
+  });
+
   it('E172: segredo já configurado aparece como tal, com o campo vazio', () => {
     const api = TestBed.inject(ApiService);
     spyOn(api, 'checkSpecialUserStatus').and.returnValue(of(true));
@@ -130,7 +153,9 @@ describe('Administrador na tela (E171 a E173)', () => {
     tela.error = 'falhou';
     fixture.componentRef.setInput('canRecalculate', false);
     fixture.detectChanges();
-    (fixture.nativeElement.querySelector('.retry-btn') as HTMLButtonElement).click();
+    const tentar = fixture.nativeElement.querySelector('.retry-btn') as HTMLButtonElement;
+    expect(Array.from(tentar.classList)).toEqual(jasmine.arrayContaining(['btn', 'btn-primary'])); // E320
+    tentar.click();
 
     const pedidos = controle.match(() => true).map((p) => `${p.request.method} ${p.request.url}`);
     expect(pedidos.filter((p) => p.startsWith('POST'))).toEqual([]);

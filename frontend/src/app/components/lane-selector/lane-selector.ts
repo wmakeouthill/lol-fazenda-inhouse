@@ -138,6 +138,17 @@ export class LaneSelectorComponent implements OnInit, OnChanges, OnDestroy {
       this.isPlayerOnDiscord;
   }
 
+  /** O que falta para entrar na fila; vazio com o botão liberado (E318). */
+  blockReason(): string {
+    if (!this.isPlayerOnDiscord) {
+      if (!this.discordConnected) return 'Discord desconectado. A entrada volta quando o Discord voltar.';
+      return this.missingLink
+        ? 'Sua conta não está vinculada ao Discord. Entre no canal de voz e clique em Vincular na sua linha.'
+        : 'Sua conta não está no canal monitorado do Discord. Entre no canal para entrar na fila.';
+    }
+    return this.selectedPrimary && this.selectedSecondary ? '' : 'Escolha a lane primária e a secundária.';
+  }
+
   checkPlayerOnDiscord(): void {
     const discordUsers = this.discordService.getDiscordUsersOnline();
     const currentName = this.currentSummonerName || this.currentSummonerService.getSummonerNameForHeader();

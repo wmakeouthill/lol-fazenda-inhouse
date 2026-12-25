@@ -1,0 +1,27 @@
+:host {
+  display: block;
+  position: relative;
+  z-index: 3;
+}
+
+.turn-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 24px;
+  background: #c8aa6e;
+  color: #0a0a0f;
+  font-size: 0.6rem;
+
+  button {
+    font-family: 'Pixel I Agudo', 'Press Start 2P', 'Courier New', monospace;
+    font-size: 0.55rem;
+    padding: 8px 12px;
+    background: #0a0a0f;
+    color: #c8aa6e;
+    border: 2px solid #0a0a0f;
+    cursor: pointer;
+  }
+}

@@ -15,10 +15,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.domain.names import normalize_identity
 from app.interfaces.api.v1.dependencies.admin import require_admin
 from app.application.services.match_history_service import MatchHistoryService
-from app.application.services.player_stats_service import PlayerStatsService
+from app.application.services.player_stats_service import PlayerStatsService, merged_champion_cards
 from app.domain.schemas.custom_rank import resolve_custom_rank_camel_case_fields
 from app.interfaces.api.v1.dependencies.services import get_match_history_service
 from app.infrastructure.database.session import get_session, AsyncSessionLocal
+from app.infrastructure.external.champion_service import get_champion_service
 from app.infrastructure.external.riot_api_service import (
     get_riot_api_service,
     waits_on_rate_limit,
@@ -67,18 +68,27 @@ async def get_participants_leaderboard(
             return game_name, tag_line
         return value, None
 
+    champions = get_champion_service()
+    await champions.load_if_numbered(*(
+        name
+        for player in players
+        for name in [
+            player.favorite_champion,
+            *(card.get("championName") for card in player.player_stats_draft or []),
+        ]
+    ))
+
     data = []
     for player in players:
         game_name, tag_line = split_riot_id(player.summoner_name)
         resource_entry = resource_stats.get(normalize_identity(player.summoner_name), {})
 
         # favoriteChampionGames: pega do player_stats_draft (top 5 customs)
-        fav_games: int | None = None
-        if player.favorite_champion and player.player_stats_draft:
-            for entry in player.player_stats_draft:
-                if entry.get("championName") == player.favorite_champion:
-                    fav_games = entry.get("gamesPlayed")
-                    break
+        cards = merged_champion_cards(player.player_stats_draft, champions)
+        favorite = champions.name_of(None, player.favorite_champion) or None
+        fav_games = next(
+            (card["gamesPlayed"] for card in cards if card["championName"] == favorite), None
+        )
 
         data.append({
             "summonerName": player.summoner_name,
@@ -102,9 +112,9 @@ async def get_participants_leaderboard(
             "avg_gold": resource_entry.get("avg_gold", 0.0),
             "avg_damage": resource_entry.get("avg_damage", 0.0),
             "avg_cs": resource_entry.get("avg_cs", 0.0),
-            "favoriteChampion": player.favorite_champion,
+            "favoriteChampion": favorite,
             "favoriteChampionGames": fav_games,
-            "playerStatsDraft": player.player_stats_draft,
+            "playerStatsDraft": cards or None,
             "profileIconUrl": player.profile_icon_url,
             **resolve_custom_rank_camel_case_fields(player.custom_mmr),
         })

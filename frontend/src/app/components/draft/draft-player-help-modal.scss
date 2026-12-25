@@ -108,30 +108,6 @@ $dark-panel: #1a1a2e;
   }
 }
 
-.turn-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 10px 24px;
-  background: $lol-gold;
-  color: $dark-bg;
-  font-size: 0.6rem;
-  position: relative;
-  z-index: 3;
-
-  button {
-    font-family: $pixel-font;
-    font-size: 0.55rem;
-    padding: 8px 12px;
-    background: $dark-bg;
-    color: $lol-gold;
-    border: 2px solid $dark-bg;
-    cursor: pointer;
-  }
-}
-
 /* Header */
 .modal-header {
   padding: 20px 24px;

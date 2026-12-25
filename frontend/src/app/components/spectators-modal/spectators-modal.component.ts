@@ -3,6 +3,7 @@ import { CommonModule } from '@angular/common';
 import { HttpClient, HttpHeaders } from '@angular/common/http';
 import { Subscription } from 'rxjs';
 import { ModalKeysDirective } from '../../utils/modal-keys';
+import { DraftTurnBarComponent } from '../draft/draft-turn-bar';
 import { ApiService } from '../../services/api';
 import { CurrentSummonerService } from '../../services/current-summoner.service';
 import { ElectronEventsService } from '../../services/electron-events.service';
@@ -30,14 +31,18 @@ interface MuteResponse {
 @Component({
   selector: 'app-spectators-modal',
   standalone: true,
-  imports: [CommonModule, ModalKeysDirective],
+  imports: [CommonModule, ModalKeysDirective, DraftTurnBarComponent],
   templateUrl: './spectators-modal.component.html',
   styleUrls: ['./spectators-modal.component.scss']
 })
 export class SpectatorsModalComponent implements OnInit, OnDestroy {
   @Input() matchId!: number;
   @Input() summonerName!: string;
+  /** No draft: mostra o aviso de vez e o botão de voltar (E317). */
+  @Input() myTurn = false;
+  @Input() timeRemaining = 0;
   @Output() closed = new EventEmitter<void>();
+  @Output() backToPick = new EventEmitter<void>();
 
   spectators: SpectatorDTO[] = [];
   loading = false;
@@ -160,6 +165,12 @@ export class SpectatorsModalComponent implements OnInit, OnDestroy {
     for (const sub of this.subscriptions) {
       sub.unsubscribe();
     }
+  }
+
+  /** Pedido de quem está olhando: limpa o erro da ação. A releitura de fundo não limpa (E322). */
+  refresh(): void {
+    this.actionError = null;
+    this.loadSpectators();
   }
 
   /**
@@ -292,6 +303,7 @@ export class SpectatorsModalComponent implements OnInit, OnDestroy {
         this.sending.delete(spectator.discordId);
         this.actionError = err.error?.detail
           || `Erro ao ${action === 'mute' ? 'mutar' : 'desmutar'} espectador`;
+        this.loadSpectators(); // o pedido pode ter ficado pela metade: o botão segue o Discord (E319)
       }
     });
   }

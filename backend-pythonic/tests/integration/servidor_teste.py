@@ -15,7 +15,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 import uvicorn
 
 from app.application.services import draft_service, match_acceptance_service
-from app.infrastructure.external import champion_service
+from app.infrastructure.external import champion_service, lcu_service
+
+# o servidor de teste não lê o LoL da máquina: nem o lockfile, nem o processo (E345)
+lcu_service.LcuService.DEFAULT_INSTALL_PATHS = []
+lcu_service.LcuService._find_credentials_from_process = lambda _: None
 
 TEMPO_ACEITE = int(os.environ["T_ACEITE"])
 TEMPO_DRAFT = int(os.environ["T_DRAFT"])

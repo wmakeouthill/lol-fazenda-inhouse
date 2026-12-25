@@ -7,11 +7,13 @@
       <button class="close-btn" (click)="closeModal()">✕</button>
     </div>
 
+    <app-turn-bar *ngIf="myTurn" [time]="timeRemaining" (back)="backToPick.emit()"></app-turn-bar>
+
     <!-- ✅ Botão de Atualização Manual -->
     <div class="manual-refresh-control">
       <button
         class="manual-refresh-btn"
-        (click)="loadSpectators()"
+        (click)="refresh()"
         [disabled]="loading"
         title="Atualizar agora"
       >
@@ -33,7 +35,7 @@
     <!-- Error State -->
     <div *ngIf="error" class="error-state">
       <p>⚠️ {{ error }}</p>
-      <button class="retry-btn" (click)="loadSpectators()">
+      <button class="btn btn-primary retry-btn" (click)="refresh()">
         Tentar novamente
       </button>
     </div>

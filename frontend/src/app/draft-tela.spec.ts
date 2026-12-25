@@ -94,6 +94,23 @@ describe('Draft na tela', () => {
     await saida;
   });
 
+  it('E317: a partida encontrada vem para a frente das janelas do app', async () => {
+    const fixture = TestBed.createComponent(App);
+    const app = fixture.componentInstance as any;
+    app.showAdjustLpModal = app.showChampionshipModal = true;
+    let resposta: boolean | undefined;
+    void app.confirmation.ask('Vincular?', 'Vincular').then((valor: boolean) => (resposta = valor));
+
+    app.handleMatchFound({ matchId: 7, teams: { blue: { players: [] }, red: { players: [] } } });
+    fixture.detectChanges();
+    await assenta();
+
+    expect(app.showAdjustLpModal).toBeFalse();
+    expect(app.showChampionshipModal).toBeFalse();
+    expect(resposta).toBeFalse();
+    fixture.destroy();
+  });
+
   it('E164: cancelar a partida em andamento usa a mesma janela', async () => {
     const nativo = spyOn(window, 'confirm').and.returnValue(true);
     const fixture = TestBed.createComponent(GameInProgressComponent);

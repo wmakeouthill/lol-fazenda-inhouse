@@ -216,6 +216,15 @@ async def add_bot_to_queue(
     }
 
 
+@router.post("/reset-bot-counter")
+async def reset_bot_counter(
+    queue_service: QueueService = Depends(get_queue_service),
+):
+    """Zera a contagem usada no nome dos bots de teste."""
+    await queue_service.reset_bot_counter()
+    return {"success": True}
+
+
 @router.post("/simulate-last-match")
 async def simulate_last_match(
     lcu_match_data: dict,

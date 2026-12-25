@@ -16,7 +16,7 @@ from urllib.parse import quote
 import grpc
 import pytest
 
-from conftest import Api, consultar, nomes, sessao_de
+from conftest import Api, consultar, entregar_fila, nomes, sessao_de
 
 CHEFE = "Chefe#BR1"
 COMUM = "Comum#BR1"
@@ -565,3 +565,61 @@ async def test_e171_nenhuma_rota_de_administrador_fica_aberta(api: Api) -> None:
             continue
         resposta = await api.http.request(metodo, "http://teste" + concreto(rota))
         assert resposta.status_code in (401, 403), f"{chave}: {resposta.status_code}"
+
+
+async def test_e334_so_quem_esta_na_lista_zera_a_contagem_dos_bots(api: Api) -> None:
+    await _lista(CHEFE)
+    await _conectar(CHEFE)
+    await _conectar(COMUM)
+
+    async def novo_bot() -> str:
+        resposta = await _como(api, CHEFE, "POST", "/admin/add-bot")
+        assert resposta.status_code == 200, resposta.text
+        return resposta.json()["botName"]
+
+    assert [await novo_bot(), await novo_bot()] == ["Bot1", "Bot2"]
+    await _como(api, CHEFE, "POST", "/admin/queue/clear")
+    comum = await _como(api, COMUM, "POST", "/admin/reset-bot-counter")
+    assert comum.status_code == 403, comum.text
+
+    resposta = await _como(api, CHEFE, "POST", "/admin/reset-bot-counter")
+
+    assert resposta.status_code == 200, resposta.text
+    assert await novo_bot() == "Bot1"
+
+
+async def test_e343_limpar_a_fila_avisa_quem_estava_nela(api: Api) -> None:
+    await _lista(CHEFE)
+    await _conectar(CHEFE)
+    dois = nomes(2)
+    await api.enfileirar(dois)
+    api.eventos.clear()
+
+    resposta = await _como(api, CHEFE, "POST", "/admin/queue/clear")
+    recebido = await entregar_fila(api, dois)
+
+    assert resposta.status_code == 200, resposta.text
+    for nome in dois:
+        assert recebido[nome], f"{nome} saiu e não recebeu nada"
+        assert {"summonerName": nome, "reason": "admin_clear"} in recebido[nome][-1]["removed"]
+        assert recebido[nome][-1]["data"] == []
+
+
+async def test_e343_sincronizar_avisa_quem_passou_do_tempo(api: Api) -> None:
+    await _lista(CHEFE)
+    await _conectar(CHEFE)
+    velho, novo = nomes(2)
+    await api.enfileirar([velho, novo])
+    await consultar(
+        "update queue_players set join_time = join_time - interval '3 hours' where summoner_name = $1",
+        velho,
+    )
+    api.eventos.clear()
+
+    resposta = await _forcar(api, CHEFE)
+    recebido = await entregar_fila(api, [velho, novo])
+
+    assert resposta.json()["removed_stale"] == 1, resposta.text
+    assert recebido[velho], "quem saiu não recebeu nada"
+    assert recebido[velho][-1]["removed"] == [{"summonerName": velho, "reason": "stale"}]
+    assert [j["summonerName"] for j in recebido[novo][-1]["data"]] == [novo]

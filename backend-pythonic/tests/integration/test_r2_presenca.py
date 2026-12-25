@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from conftest import Api, consultar, nomes
+from conftest import Api, consultar, entregar_fila, nomes, sessao_de
 from test_r2_canais import _Guilda, _id, _servico
 
 from app.application.services import queue_service as fila
@@ -212,3 +212,35 @@ async def test_e178_o_app_por_grpc_recebe_o_motivo_certo(cena, api: Api) -> None
     )
 
     assert recebido and "canal de voz da fila" in recebido[0], recebido
+
+
+async def test_e332_quem_a_varredura_tira_recebe_o_aviso_sem_expor_sessoes(cena, api: Api) -> None:
+    bia, caio = "Bia#BR1", "Caio#BR1"
+    await _presentes(cena, api, [ANA, bia, caio])
+    _saiu(cena, ANA)
+    await consultar("update discord_lol_links set active = false where discord_id = $1", cena.ids[caio])
+    await _varrer(cena, 0)
+    api.eventos.clear()
+
+    await _varrer(cena, 61)
+    recebido = await entregar_fila(api, [ANA, bia, caio])
+
+    for nome, motivo in ((ANA, "left_channel"), (caio, "unlinked")):
+        assert recebido[nome], f"{nome} saiu e não recebeu nada"
+        assert {"summonerName": nome, "reason": motivo} in recebido[nome][-1]["removed"]
+    assert [j["summonerName"] for j in recebido[bia][-1]["data"]] == [bia]
+    conteudo = str(recebido)
+    assert not any(sessao_de(nome) in conteudo for nome in (ANA, bia, caio)), conteudo
+
+
+async def test_e332_a_fila_que_ficou_vazia_tambem_avisa(cena, api: Api) -> None:
+    await _presentes(cena, api, [ANA])
+    _saiu(cena, ANA)
+    await _varrer(cena, 0)
+    api.eventos.clear()
+
+    await _varrer(cena, 61)
+    recebido = await entregar_fila(api, [ANA])
+
+    assert [a["removed"] for a in recebido[ANA]] == [[{"summonerName": ANA, "reason": "left_channel"}]]
+    assert recebido[ANA][0]["data"] == []

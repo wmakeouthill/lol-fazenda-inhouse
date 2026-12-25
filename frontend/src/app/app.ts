@@ -657,15 +657,49 @@ export class App implements OnInit, OnDestroy {
   /**
    * ✅ NOVO: Atualizar timer do draft
    */
-  /** O servidor tira da fila quem passa 60 s fora do canal ou sem vínculo, e diz quem (D3, D6). */
+  /**
+   * 'na': o servidor confirmou a vaga; 'avisado': a perda dela já foi dita; null: não há vaga a perder
+   * (saiu porque quis, virou partida, a conta foi recusada ou o app acabou de abrir).
+   */
+  private queueSeat: 'na' | 'avisado' | null = null;
+
+  /** O servidor tira da fila e diz quem e por quê (D3, D6, E332, E343). */
   private noticeQueueRemoval(removed: unknown): void {
     if (!Array.isArray(removed)) return;
     const me = fullName(this.currentPlayer);
     const gone = removed.find(player => sameName(player?.summonerName, me));
     if (!gone) return;
-    this.addNotification('warning', 'Você saiu da fila', gone.reason === 'unlinked'
-      ? 'Sua conta ficou 60 segundos sem vínculo com o Discord.'
-      : 'Você ficou 60 segundos fora do canal de voz do Discord.');
+    const reasons: Record<string, string> = {
+      unlinked: 'Sua conta ficou 60 segundos sem vínculo com o Discord.',
+      admin_clear: 'Um administrador limpou a fila.',
+      stale: 'Você passou mais de 2 horas na fila.',
+    };
+    this.loseQueueSeat('Você saiu da fila',
+      reasons[gone.reason] ?? 'Você ficou 60 segundos fora do canal de voz do Discord.');
+  }
+
+  /** Voltou de uma queda já fora da fila, sem o aviso do servidor ter chegado (E341). */
+  private async noticeSeatLostOffline(): Promise<void> {
+    const couldLose = () => this.queueSeat === 'na' && !this.leavingQueue && !this.switchingAccount;
+    if (!couldLose()) return;
+    try {
+      // a vaga pode ter virado partida antes de o aviso dela chegar
+      if (await firstValueFrom(this.apiService.getMyActiveMatch(fullName(this.currentPlayer)))) return;
+    } catch {
+      return; // erro de rede não é resposta
+    }
+    if (!couldLose()) return;
+    this.loseQueueSeat('Você não está mais na fila',
+      'O mais provável: 60 segundos fora do canal de voz do Discord, ou conta sem vínculo.');
+  }
+
+  /** A tela sai da fila na hora, sem esperar a consulta, e avisa uma vez só. */
+  private loseQueueSeat(title: string, message: string): void {
+    this.queueRequest++; // uma resposta já pedida não devolve a vaga
+    this.queueMembershipKnown.set(true);
+    this._isInQueueSignal.set(false);
+    if (this.queueSeat !== 'avisado') this.addNotification('warning', title, message);
+    this.queueSeat = 'avisado';
   }
 
   private includesMe(names: unknown): boolean {
@@ -680,6 +714,11 @@ export class App implements OnInit, OnDestroy {
   // qualquer mudança na partida passa por aqui: as perguntas sobre a anterior fecham (E262)
   ngDoCheck(): void {
     this.confirmation.recheck();
+    // as janelas dos ajustes não cobrem partida encontrada, draft nem partida (E317)
+    if (this._showMatchFoundSignal() || this.inDraftPhase || this.inGamePhase) {
+      this.showAdjustLpModal = this.showChampionshipModal = false;
+      this.queueSeat = null; // a vaga virou partida: não se perdeu (E341)
+    }
   }
 
   private showAccount(account: any): void {
@@ -700,7 +739,10 @@ export class App implements OnInit, OnDestroy {
       return;
     }
     if (current && situation === 'aceita') this.endAccountSwitch();
-    if (account.recusada) this.warnAccountInUse();
+    if (account.recusada) {
+      this.queueSeat = null; // este PC deixou de ser o dono da conta: não há vaga dele a perder
+      this.warnAccountInUse();
+    }
     // identificado ou recusado: a fila já pode responder "sou eu" (botão e rotas)
     if (this.currentPlayer) this.refreshQueueStatus();
   }
@@ -2249,6 +2291,7 @@ export class App implements OnInit, OnDestroy {
     this.matchResponse = this.includesMe(accepted) ? 'accepted' : 'idle';
     this.matchFoundData = enrichedData;
     this._showMatchFoundSignal.set(true);
+    this.confirmation.dismissAll(); // a partida tem prazo: vem para a frente (E317)
 
     // ✅ CRÍTICO: Forçar detecção de mudanças IMEDIATAMENTE
     this.cdr.markForCheck();
@@ -2527,6 +2570,7 @@ export class App implements OnInit, OnDestroy {
       // ✅ REFATORADO: Usar signal para mudança instantânea na UI
       this.queueRequest++;
       this._isInQueueSignal.set(true);
+      this.queueSeat = 'na';
       this.markBackendAction(); // Marcar que acabamos de fazer uma ação no backend
 
       // ✅ NOVO: Adicionar jogador à tabela local imediatamente (otimista)
@@ -2567,6 +2611,7 @@ export class App implements OnInit, OnDestroy {
       // ✅ REFATORADO: Usar signal para mudança instantânea na UI
       this.queueRequest++;
       this._isInQueueSignal.set(true);
+      this.queueSeat = 'na';
       this.markBackendAction(); // Marcar que acabamos de fazer uma ação no backend
 
       // ✅ NOVO: Adicionar jogador à tabela local imediatamente (otimista)
@@ -2636,6 +2681,7 @@ export class App implements OnInit, OnDestroy {
       // ✅ REFATORADO: Usar signal para mudança instantânea na UI
       this.queueRequest++;
       this._isInQueueSignal.set(false);
+      this.queueSeat = null;
 
       this.addNotification('success', 'Saiu da Fila', 'Você saiu da fila com sucesso');
 
@@ -2954,8 +3000,9 @@ export class App implements OnInit, OnDestroy {
       }
 
       // ✅ CORREÇÃO: Extrair wins/losses e dados ranqueados do playerData (root) e lcuData (fallback)
-      const wins = playerData.wins || lcuData.wins || 0;
-      const losses = playerData.losses || lcuData.losses || 0;
+      // no cadastro, `wins`/`losses` são da ranqueada do LoL; o cartão mostra os da casa, `custom_*` (E316)
+      const wins = playerData.custom_wins ?? playerData.customWins ?? 0;
+      const losses = playerData.custom_losses ?? playerData.customLosses ?? 0;
       const rankData = playerData.rank || lcuData.rank || null;
 
       // ✅ NOVO: Estruturar rankedData para o frontend
@@ -2976,8 +3023,8 @@ export class App implements OnInit, OnDestroy {
             tier: rankData.tier || 'UNRANKED',
             rank: rankData.rank || '',
             leaguePoints: rankData.lp || 0,
-            wins: rankData.wins || wins || 0,
-            losses: rankData.losses || losses || 0
+            wins: rankData.wins || playerData.wins || lcuData.wins || 0,
+            losses: rankData.losses || playerData.losses || lcuData.losses || 0
           }
         };
       }
@@ -3000,7 +3047,7 @@ export class App implements OnInit, OnDestroy {
         summonerLevel: lcuData.summonerLevel || 30,
         region: 'br1',
         currentMMR: calculatedMMR,
-        customLp: calculatedMMR,
+        customLp: playerData.custom_lp ?? playerData.customLp ?? 0,
         // ✅ ADICIONADO: Incluir dados do ranked
         wins: wins,
         losses: losses,
@@ -3081,14 +3128,12 @@ export class App implements OnInit, OnDestroy {
           const mmr = p.custom_mmr ?? p.customMmr;
           updatedPlayer.customPeakMmr = p.custom_peak_mmr ?? p.customPeakMmr ?? updatedPlayer.customPeakMmr;
           updatedPlayer.eloSalvo = p.current_mmr ?? updatedPlayer.eloSalvo;
-          if (mmr) {
-            updatedPlayer.customLp = mmr;
-            updatedPlayer.currentMMR = mmr;
-          }
+          if (mmr) updatedPlayer.currentMMR = mmr;
 
-          // Atualizar wins/losses sempre
-          if (p.wins !== undefined) updatedPlayer.wins = p.wins;
-          if (p.losses !== undefined) updatedPlayer.losses = p.losses;
+          // LP, vitórias e derrotas da casa (E316)
+          updatedPlayer.customLp = p.custom_lp ?? p.customLp ?? updatedPlayer.customLp;
+          updatedPlayer.wins = p.custom_wins ?? p.customWins ?? updatedPlayer.wins;
+          updatedPlayer.losses = p.custom_losses ?? p.customLosses ?? updatedPlayer.losses;
 
           // ✅ CORREÇÃO: Atribuir nova referência
           this.currentPlayer = updatedPlayer;
@@ -3260,6 +3305,7 @@ export class App implements OnInit, OnDestroy {
           this.queueMembershipKnown.set(true);
           const previousState = this._isInQueueSignal();
           this._isInQueueSignal.set(statusWithPlayerInfo.isCurrentPlayerInQueue);
+          if (statusWithPlayerInfo.isCurrentPlayerInQueue) this.queueSeat = 'na';
 
           console.log(`✅ [App] Estado da fila atualizado pelo backend: ${previousState} → ${this._isInQueueSignal()}`);
 
@@ -3379,178 +3425,6 @@ export class App implements OnInit, OnDestroy {
     this.lcuCheckInterval = setInterval(checkOnce, intervalTime);
     console.log(`🔄 [App] LCU status check iniciado com intervalo de ${intervalTime}ms`);
     */
-  }
-
-  // ✅ NOVO: Método para simular partida personalizada
-  async simulateCustomMatch(): Promise<void> {
-    console.log('🎮 [App] Iniciando simulação de partida personalizada...');
-
-    if (!this.currentPlayer) {
-      this.addNotification('error', 'Erro', 'Jogador não identificado');
-      return;
-    }
-
-    // Criar dados de partida simulada
-    const simulatedMatch = this.createSimulatedMatchData(this.currentPlayer);
-
-    try {
-      // Enviar dados da partida simulada para o backend
-      await firstValueFrom(this.apiService.simulateMatch(simulatedMatch));
-      console.log('✅ [App] Partida simulada com sucesso');
-
-      this.addNotification('success', 'Simulação Completa', 'A partida personalizada foi simulada com sucesso');
-    } catch (error) {
-      console.error('❌ [App] Erro ao simular partida:', error);
-      this.addNotification('error', 'Erro na Simulação', 'Não foi possível simular a partida');
-    }
-  }
-
-  // ✅ NOVO: Criar dados simulados para uma partida personalizada
-  private createSimulatedMatchData(player: Player): any {
-    const currentTime = new Date();
-    const matchId = `custom_${currentTime.getTime()}`;
-
-    // Simular dados básicos
-    const simulatedData: any = {
-      matchId: matchId,
-      gameId: matchId,
-      region: player.region,
-      queueId: 440, // RANKED_FLEX_SR
-      playerCount: 10,
-      duration: 1800,
-      startTime: currentTime.toISOString(),
-      endTime: new Date(currentTime.getTime() + 1800 * 1000).toISOString(),
-      team1: [] as any[],
-      team2: [] as any[],
-      pickBanData: this.createSimulatedPickBanData(player)
-    };
-
-    // Adicionar jogadores simulados (5v5)
-    for (let i = 0; i < 5; i++) {
-      simulatedData.team1.push(this.createSimulatedPlayerData(`blue_player${i + 1}`, 'blue', player.region));
-      simulatedData.team2.push(this.createSimulatedPlayerData(`red_player${i + 1}`, 'red', player.region));
-    }
-
-    return simulatedData;
-  }
-
-  // ✅ NOVO: Criar dados simulados de pick/ban para a partida
-  private createSimulatedPickBanData(player: Player): any {
-    return {
-      phases: [
-        {
-          id: 1,
-          type: 'ban',
-          team: 'blue',
-          champion: { id: 1, name: 'Champion1' },
-          player: player.summonerName,
-          timestamp: Date.now()
-        },
-        {
-          id: 2,
-          type: 'pick',
-          team: 'blue',
-          champion: { id: 2, name: 'Champion2' },
-          player: player.summonerName,
-          timestamp: Date.now() + 5000
-        },
-        {
-          id: 3,
-          type: 'ban',
-          team: 'red',
-          champion: { id: 3, name: 'Champion3' },
-          player: `red_player1`,
-          timestamp: Date.now() + 10000
-        },
-        {
-          id: 4,
-          type: 'pick',
-          team: 'red',
-          champion: { id: 4, name: 'Champion4' },
-          player: `red_player1`,
-          timestamp: Date.now() + 15000
-        }
-      ]
-    };
-  }
-
-  // ✅ NOVO: Criar dados simulados para um jogador
-  private createSimulatedPlayerData(name: string, team: 'blue' | 'red', region: string): any {
-    return {
-      summonerName: name,
-      displayName: name,
-      puuid: `${name}-puuid`,
-      profileIconId: 29,
-      summonerLevel: 30,
-      region: region,
-      currentMMR: 1200,
-      customLp: 1200,
-      team: team
-    };
-  }
-
-  // ✅ NOVO: Método para simular partida personalizada com base em dados do LCU
-  async simulateLCUBasedMatch(): Promise<void> {
-    console.log('🎮 [App] Iniciando simulação de partida baseada no LCU...');
-
-    if (!this.currentPlayer) {
-      this.addNotification('error', 'Erro', 'Jogador não identificado');
-      return;
-    }
-
-    try {
-      // Buscar dados da última partida do LCU
-      const matchHistory = await firstValueFrom(this.apiService.getLCUMatchHistoryAll(0, 1, false));
-      const lastMatch = matchHistory?.matches?.[0];
-
-      if (!lastMatch) {
-        this.addNotification('error', 'Erro na Simulação', 'Nenhuma partida encontrada no histórico do LoL');
-        return;
-      }
-
-      console.log('✅ [App] Última partida do LCU encontrada:', lastMatch);
-
-      // Criar dados de partida simulada com base no último jogo
-      const simulatedMatch = this.createSimulatedMatchDataFromLCU(lastMatch, this.currentPlayer);
-
-      // Enviar dados da partida simulada para o backend
-      await firstValueFrom(this.apiService.simulateMatch(simulatedMatch));
-      console.log('✅ [App] Partida simulada com sucesso');
-
-      this.addNotification('success', 'Simulação Completa', 'A partida personalizada foi simulada com sucesso');
-    } catch (error) {
-      console.error('❌ [App] Erro ao simular partida:', error);
-      this.addNotification('error', 'Erro na Simulação', 'Não foi possível simular a partida');
-    }
-  }
-
-  // ✅ NOVO: Criar dados simulados para uma partida com base nos dados do LCU
-  private createSimulatedMatchDataFromLCU(matchData: any, player: Player): any {
-    const currentTime = new Date();
-    const matchId = `custom_${currentTime.getTime()}`;
-
-    // Simular dados básicos
-    const simulatedData: any = {
-      matchId: matchId,
-      gameId: matchId,
-      region: player.region,
-      queueId: matchData.queueId,
-      playerCount: 10,
-      duration: matchData.duration || 1800,
-      startTime: currentTime.toISOString(),
-      endTime: new Date(currentTime.getTime() + (matchData.duration || 1800) * 1000).toISOString(),
-      team1: [] as any[],
-      team2: [] as any[],
-      pickBanData: matchData.pickBanData || this.createSimulatedPickBanData(player)
-    };
-
-    // Adicionar jogadores simulados (5v5)
-    for (let i = 0; i < 5; i++) {
-      simulatedData.team1.push(this.createSimulatedPlayerData(`blue_player${i + 1}`, 'blue', player.region));
-      simulatedData.team2.push(this.createSimulatedPlayerData(`red_player${i + 1}`, 'red', player.region));
-    }
-
-    return simulatedData;
   }
 
   // Métodos para Special User Tools
@@ -3722,21 +3596,6 @@ export class App implements OnInit, OnDestroy {
     });
 
     this.cdr.detectChanges();
-  }
-
-  cleanupTestMatches(): void {
-    console.log('🧹 [App] Limpando partidas de teste');
-
-    this.apiService.cleanupTestMatches().subscribe({
-      next: (response) => {
-        console.log('✅ [App] Partidas de teste limpas:', response);
-        this.addNotification('success', 'Limpeza Completa', `${response.deletedCount || 0} partidas de teste removidas`);
-      },
-      error: (error) => {
-        console.error('❌ [App] Erro ao limpar partidas de teste:', error);
-        this.addNotification('error', 'Erro Limpeza', 'Não foi possível limpar as partidas de teste');
-      }
-    });
   }
 
   updateRiotApiKey(): void {
@@ -3917,6 +3776,9 @@ export class App implements OnInit, OnDestroy {
       const currentStatus = response.status;
 
       console.log(`🔄 [App] Polling status: ${currentStatus} (anterior: ${this.lastPollingStatus})`);
+
+      if (currentStatus === 'in_queue') this.queueSeat = 'na';
+      else if (currentStatus === 'none' && !response.error) await this.noticeSeatLostOffline();
 
       // ✅ VERIFICAR: Se o status mudou desde a última verificação
       // 'none' vale sempre que a tela ainda se acha na fila

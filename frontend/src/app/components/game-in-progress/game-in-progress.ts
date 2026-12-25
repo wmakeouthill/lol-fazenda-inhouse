@@ -84,6 +84,8 @@ export class GameInProgressComponent implements OnInit, OnDestroy, OnChanges {
   gameStatus = signal<'waiting' | 'in-progress' | 'ended'>('waiting');
   gameStartTime = signal<Date | null>(null);
   gameDuration = signal<number>(0);
+  /** Os nomes dos campeões ainda não chegaram: a tela diz que está carregando (E324). */
+  championsPending = signal(false);
 
   // LCU detection - DISABLED (detecção automática removida)
   lcuGameDetected = signal<boolean>(false);
@@ -290,6 +292,7 @@ export class GameInProgressComponent implements OnInit, OnDestroy, OnChanges {
    * ✅ NOVO: Carrega campeões do Data Dragon e depois hidrata os jogadores
    */
   private loadChampionsAndHydrate(): void {
+    this.championsPending.set(true);
     // Tentar carregar qualquer campeão para forçar o carregamento do cache
     this.championService.getChampionById(1).subscribe({
       next: () => {
@@ -297,12 +300,14 @@ export class GameInProgressComponent implements OnInit, OnDestroy, OnChanges {
         // Aguardar um pouco para garantir que o cache foi populado
         setTimeout(() => {
           this.hydratePlayersFromPickBanData();
+          this.championsPending.set(false);
         }, 100);
       },
       error: (err: any) => {
         logGameInProgress('⚠️ Erro ao carregar cache de campeões:', err);
         // Tentar hidratar mesmo assim
         this.hydratePlayersFromPickBanData();
+        this.championsPending.set(false);
       }
     });
   }
@@ -491,8 +496,11 @@ export class GameInProgressComponent implements OnInit, OnDestroy, OnChanges {
   }
 
   private setupInitialState(): void {
-    // ✅ SIGNALS: Usar .set() para atualizar signals
-    this.gameStartTime.set(new Date());
+    // o relógio continua do que o servidor contou; reabrir o app não zera a duração (E326)
+    const partida: any = this.gameData();
+    const decorrido = partida?.elapsedSeconds ?? partida?.pickBanData?.elapsedSeconds ?? 0;
+    this.gameStartTime.set(new Date(Date.now() - decorrido * 1000));
+    this.gameDuration.set(decorrido);
     this.gameStatus.set('waiting');
 
     // ✅ SIGNALS: Extrair valor do input signal para log
@@ -1036,6 +1044,8 @@ export class GameInProgressComponent implements OnInit, OnDestroy, OnChanges {
 
       // ✅ Abrir modal de confirmação
       this.customMatchesForConfirmation.set(validMatches);
+      this.showSpectatorsModal.set(false); // a escolha do vencedor vem para a frente (E317)
+      this.confirmation.dismissAll();
       this.showWinnerConfirmationModal.set(true);
       this.isAutoDetecting.set(false);
       this.cdr.markForCheck();

@@ -4,6 +4,7 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { DraftPickBanComponent } from './draft-pick-ban';
 import { DraftPlayerHelpModalComponent } from './draft-player-help-modal';
 import { ChampionService } from '../../services/champion.service';
+import { ConfirmService } from '../confirm-dialog/confirm-dialog';
 import { ElectronEventsService } from '../../services/electron-events.service';
 
 const NAMES = Array.from({ length: 10 }, (_, i) => `Jogador ${i}#BR1`);
@@ -299,6 +300,67 @@ describe('Draft: estatísticas abertas quando chega a hora de agir (E236)', () =
 
     expect(root().querySelector('.turn-bar')).toBeNull();
   });
+
+  const spectators = () => root().querySelector('app-spectators-modal');
+  const openSpectators = () => { component.openSpectatorsModal(); settle(); };
+
+  it('E317: chegou a minha vez: a de espectadores fecha, uma vez só por turno', async () => {
+    await create(5);
+    openSpectators();
+    expect(spectators()).not.toBeNull();
+
+    updated(1);
+    expect(spectators()).toBeNull();
+    expect(component.showChampionModal()).toBeTrue();
+
+    openSpectators();
+    updated(1);
+    expect(spectators()).withContext('o mesmo turno não a fecha').not.toBeNull();
+  });
+
+  it('E317: a confirmação final fecha a de espectadores, uma vez só', async () => {
+    await create(5);
+    updated(19);
+    openSpectators();
+
+    updated(20);
+    expect(spectators()).toBeNull();
+    expect(component.showConfirmationModal()).toBeTrue();
+
+    openSpectators();
+    updated(20);
+    expect(spectators()).not.toBeNull();
+  });
+
+  it('E317: aberta durante a minha vez, a de espectadores mostra o aviso e o botão de voltar', async () => {
+    await create(0);
+    component.showChampionModal.set(false);
+    openSpectators();
+
+    const bar = spectators()!.querySelector('.turn-bar')!;
+    expect(bar?.textContent).toContain('Sua vez');
+    expect(bar.textContent).toContain(`${component.timeRemaining()}s`);
+
+    bar.querySelector('button')!.click();
+    settle();
+    expect(spectators()).toBeNull();
+    expect(component.showChampionModal()).toBeTrue();
+  });
+
+  for (const [quando, antes, depois] of [['na minha vez', 0, 1], ['na confirmação final', 19, 20]] as const) {
+    it(`E317: pergunta do app aberta por cima fecha como "não" ${quando}`, async () => {
+      await create(5);
+      updated(antes);
+      let resposta: boolean | undefined;
+      void TestBed.inject(ConfirmService).ask('Sair?', 'Sair').then((valor) => (resposta = valor));
+
+      updated(depois);
+      await micro();
+
+      expect(resposta).toBeFalse();
+      document.querySelector('app-confirm-dialog')?.parentElement?.remove();
+    });
+  }
 
   it('a confirmação final também não fica escondida atrás', async () => {
     await create(5);

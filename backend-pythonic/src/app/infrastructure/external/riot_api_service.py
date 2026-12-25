@@ -252,17 +252,13 @@ class RiotApiService:
         
         cached = await memory_store.get(cache_key)
         if cached:
-            return Account(**cached)
+            return self._parse_account(cached)
         
         url = f"/riot/account/v1/accounts/by-riot-id/{game_name}/{tag_line}"
         
         try:
             data = await self._request(url, regional=True, account=True)
-            account = Account(
-                puuid=data["puuid"],
-                game_name=data["gameName"],
-                tag_line=data["tagLine"],
-            )
+            account = self._parse_account(data)
             
             await memory_store.set(cache_key, data, ttl=self.CACHE_TTL_SUMMONER)
             
@@ -528,6 +524,10 @@ class RiotApiService:
             summoner_level=data["summonerLevel"],
         )
     
+    def _parse_account(self, data: dict) -> Account:
+        """Converte dados da API para Account; o cache guarda a resposta crua (E321)."""
+        return Account(puuid=data["puuid"], game_name=data["gameName"], tag_line=data["tagLine"])
+
     def _parse_ranked(self, data: dict) -> RankedInfo:
         """Converte dados da API para RankedInfo."""
         return RankedInfo(

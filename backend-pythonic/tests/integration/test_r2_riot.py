@@ -143,6 +143,16 @@ async def test_e215_formato_atual_por_puuid(api: Api, falsa: RiotFalsa) -> None:
     assert falsa.pedidos[-1].url.path == "/lol/league/v4/entries/by-puuid/abc"
 
 
+async def test_e321_a_segunda_busca_da_conta_le_o_cache(api: Api, falsa: RiotFalsa) -> None:
+    servico = riot.get_riot_api_service()
+
+    primeira = await servico.get_account_by_riot_id("Ana", "BR1")
+    segunda = await servico.get_account_by_riot_id("Ana", "BR1")
+
+    assert segunda == primeira and segunda.puuid == CONTA["puuid"]
+    assert len(falsa.pedidos) == 1
+
+
 async def test_e216_as_rotas_da_riot_ficam_sob_api_riot(api: Api, falsa: RiotFalsa) -> None:
     resposta = await _riot(api, "/riot/account/Ana/BR1")
 

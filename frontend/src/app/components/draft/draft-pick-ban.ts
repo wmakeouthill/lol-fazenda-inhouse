@@ -15,6 +15,7 @@ import { DraftPlayerHelpModalComponent } from './draft-player-help-modal';
 import { SpectatorsModalComponent } from '../spectators-modal/spectators-modal.component';
 import { firstValueFrom, Subscription } from 'rxjs';
 import { ApiService } from '../../services/api';
+import { ConfirmService } from '../confirm-dialog/confirm-dialog';
 import { ElectronEventsService } from '../../services/electron-events.service';
 import { AudioService } from '../../services/audio.service';
 
@@ -157,6 +158,7 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
   private readonly apiService = inject(ApiService);
   private readonly electronEvents = inject(ElectronEventsService);
   private readonly audioService = inject(AudioService);
+  private readonly confirmation = inject(ConfirmService);
   private readonly baseUrl: string = this.apiService.getBaseUrl();
 
   // ✅ SIGNALS: Constructor removido - inicialização inline
@@ -653,7 +655,7 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
         this.showChampionModal.set(false);
         // só na passagem: quem fechou para olhar o draft não a recebe de volta a cada estado novo
         if (!this.wasCompleted) {
-          this.showPlayerHelpModal.set(false); // E236: a confirmação não fica atrás das estatísticas
+          this.clearTheWay(); // a confirmação não fica atrás de janela nenhuma (E236, E317)
           this.showConfirmationModal.set(true);
         }
         this.wasCompleted = true;
@@ -708,7 +710,7 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
       // ✅ MELHORADO: Verificar se é a vez do jogador atual
       const myTurn = this.checkIfMyTurn();
       // E236: chegou a minha vez, a escolha vem para a frente; o mesmo turno não fecha de novo
-      if (myTurn && !this.isMyTurn()) this.showPlayerHelpModal.set(false);
+      if (myTurn && !this.isMyTurn()) this.clearTheWay();
       this.isMyTurn.set(myTurn);
 
       saveLogToRoot(`🔄 [updateDraftState] isMyTurn=${myTurn}`);
@@ -2165,6 +2167,13 @@ export class DraftPickBanComponent implements OnInit, OnDestroy, OnChanges {
     saveLogToRoot(`📊 [closePlayerHelpModal] Modal fechado`);
     // ✅ CRÍTICO: Forçar detecção de mudanças para OnPush
     this.cdr.markForCheck();
+  }
+
+  /** O que tem prazo ou pede resposta vem para a frente (E317). */
+  private clearTheWay(): void {
+    this.showPlayerHelpModal.set(false);
+    this.showSpectatorsModal.set(false);
+    this.confirmation.dismissAll();
   }
 
   /**
