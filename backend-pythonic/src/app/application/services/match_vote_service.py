@@ -17,7 +17,7 @@ from app.application.services.session_ownership_service import find_player_custo
 from app.domain.entities.match import Match
 from app.domain.entities.match_vote import MatchVote
 from app.domain.exceptions import ValidationError
-from app.domain.names import normalize_identity
+from app.domain.names import game_names, normalize_identity
 
 # E351/E391: 6 de 10; com menos pessoas de verdade, todas elas
 VOTES_TO_CLOSE = 6
@@ -190,7 +190,7 @@ def read_game(match: Match, lcu_game_id: int, game: dict[str, Any]) -> GameRepor
             for entry in game["participants"]
         ]
         teams = [{**team, "teamId": int(team["teamId"])} for team in game["teams"]]
-        names = _names(game)
+        names = game_names(game)
         winning_side = next(
             (team["teamId"] for team in teams if team.get("win") in ("Win", True)), None
         )
@@ -238,21 +238,15 @@ def read_game(match: Match, lcu_game_id: int, game: dict[str, Any]) -> GameRepor
     )
 
 
-def _names(game: dict[str, Any]) -> dict[Any, str]:
-    """participantId -> nome normalizado `nome#tag`."""
-    names: dict[Any, str] = {}
-    for identity in game.get("participantIdentities") or []:
-        player = identity.get("player") or {}
-        game_name, tag = player.get("gameName"), player.get("tagLine")
-        name = f"{game_name}#{tag}" if game_name and tag else player.get("summonerName")
-        if name:
-            names[identity.get("participantId")] = normalize_identity(name)
-    return names
-
-
-def decide(match: Match, votes: Sequence[MatchVote]) -> Optional[tuple[int, int, dict[str, Any]]]:
+def decide(
+    match: Match, votes: Sequence[MatchVote], *, winner_known: bool = False
+) -> Optional[tuple[int, Optional[int], dict[str, Any]]]:
     """
     (jogo, time vencedor, dados do jogo) quando os relatos bastam para encerrar.
+
+    `winner_known`: a casa já decidiu o vencedor e só se escolhem os dados; entra também o relato
+    que não encerra sozinho (alguém de fora, times misturados), menos o de jogo refeito. O
+    vencedor devolvido pode então ser None.
 
     Precisam ser iguais o número do jogo, o vencedor, a duração e nome, time e campeão de cada
     um. Voto só com o número conta o jogo, mas não diz quem venceu; o do administrador apoia o
@@ -269,7 +263,7 @@ def decide(match: Match, votes: Sequence[MatchVote]) -> Optional[tuple[int, int,
             if vote.lcu_game_id != game_id:
                 continue
             report = vote.result or {}
-            if report.get("closes"):
+            if report.get("closes") or (winner_known and report.get("remake") is False):
                 key = _fingerprint(vote.winner_team, report["game"])
                 groups.setdefault(key, []).append(vote)
             elif not report.get("game") and _capped(vote) > 1:
@@ -290,7 +284,7 @@ def _weight(votes: Sequence[MatchVote]) -> int:
 
 
 def _fingerprint(winner_team: Optional[int], game: dict[str, Any]) -> str:
-    names = _names(game)
+    names = game_names(game)
     lineup = sorted(
         (names.get(entry.get("participantId"), ""), entry["teamId"], entry["championId"])
         for entry in game["participants"]
@@ -317,7 +311,7 @@ def waiting_reason(match: Match, votes: Sequence[MatchVote], game_id: int) -> st
     if not closing:
         return (
             "Este jogo não encerra sozinho (refeito, alguém de fora ou times misturados): "
-            "vote pelo histórico"
+            "votem no vencedor em Encerrar por voto"
         )
     if len({_fingerprint(v.winner_team, v.result["game"]) for v in closing}) > 1:
         return "Os relatos do jogo não batem entre si: a partida não encerra sozinha"

@@ -148,7 +148,14 @@ class MatchVoteFlowService:
             raise PlayerNotInMatchError(summoner_name, match_id)
 
         finished = match.match_status == MatchStatus.COMPLETED
-        if finished and match.riot_game_id != str(lcu_game_id):
+        # encerrada à mão, sem os dados do LoL: o relato que chega depois ainda preenche
+        late = (
+            finished
+            and game is not None
+            and not match.lcu_match_data
+            and match.riot_game_id in (None, str(lcu_game_id))
+        )
+        if finished and not late and match.riot_game_id != str(lcu_game_id):
             raise ValidationError(f"Partida {match_id} já foi encerrada")
         if not finished and match.match_status != MatchStatus.IN_PROGRESS:
             raise ValidationError(f"Partida {match_id} não está em andamento")
@@ -156,22 +163,31 @@ class MatchVoteFlowService:
         # partida simulada ou monitorada: o servidor já tem o jogo, que pode ser anterior a ela
         server_data = bool(match.lcu_match_data) and not finished
         report = None
-        if game is not None and not finished:
+        if game is not None and (late or not finished):
             if not (server_data and match.riot_game_id == str(lcu_game_id)):
                 report = read_game(match, lcu_game_id, game)
+        # o jogo seguinte dos mesmos dez não é desta partida
+        if late and not (
+            match.completed_at
+            and int(report.game["gameCreation"]) < match.completed_at.timestamp() * 1000
+        ):
+            raise ValidationError("Esse jogo começou depois desta partida ser encerrada")
         # relato automático vale sempre 1, também para administrador
         vote_weight = (
             1 if automatic else await self._special_user_service.get_vote_weight(voter_name)
         )
         # com o jogo já no servidor, nada de encerrar sem alguém escolher
-        if not finished and not (server_data and automatic):
+        if late or (not finished and not (server_data and automatic)):
             await self._store_vote(match, voter_name, lcu_game_id, vote_weight, report, automatic)
         votes = await self._vote_repository.get_by_match_id(match_id)
         vote_result = tally(match, votes, voter_name, lcu_game_id, vote_weight)
 
         board = decision_board(match, votes)
-        link_result = MatchLinkResult(linked=finished, lcu_game_id=lcu_game_id)
-        should_link = finished
+        linked = finished and not late
+        if late:
+            linked = await self._fill_finished(match, votes, reported_by=voter_name)
+        link_result = MatchLinkResult(linked=linked, lcu_game_id=lcu_game_id)
+        should_link = linked
         if not finished:
             link_result = self._link_match(match, votes, vote_result)
             should_link = link_result.linked and link_result.actual_winner is not None
@@ -179,32 +195,32 @@ class MatchVoteFlowService:
                 should_link = await self._complete(match, link_result, linked_by=voter_name)
 
         await self._match_repository.commit()  # aviso só sai do que já está gravado
-
-        event_payload = self._build_vote_event_payload(
-            match=match,
-            voter_name=voter_name,
-            requested_game_id=lcu_game_id,
-            vote_weight=vote_weight,
-            vote_result=vote_result,
-            link_result=link_result,
-            should_link=should_link,
-        )
-        event_payload["decisionVotes"] = board
-        # juntos: entram na vez da partida antes do voto seguinte, sem esperar a ponte do outro (E513)
-        await asyncio.gather(
-            event_bus.publish("match_vote_update", event_payload),
-            event_bus.publish("match_vote_progress", event_payload),
-        )
-
-        if link_result.linked and link_result.winner:
-            await event_bus.publish(
-                "match_linked",
-                self._build_match_linked_payload(
-                    match=match,
-                    voter_name=voter_name,
-                    link_result=link_result,
-                ),
+        if not finished:  # partida já encerrada: o fim já foi avisado
+            event_payload = self._build_vote_event_payload(
+                match=match,
+                voter_name=voter_name,
+                requested_game_id=lcu_game_id,
+                vote_weight=vote_weight,
+                vote_result=vote_result,
+                link_result=link_result,
+                should_link=should_link,
             )
+            event_payload["decisionVotes"] = board
+            # juntos: entram na vez da partida antes do voto seguinte, sem esperar a ponte do outro (E513)
+            await asyncio.gather(
+                event_bus.publish("match_vote_update", event_payload),
+                event_bus.publish("match_vote_progress", event_payload),
+            )
+
+            if link_result.linked and link_result.winner:
+                await event_bus.publish(
+                    "match_linked",
+                    self._build_match_linked_payload(
+                        match=match,
+                        voter_name=voter_name,
+                        link_result=link_result,
+                    ),
+                )
 
         return MatchVoteFlowResult(
             match=match,
@@ -218,6 +234,33 @@ class MatchVoteFlowService:
             link_game_id=link_result.lcu_game_id if link_result.reason else None,
             decision_votes=board,
         )
+
+    async def _fill_finished(
+        self, match: Match, votes: Sequence[MatchVote], *, reported_by: str
+    ) -> bool:
+        """Partida já encerrada: quando os relatos bastam, entram só as estatísticas."""
+        game_id, lcu_match_data = self._approved_report(match, votes)
+        if lcu_match_data is None:
+            return False
+        await self._completion_service.complete_match(
+            match.id or 0,
+            match.winner_team,
+            reported_by=reported_by,
+            source="late_report",
+            lcu_match_data=lcu_match_data,
+            lcu_game_id=game_id,
+        )
+        return True
+
+    @staticmethod
+    def _approved_report(
+        match: Match, votes: Sequence[MatchVote]
+    ) -> tuple[Optional[int], Optional[dict[str, Any]]]:
+        """(jogo, dados) de partida cujo vencedor a casa já decidiu; senão (None, None)."""
+        decision = decide(match, votes, winner_known=True)
+        if decision is None or match.riot_game_id not in (None, str(decision[0])):
+            return None, None
+        return decision[0], decision[2]
 
     async def submit_choice(
         self,
@@ -274,8 +317,15 @@ class MatchVoteFlowService:
             winner = 1 if choice == "blue" else 2
             match.actual_winner = winner  # o votado vale, mesmo com outro já guardado
             await self._match_repository.update(match)
+            # relato que os apps já mandaram e basta: as estatísticas entram junto
+            game_id, lcu_match_data = self._approved_report(match, votes)
             result = await self._completion_service.complete_match(
-                match_id, winner, reported_by=name, source="manual_vote"
+                match_id,
+                winner,
+                reported_by=name,
+                source="manual_vote",
+                lcu_match_data=lcu_match_data,
+                lcu_game_id=game_id,
             )
             match = result.match
 
@@ -374,6 +424,7 @@ class MatchVoteFlowService:
         if report is not None:
             stored["game"] = report.game
             winner_team = report.winner_team
+            stored["remake"] = report.remake
             stored["closes"] = winner_team is not None and (
                 not automatic or (report.complete and not report.remake)
             )
@@ -381,6 +432,7 @@ class MatchVoteFlowService:
             stored["game"] = previous["game"]
             winner_team = vote.winner_team
             stored["closes"] = winner_team is not None
+            stored["remake"] = previous.get("remake")
 
         if vote is None:
             vote = MatchVote(match_id=match_id, player_id=key, lcu_game_id=lcu_game_id)

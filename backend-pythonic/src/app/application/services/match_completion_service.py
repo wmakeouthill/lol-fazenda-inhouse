@@ -11,6 +11,7 @@ Centraliza o encerramento real de uma partida custom:
 
 from __future__ import annotations
 
+from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import logging
@@ -38,6 +39,7 @@ from app.domain.repositories.match_repository import MatchRepository
 from app.domain.repositories.player_repository import PlayerRepository
 from app.domain.schemas.unified_match_data_mapper import UnifiedMatchDataMapper
 from app.infrastructure.cache.concurrency import event_bus
+from app.infrastructure.external.champion_service import get_champion_service
 
 logger = logging.getLogger(__name__)
 
@@ -93,13 +95,15 @@ class MatchCompletionService:
             raise MatchNotFoundError(match_id)
 
         winner_team, winner_side = self._resolve_winner(match, winner, lcu_match_data)
-        self._apply_lcu_context(match, lcu_match_data, lcu_game_id, winner_team)
 
         if match.match_status == MatchStatus.COMPLETED:
             if match.winner_team not in (None, winner_team):
                 raise ValidationError(
                     f"Partida {match_id} ja finalizada com vencedor {match.winner_team}"
                 )
+            # dados do LoL que chegam depois entram uma vez só; LP e vencedor ficam
+            if lcu_match_data and not match.lcu_match_data:
+                await self._fill_late_stats(match, lcu_match_data, lcu_game_id, winner_team)
             return MatchCompletionResult(
                 match=match,
                 winner_team=winner_team,
@@ -116,6 +120,8 @@ class MatchCompletionService:
                 match.status,
                 MatchStatus.IN_PROGRESS.value,
             )
+
+        self._apply_lcu_context(match, lcu_match_data, lcu_game_id, winner_team)
 
         monitoring_duration = await self._finalize_monitoring_if_needed(
             match_id,
@@ -154,6 +160,22 @@ class MatchCompletionService:
             reported_by=reported_by,
             lp_updates=lp_updates,
         )
+
+    async def _fill_late_stats(
+        self,
+        match: Match,
+        lcu_match_data: dict[str, Any],
+        lcu_game_id: Optional[int],
+        winner_team: int,
+    ) -> None:
+        """A única conta que se refaz aqui é a média de KDA, pelo histórico (E435)."""
+        self._apply_lcu_context(match, lcu_match_data, lcu_game_id, winner_team)
+        await self._match_repository.update(match)
+        history = await self._match_repository.get_kda_history(match.all_players, match.id)
+        history.append(match.participants_data or [])
+        for player in await self._load_players(match.all_players):
+            self._apply_player_kda(player, history)
+            await self._player_repository.update(player)
 
     async def _finalize_monitoring_if_needed(
         self,
@@ -311,6 +333,8 @@ class MatchCompletionService:
             match.lcu_match_data = lcu_match_data
             match.detected_by_lcu = True
             match.pick_ban_data = self._merge_pick_ban_data_with_lcu(match.pick_ban_data, lcu_match_data)
+            # o LoL pode dizer outro vencedor: vale o da casa
+            match.pick_ban_data["winningTeam"] = "blue" if winner_team == 1 else "red"
             match.participants_data = self._merge_participants_with_pick_ban(
                 match.participants_data,
                 match.pick_ban_data,
@@ -343,8 +367,9 @@ class MatchCompletionService:
         lcu_match_data: dict[str, Any],
     ) -> dict[str, Any]:
         merged_pick_ban_data = UnifiedMatchDataMapper.merge_lcu_data(
-            pick_ban_data=dict(pick_ban_data or {}),
+            pick_ban_data=deepcopy(pick_ban_data or {}),
             lcu_match_data=lcu_match_data,
+            champion_name=get_champion_service().name_of,
         )
         if "gameId" in lcu_match_data:
             merged_pick_ban_data["riotGameId"] = str(lcu_match_data.get("gameId", ""))

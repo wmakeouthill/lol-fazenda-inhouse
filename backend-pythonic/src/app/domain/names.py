@@ -29,6 +29,18 @@ def normalize_identity(value: Any) -> str:
     return clean_name(value).lower().replace("ς", "σ")
 
 
+def game_names(game: dict[str, Any]) -> dict[Any, str]:
+    """Jogo do LoL: participantId -> nome normalizado `nome#tag`."""
+    names: dict[Any, str] = {}
+    for identity in game.get("participantIdentities") or []:
+        player = identity.get("player") or {}
+        game_name, tag = player.get("gameName"), player.get("tagLine")
+        name = f"{game_name}#{tag}" if game_name and tag else player.get("summonerName")
+        if name:
+            names[identity.get("participantId")] = normalize_identity(name)
+    return names
+
+
 def stored_name(names: Iterable[str], wanted: str) -> Optional[str]:
     """O nome como está gravado em `names`, ou None."""
     target = normalize_identity(wanted)

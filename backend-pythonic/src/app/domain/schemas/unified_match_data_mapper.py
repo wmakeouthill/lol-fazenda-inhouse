@@ -13,10 +13,10 @@ Responsabilidades:
 
 import json
 import time
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 from app.domain.enums.lane import lane_badge
-from app.domain.names import normalize_identity
+from app.domain.names import game_names, normalize_identity
 from app.domain.entities.match import Match
 from app.domain.entities.player import Player
 from app.domain.schemas.unified_match_data import (
@@ -560,6 +560,7 @@ class UnifiedMatchDataMapper:
     def merge_lcu_data(
         pick_ban_data: dict,
         lcu_match_data: dict,
+        champion_name: Optional[Callable[[int], str]] = None,
     ) -> dict:
         """
         Mescla dados do LCU no pick_ban_data após fim da partida.
@@ -567,6 +568,7 @@ class UnifiedMatchDataMapper:
         Args:
             pick_ban_data: Dict atual do pick_ban_data
             lcu_match_data: Dados completos retornados pelo LCU
+            champion_name: nome pelo id, para o campeão realmente jogado
         
         Returns:
             pick_ban_data atualizado com dados do LCU
@@ -595,9 +597,10 @@ class UnifiedMatchDataMapper:
         pick_ban_data["lcuMatchData"] = lcu_match_data
         
         # Extrair stats dos participantes
-        participants = lcu_match_data.get("participants", [])
-        if participants and "teams" in pick_ban_data:
-            UnifiedMatchDataMapper._merge_participant_stats(pick_ban_data, participants)
+        if lcu_match_data.get("participants") and "teams" in pick_ban_data:
+            UnifiedMatchDataMapper._merge_participant_stats(
+                pick_ban_data, lcu_match_data, champion_name
+            )
         
         # Determinar vencedor
         teams_data = lcu_match_data.get("teams", [])
@@ -610,59 +613,89 @@ class UnifiedMatchDataMapper:
         return pick_ban_data
     
     @staticmethod
-    def _merge_participant_stats(pick_ban_data: dict, participants: list) -> None:
-        """Mescla stats dos participantes do LCU nos players."""
+    def _merge_participant_stats(
+        pick_ban_data: dict,
+        lcu_match_data: dict,
+        champion_name: Optional[Callable[[int], str]] = None,
+    ) -> None:
+        """
+        Estatística de cada participante do LoL no jogador da casa de mesmo nome, em qualquer time.
+
+        Campeão + time só para participante sem nome, e só entre quem ainda não foi casado.
+        """
         teams = pick_ban_data.get("teams", {})
-        
-        # Criar mapeamento por championId para encontrar jogadores
-        blue_players = teams.get("blue", {}).get("players", [])
-        red_players = teams.get("red", {}).get("players", [])
-        
-        for participant in participants:
-            champion_id = participant.get("championId")
-            team_id = participant.get("teamId", 0)
-            
-            # Encontrar jogador pelo championId
-            players = blue_players if team_id == 100 else red_players
-            
-            for player in players:
-                if player.get("championId") == champion_id:
-                    # Mesclar stats
-                    stats = participant.get("stats", {})
-                    
-                    player["kills"] = stats.get("kills", 0)
-                    player["deaths"] = stats.get("deaths", 0)
-                    player["assists"] = stats.get("assists", 0)
-                    player["doubleKills"] = stats.get("doubleKills", 0)
-                    player["tripleKills"] = stats.get("tripleKills", 0)
-                    player["quadraKills"] = stats.get("quadraKills", 0)
-                    player["pentaKills"] = stats.get("pentaKills", 0)
-                    player["totalDamageDealt"] = stats.get("totalDamageDealt", 0)
-                    player["totalDamageDealtToChampions"] = stats.get("totalDamageDealtToChampions", 0)
-                    player["totalDamageTaken"] = stats.get("totalDamageTaken", 0)
-                    player["goldEarned"] = stats.get("goldEarned", 0)
-                    player["totalMinionsKilled"] = stats.get("totalMinionsKilled", 0)
-                    player["neutralMinionsKilled"] = stats.get("neutralMinionsKilled", 0)
-                    player["cs"] = player["totalMinionsKilled"] + player["neutralMinionsKilled"]
-                    player["visionScore"] = stats.get("visionScore", 0)
-                    player["champLevel"] = stats.get("champLevel") or stats.get("championLevel", 0)
-                    player["championLevel"] = player["champLevel"]
-                    player["wardsPlaced"] = stats.get("wardsPlaced", 0)
-                    player["wardsKilled"] = stats.get("wardsKilled", 0)
-                    player["firstBloodKill"] = bool(stats.get("firstBloodKill"))
-                    player["spell1Id"] = participant.get("spell1Id")
-                    player["spell2Id"] = participant.get("spell2Id")
-                    items = [
-                        stats.get(f"item{item_index}", 0) or 0
-                        for item_index in range(7)
-                    ]
-                    player["items"] = items[:6]
-                    for item_index, item_id in enumerate(items):
-                        player[f"item{item_index}"] = item_id
-                    player["endGameStats"] = stats
-                    
+        players = [
+            (team_id, player)
+            for side, team_id in (("blue", 100), ("red", 200))
+            for player in teams.get(side, {}).get("players", [])
+        ]
+        by_name = {
+            normalize_identity(player.get("summonerName")): player for _, player in players
+        }
+        names = game_names(lcu_match_data)
+
+        matched: list[tuple[dict, dict]] = []
+        nameless: list[dict] = []
+        for participant in lcu_match_data["participants"]:
+            name = names.get(participant.get("participantId"))
+            if not name:
+                nameless.append(participant)
+            elif name in by_name:
+                matched.append((by_name[name], participant))
+
+        taken = {id(player) for player, _ in matched}
+        for participant in nameless:
+            for team_id, player in players:
+                if (
+                    id(player) not in taken
+                    and team_id == participant.get("teamId")
+                    and player.get("championId") == participant.get("championId")
+                ):
+                    taken.add(id(player))
+                    matched.append((player, participant))
                     break
-    
+
+        for player, participant in matched:
+            champion_id = participant.get("championId")
+            if champion_id and champion_id != player.get("championId"):
+                player["championId"] = champion_id
+                player["championName"] = (
+                    champion_name(champion_id) if champion_name else None
+                ) or f"Champion_{champion_id}"
+            UnifiedMatchDataMapper._apply_participant_stats(player, participant)
+
+    @staticmethod
+    def _apply_participant_stats(player: dict, participant: dict) -> None:
+        stats = participant.get("stats", {})
+
+        player["kills"] = stats.get("kills", 0)
+        player["deaths"] = stats.get("deaths", 0)
+        player["assists"] = stats.get("assists", 0)
+        player["doubleKills"] = stats.get("doubleKills", 0)
+        player["tripleKills"] = stats.get("tripleKills", 0)
+        player["quadraKills"] = stats.get("quadraKills", 0)
+        player["pentaKills"] = stats.get("pentaKills", 0)
+        player["totalDamageDealt"] = stats.get("totalDamageDealt", 0)
+        player["totalDamageDealtToChampions"] = stats.get("totalDamageDealtToChampions", 0)
+        player["totalDamageTaken"] = stats.get("totalDamageTaken", 0)
+        player["goldEarned"] = stats.get("goldEarned", 0)
+        player["totalMinionsKilled"] = stats.get("totalMinionsKilled", 0)
+        player["neutralMinionsKilled"] = stats.get("neutralMinionsKilled", 0)
+        player["cs"] = player["totalMinionsKilled"] + player["neutralMinionsKilled"]
+        player["visionScore"] = stats.get("visionScore", 0)
+        player["champLevel"] = stats.get("champLevel") or stats.get("championLevel", 0)
+        player["championLevel"] = player["champLevel"]
+        player["wardsPlaced"] = stats.get("wardsPlaced", 0)
+        player["wardsKilled"] = stats.get("wardsKilled", 0)
+        player["firstBloodKill"] = bool(stats.get("firstBloodKill"))
+        player["spell1Id"] = participant.get("spell1Id")
+        player["spell2Id"] = participant.get("spell2Id")
+        items = [stats.get(f"item{item_index}", 0) or 0 for item_index in range(7)]
+        player["items"] = items[:6]
+        for item_index, item_id in enumerate(items):
+            player[f"item{item_index}"] = item_id
+        player["endGameStats"] = stats
+
     @staticmethod
     def to_json(dto: UnifiedMatchData) -> str:
         """Serializa UnifiedMatchData para JSON."""
