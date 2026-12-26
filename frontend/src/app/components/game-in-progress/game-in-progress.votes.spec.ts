@@ -102,6 +102,8 @@ describe('partida em andamento: votos dos 10 (P24h)', () => {
 
     aviso({ matchId: 7, votedPlayers: nicks });
     expect(texto()).toContain('Todos os jogadores já informaram o jogo!');
+    expect(texto()).toContain(
+      'Se a partida não fechar sozinha, votem em “Azul venceu” ou “Vermelho venceu”, em Encerrar por voto.');
     expect(texto()).not.toMatch(/votaram|votação/i);
     expect(icones()).toEqual(nasDez('Já informou o jogo do LoL'));
     fixture.destroy();

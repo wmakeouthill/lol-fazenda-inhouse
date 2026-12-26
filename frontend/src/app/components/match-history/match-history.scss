@@ -358,9 +358,7 @@
             }
 
             .champion-level {
-              position: absolute;
-              bottom: 2px;
-              right: 2px;
+              width: fit-content;
               background: rgba(0, 0, 0, 0.8);
               color: #f0e6d2;
               font-size: 11px;
@@ -514,7 +512,7 @@
 
           .items-grid {
             display: grid;
-            grid-template-columns: repeat(6, 1fr);
+            grid-template-columns: repeat(4, 1fr);
             gap: 3px;
 
             .item-slot {
@@ -1327,7 +1325,6 @@
     }
 
     .match-list .match-item {
-      grid-template-columns: auto 1fr auto;
       gap: var(--spacing-sm);
 
       .champion-info {
@@ -1339,7 +1336,7 @@
         }
       }
 
-      .kda-section, .match-info {
+      .match-info {
         display: none;
       }
 
@@ -1722,7 +1719,7 @@
 
     .items-row {
       display: grid;
-      grid-template-columns: repeat(6, 1fr);
+      grid-template-columns: repeat(4, 1fr);
       gap: 1px;
       width: 100%;
       max-width: 150px;
@@ -1894,6 +1891,12 @@
 
   .kda-section-detailed {
     justify-content: center;
+
+    // na coluna única o selo esticaria pelo cartão todo
+    .lane-badge-detailed {
+      align-self: center;
+      width: 80px;
+    }
   }
 
   .items-section-detailed {
@@ -2006,7 +2009,7 @@
       }
 
       .items-section .items-grid {
-        grid-template-columns: repeat(3, 1fr);
+        grid-template-columns: repeat(4, 1fr);
         gap: 2px;
 
         .item-slot {
@@ -2014,6 +2017,30 @@
           height: 24px;
         }
       }
+    }
+  }
+}
+
+.no-stats {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+// C-N1: até 992px as colunas fixas não cabem; a linha quebra em vez de cortar.
+// A regra de 992px acima perde por especificidade.
+@media (max-width: 992px) {
+  .match-history .match-list .match-item {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+
+    .match-actions {
+      margin-left: auto; // sozinha na linha, a seta fica à direita
+    }
+
+    .match-details-expanded {
+      flex-basis: 100%;
+      min-width: 0;
     }
   }
 }

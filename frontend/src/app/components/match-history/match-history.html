@@ -117,11 +117,11 @@
           class="summary-value"
           [class.positive]="getTabStats().totalMMRGained > 0"
         >
-          {{ getTabStats().totalMMRGained > 0 ? '+' : '' }}{{
+          {{ getTabAverageGain() === null ? '—' : (getTabStats().totalMMRGained > 0 ? '+' : '') +
           getTabStats().totalMMRGained }}
         </div>
         <div class="summary-label">
-          {{ isRiotTab() ? 'LP Total' : 'MMR Total' }}
+          LP Total
         </div>
       </div>
     </div>
@@ -183,7 +183,7 @@
               {{ getLaneName(match.playerStats?.lane ||
               match.playerStats?.assignedLane || '') }}
             </div>
-            <div class="champion-level">
+            <div class="champion-level" *ngIf="match.playerStats?.hasStats !== false">
               Nível {{ match.playerStats?.championLevel || 'N/A' }}
             </div>
           </div>
@@ -191,11 +191,14 @@
 
         <!-- KDA -->
         <div class="kda-section">
+          <span class="no-stats" *ngIf="match.playerStats?.hasStats === false">Dados do LoL indisponíveis</span>
           <div class="kda-stats">
-            <span class="kda">{{ getKDA(match) }}</span>
-            <span class="kda-ratio"
-              >{{ getKDARatio(match).toFixed(2) }} KDA</span
-            >
+            <ng-container *ngIf="match.playerStats?.hasStats !== false">
+              <span class="kda">{{ getKDA(match) }}</span>
+              <span class="kda-ratio"
+                >{{ getKDARatio(match).toFixed(2) }} KDA</span
+              >
+            </ng-container>
             <span
               class="lane-badge-history"
               [ngClass]="{
@@ -237,7 +240,7 @@
 
         <!-- Items -->
         <div class="items-section">
-          <div class="items-grid">
+          <div class="items-grid" *ngIf="match.playerStats?.hasStats !== false">
             <div
               *ngFor="let item of getPlayerItems(match); let i = index"
               class="item-slot"
@@ -344,7 +347,7 @@
                             >
                               {{ participant.championName?.charAt(0) || '?' }}
                             </div>
-                            <span class="champion-level"
+                            <span class="champion-level" *ngIf="participant.hasStats !== false"
                               >{{ participant.champLevel }}</span
                             >
                             <!-- LP ao lado direito da imagem (somente para custom matches) -->
@@ -385,19 +388,21 @@
 
                         <!-- KDA Section -->
                         <div class="kda-section-detailed">
-                          <div class="kda-main">
-                            <span class="kills">{{ participant.kills }}</span>
-                            <span class="separator">/</span>
-                            <span class="deaths">{{ participant.deaths }}</span>
-                            <span class="separator">/</span>
-                            <span class="assists"
-                              >{{ participant.assists }}</span
-                            >
-                          </div>
-                          <div class="kda-ratio">
-                            {{ getParticipantKDARatio(participant).toFixed(2)
-                            }}:1 KDA
-                          </div>
+                          <ng-container *ngIf="participant.hasStats !== false">
+                            <div class="kda-main">
+                              <span class="kills">{{ participant.kills }}</span>
+                              <span class="separator">/</span>
+                              <span class="deaths">{{ participant.deaths }}</span>
+                              <span class="separator">/</span>
+                              <span class="assists"
+                                >{{ participant.assists }}</span
+                              >
+                            </div>
+                            <div class="kda-ratio">
+                              {{ getParticipantKDARatio(participant).toFixed(2)
+                              }}:1 KDA
+                            </div>
+                          </ng-container>
                           <div
                             class="lane-badge-detailed"
                             [ngClass]="{
@@ -421,8 +426,10 @@
                           </div>
                         </div>
 
+                        <span class="no-stats" *ngIf="participant.hasStats === false">Dados do LoL indisponíveis</span>
+
                         <!-- Items Section -->
-                        <div class="items-section-detailed">
+                        <div class="items-section-detailed" *ngIf="participant.hasStats !== false">
                           <div class="items-row">
                             <div
                               *ngFor="let item of getParticipantItems(participant); let i = index"
@@ -528,7 +535,7 @@
                             >
                               {{ participant.championName?.charAt(0) || '?' }}
                             </div>
-                            <span class="champion-level"
+                            <span class="champion-level" *ngIf="participant.hasStats !== false"
                               >{{ participant.champLevel }}</span
                             >
                             <!-- LP ao lado direito da imagem (somente para custom matches) -->
@@ -569,19 +576,21 @@
 
                         <!-- KDA Section -->
                         <div class="kda-section-detailed">
-                          <div class="kda-main">
-                            <span class="kills">{{ participant.kills }}</span>
-                            <span class="separator">/</span>
-                            <span class="deaths">{{ participant.deaths }}</span>
-                            <span class="separator">/</span>
-                            <span class="assists"
-                              >{{ participant.assists }}</span
-                            >
-                          </div>
-                          <div class="kda-ratio">
-                            {{ getParticipantKDARatio(participant).toFixed(2)
-                            }}:1 KDA
-                          </div>
+                          <ng-container *ngIf="participant.hasStats !== false">
+                            <div class="kda-main">
+                              <span class="kills">{{ participant.kills }}</span>
+                              <span class="separator">/</span>
+                              <span class="deaths">{{ participant.deaths }}</span>
+                              <span class="separator">/</span>
+                              <span class="assists"
+                                >{{ participant.assists }}</span
+                              >
+                            </div>
+                            <div class="kda-ratio">
+                              {{ getParticipantKDARatio(participant).toFixed(2)
+                              }}:1 KDA
+                            </div>
+                          </ng-container>
                           <div
                             class="lane-badge-detailed"
                             [ngClass]="{
@@ -605,8 +614,10 @@
                           </div>
                         </div>
 
+                        <span class="no-stats" *ngIf="participant.hasStats === false">Dados do LoL indisponíveis</span>
+
                         <!-- Items Section -->
-                        <div class="items-section-detailed">
+                        <div class="items-section-detailed" *ngIf="participant.hasStats !== false">
                           <div class="items-row">
                             <div
                               *ngFor="let item of getParticipantItems(participant); let i = index"
@@ -666,7 +677,8 @@
             <!-- Player's Detailed Stats (Below Teams) -->
             <div class="player-detailed-stats">
               <h4>Suas Estatísticas Detalhadas</h4>
-              <div class="detailed-stats-grid">
+              <span class="no-stats" *ngIf="match.playerStats?.hasStats === false">Dados do LoL indisponíveis</span>
+              <div class="detailed-stats-grid" *ngIf="match.playerStats?.hasStats !== false">
                 <div class="stat-item">
                   <span class="stat-label">Ouro Coletado:</span>
                   <span class="stat-value"
@@ -762,9 +774,9 @@
             <h4>LP por Partida</h4>
             <div
               class="performance-value"
-              [class.positive]="getTabAverageGain() > 0"
+              [class.positive]="(getTabAverageGain() ?? 0) > 0"
             >
-              {{ getTabAverageGain().toFixed(1) }}
+              {{ getTabAverageGain()?.toFixed(1) ?? '—' }}
             </div>
           </div>
 

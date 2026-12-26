@@ -1,4 +1,4 @@
-import { firstValueFrom } from 'rxjs';
+import { catchError, EMPTY, exhaustMap, firstValueFrom, from, Subscription, take, takeWhile, timer } from 'rxjs';
 import type { ApiService } from './api';
 
 type ReportApi = Pick<ApiService, 'getLCUMatchHistoryAll' | 'getLCUGameDetails' | 'reportGame'>;
@@ -28,4 +28,23 @@ export async function reportFinishedGame(
   }
   handled.add(latest.gameId);
   return answer;
+}
+
+/** De quanto em quanto tempo o app procura o jogo acabado no histórico do LoL. */
+export const REPORT_EVERY_MS = 30_000;
+// 90 minutos: o voto à mão pode fechar a partida antes de o jogo do LoL acabar
+const TRIES_AFTER_LEAVING = 180;
+
+/** A tela do jogo saiu: o relato segue sozinho, sem aviso, até o servidor usar o jogo ou o prazo acabar. */
+export function reportAfterLeaving(
+  api: ReportApi,
+  matchId: number,
+  summonerName: string,
+  handled: Set<number>,
+): Subscription {
+  return timer(REPORT_EVERY_MS, REPORT_EVERY_MS).pipe(
+    take(TRIES_AFTER_LEAVING),
+    exhaustMap(() => from(reportFinishedGame(api, matchId, summonerName, handled)).pipe(catchError(() => EMPTY))),
+    takeWhile(answer => !answer?.linked),
+  ).subscribe();
 }

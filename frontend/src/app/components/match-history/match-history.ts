@@ -9,6 +9,9 @@ import { ChampionService } from '../../services/champion.service';
 import { DataDragonService } from '../../services/data-dragon.service';
 import { interval, Subject, Subscription, takeUntil } from 'rxjs';
 
+/** O LoL entregou os números desta pessoa? Zero é número; ausência não é. */
+const hasStats = (participant: any): boolean => participant?.kills != null;
+
 @Component({
   selector: 'app-match-history',
   standalone: true,
@@ -344,14 +347,14 @@ export class MatchHistoryComponent implements OnInit, OnDestroy {
       const playerData = participantsData.find(isCurrentPlayer);
       const result = customMatchResult({ ...match, participantsData }, this.player);
       const playerWon = result.won ?? false;
-      const playerLpChange = result.lpChange ?? 0;
       const lpChanges: any = this.parseJsonObject(lpChangesSource);
 
       // Mapear participantes para estrutura do frontend
       const mappedMatch = {
         id: matchId,
         createdAt: new Date(createdAt),
-        duration: match.duration || 0,
+        // sem nada do LoL, a medida da casa não é a duração do jogo
+        duration: participantsData.some(hasStats) ? match.duration || 0 : 0,
         gameMode,
         gameVersion,
 
@@ -386,9 +389,11 @@ export class MatchHistoryComponent implements OnInit, OnDestroy {
             item3: p.item3 || 0,
             item4: p.item4 || 0,
             item5: p.item5 || 0,
+            item6: p.item6 || 0,
             spell1Id: p.spell1Id || 0,
             spell2Id: p.spell2Id || 0,
-            laneBadge: p.laneBadge || null
+            laneBadge: p.laneBadge || null,
+            hasStats: hasStats(p)
           };
         }),
 
@@ -423,9 +428,11 @@ export class MatchHistoryComponent implements OnInit, OnDestroy {
             item3: p.item3 || 0,
             item4: p.item4 || 0,
             item5: p.item5 || 0,
+            item6: p.item6 || 0,
             spell1Id: p.spell1Id || 0,
             spell2Id: p.spell2Id || 0,
-            laneBadge: p.laneBadge || null
+            laneBadge: p.laneBadge || null,
+            hasStats: hasStats(p)
           };
         }),
 
@@ -451,7 +458,7 @@ export class MatchHistoryComponent implements OnInit, OnDestroy {
           assists: playerData.assists || 0,
           isWin: playerWon,
           mmrChange: 0,
-          lpChange: playerLpChange, // ✅ LP do jogador extraído de lp_changes
+          lpChange: result.lpChange ?? undefined, // LP que a casa gravou; sem registro, nada
           championLevel: playerData.champLevel ?? playerData.championLevel ?? 18,
           firstBloodKill: playerData.firstBloodKill || false,
           doubleKills: playerData.doubleKills ?? playerData.stats?.doubleKills ?? playerData.endGameStats?.doubleKills ?? 0,
@@ -464,8 +471,10 @@ export class MatchHistoryComponent implements OnInit, OnDestroy {
             playerData.item2 || 0,
             playerData.item3 || 0,
             playerData.item4 || 0,
-            playerData.item5 || 0
+            playerData.item5 || 0,
+            playerData.item6 || 0
           ],
+          hasStats: hasStats(playerData),
           goldEarned: playerData.goldEarned || 0,
           totalDamageDealt: playerData.totalDamageDealt ?? playerData.totalDamageDealtToChampions ?? 0,
           totalDamageDealtToChampions: playerData.totalDamageDealtToChampions ?? playerData.totalDamageDealt ?? 0,
@@ -488,7 +497,8 @@ export class MatchHistoryComponent implements OnInit, OnDestroy {
           assists: 0,
           isWin: false,
           mmrChange: 0,
-          lpChange: 0
+          lpChange: result.lpChange ?? undefined,
+          hasStats: false
         }
       };
 
@@ -545,7 +555,7 @@ export class MatchHistoryComponent implements OnInit, OnDestroy {
         teamId: fallbackTeamId,
         summonerName: String(participant || ''),
         championName: 'Unknown',
-        items: [0, 0, 0, 0, 0, 0],
+        items: [0, 0, 0, 0, 0, 0, 0],
         totalMinionsKilled: 0,
         totalDamageDealtToChampions: 0,
         champLevel: 18,
@@ -575,6 +585,7 @@ export class MatchHistoryComponent implements OnInit, OnDestroy {
       item3: items[3],
       item4: items[4],
       item5: items[5],
+      item6: items[6],
       totalMinionsKilled: participant.totalMinionsKilled ?? participant.cs ?? 0,
       totalDamageDealt:
         participant.totalDamageDealt ??
@@ -642,7 +653,14 @@ export class MatchHistoryComponent implements OnInit, OnDestroy {
       pickBanData?.lcu_match_data
     );
 
-    return Array.isArray(lcuMatchData?.participants) ? lcuMatchData.participants : [];
+    if (!Array.isArray(lcuMatchData?.participants)) return [];
+    // o nome de cada um no LoL vem à parte, em participantIdentities
+    const identities: any[] = lcuMatchData.participantIdentities ?? [];
+    return lcuMatchData.participants.map((participant: any) => {
+      const identity = identities.find(entry => entry.participantId === participant.participantId);
+      const name = fullName(identity?.player);
+      return name ? { ...participant, summonerName: name } : participant;
+    });
   }
 
   private enrichHistoryParticipantWithLcuStats(participant: any, lcuParticipants: any[]): any {
@@ -655,6 +673,10 @@ export class MatchHistoryComponent implements OnInit, OnDestroy {
     return {
       ...participant,
       endGameStats: participant.endGameStats ?? lcuStats,
+      kills: participant.kills ?? lcuStats.kills,
+      deaths: participant.deaths ?? lcuStats.deaths,
+      assists: participant.assists ?? lcuStats.assists,
+      goldEarned: participant.goldEarned ?? lcuStats.goldEarned,
       totalDamageDealt: participant.totalDamageDealt ?? lcuStats.totalDamageDealt,
       totalDamageDealtToChampions:
         participant.totalDamageDealtToChampions ?? lcuStats.totalDamageDealtToChampions,
@@ -703,9 +725,17 @@ export class MatchHistoryComponent implements OnInit, OnDestroy {
       }
     }
 
+    // pelo nome, em qualquer time; campeão e time só para quem o LoL não nomeou
+    const name = fullName(participant);
+    const byName = lcuParticipants.find((lcuParticipant: any) => sameName(lcuParticipant.summonerName, name));
+    if (byName) {
+      return byName;
+    }
+
     const championId = this.coerceOptionalNumber(participant.championId);
     const teamId = this.getRiotTeamId(participant);
     return lcuParticipants.find((lcuParticipant: any) =>
+      !lcuParticipant.summonerName &&
       championId !== null &&
       this.coerceOptionalNumber(lcuParticipant.championId) === championId &&
       this.getRiotTeamId(lcuParticipant) === teamId
@@ -738,14 +768,14 @@ export class MatchHistoryComponent implements OnInit, OnDestroy {
 
   private normalizeParticipantItems(participant: any): number[] {
     if (!participant || typeof participant !== 'object') {
-      return [0, 0, 0, 0, 0, 0];
+      return [0, 0, 0, 0, 0, 0, 0];
     }
 
     const endGameStats = participant.endGameStats || {};
     const stats = participant.stats || {};
     const itemArray = Array.isArray(participant.items) ? participant.items : [];
 
-    return [0, 1, 2, 3, 4, 5].map(index => this.resolveItemId(
+    return [0, 1, 2, 3, 4, 5, 6].map(index => this.resolveItemId(
       participant[`item${index}`] ??
       stats[`item${index}`] ??
       endGameStats[`item${index}`] ??
@@ -872,7 +902,7 @@ export class MatchHistoryComponent implements OnInit, OnDestroy {
    */
   getTabAverageGain() {
     const strategy = this.getCurrentStrategy();
-    return strategy ? strategy.getAverageGain() : 0;
+    return strategy ? strategy.getAverageGain() : null;
   }
 
   /**
@@ -954,8 +984,11 @@ export class MatchHistoryComponent implements OnInit, OnDestroy {
   }
 
   getAverageKDA(): string {
-    const matches = this.getCurrentMatches();
-    if (matches.length === 0) return '0.0 / 0.0 / 0.0';
+    const all = this.getCurrentMatches();
+    if (all.length === 0) return '0.0 / 0.0 / 0.0';
+    // partida sem os dados do LoL não é uma partida de zero abates
+    const matches = all.filter(m => (m.playerStats as any)?.hasStats !== false);
+    if (matches.length === 0) return '—';
 
     const totalKills = matches.reduce((sum, m) => sum + (m.playerStats?.kills || 0), 0);
     const totalDeaths = matches.reduce((sum, m) => sum + (m.playerStats?.deaths || 0), 0);
@@ -968,19 +1001,13 @@ export class MatchHistoryComponent implements OnInit, OnDestroy {
     return `${avgKills} / ${avgDeaths} / ${avgAssists}`;
   }
 
-  getAverageGain(): number {
-    const matches = this.getCurrentMatches();
-    if (matches.length === 0) return 0;
+  /** Média do LP gravado nas partidas; `null` se nenhuma tem (o LoL não informa LP). */
+  getAverageGain(): number | null {
+    const gains = this.getCurrentMatches()
+      .map(m => m.playerStats?.lpChange)
+      .filter((gain): gain is number => typeof gain === 'number');
 
-    const totalGain = matches.reduce((sum, m) => {
-      if (this.activeTab === 'riot') {
-        return sum + (m.playerStats?.lpChange || m.playerStats?.mmrChange || 0);
-      } else {
-        return sum + (m.playerStats?.mmrChange || 0);
-      }
-    }, 0);
-
-    return totalGain / matches.length;
+    return gains.length ? gains.reduce((sum, gain) => sum + gain, 0) / gains.length : null;
   }
 
   // ========== UTILITY METHODS (from original component) ==========
@@ -997,8 +1024,7 @@ export class MatchHistoryComponent implements OnInit, OnDestroy {
   }
 
   getKDARatio(match: Match): number {
-    if (!match.playerStats || match.playerStats.deaths === 0) return 0;
-    return ((match.playerStats.kills + match.playerStats.assists) / match.playerStats.deaths);
+    return this.getParticipantKDARatio(match.playerStats);
   }
 
   getTimeAgo(date: Date): string {
@@ -1077,6 +1103,7 @@ export class MatchHistoryComponent implements OnInit, OnDestroy {
               item3: p.stats?.item3 ?? p.item3 ?? 0,
               item4: p.stats?.item4 ?? p.item4 ?? 0,
               item5: p.stats?.item5 ?? p.item5 ?? 0,
+              item6: p.stats?.item6 ?? p.item6 ?? 0,
               summoner1Id: p.spell1Id ?? p.stats?.spell1Id ?? 0,
               summoner2Id: p.spell2Id ?? p.stats?.spell2Id ?? 0
             };
@@ -1886,6 +1913,7 @@ export class MatchHistoryComponent implements OnInit, OnDestroy {
           item3: p.stats?.item3 || 0,
           item4: p.stats?.item4 || 0,
           item5: p.stats?.item5 || 0,
+          item6: p.stats?.item6 || 0,
           isCurrentPlayer: isCurrentPlayer,
           // Preservar/derivar teamId para separação das equipes
           teamId: (p.teamId !== undefined && p.teamId !== null)
@@ -2020,9 +2048,9 @@ export class MatchHistoryComponent implements OnInit, OnDestroy {
             currentPlayerData.stats?.item2 || currentPlayerData.item2 || 0,
             currentPlayerData.stats?.item3 || currentPlayerData.item3 || 0,
             currentPlayerData.stats?.item4 || currentPlayerData.item4 || 0,
-            currentPlayerData.stats?.item5 || currentPlayerData.item5 || 0
+            currentPlayerData.stats?.item5 || currentPlayerData.item5 || 0,
+            currentPlayerData.stats?.item6 || currentPlayerData.item6 || 0
           ],
-          lpChange: 0,
           goldEarned: currentPlayerData.stats?.goldEarned || currentPlayerData.goldEarned || 0,
           totalDamageDealt: currentPlayerData.stats?.totalDamageDealt || currentPlayerData.totalDamageDealt || 0,
           totalDamageDealtToChampions: currentPlayerData.stats?.totalDamageDealtToChampions || currentPlayerData.totalDamageDealtToChampions || 0,

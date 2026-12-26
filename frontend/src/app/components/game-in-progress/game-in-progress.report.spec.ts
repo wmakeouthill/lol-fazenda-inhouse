@@ -58,6 +58,26 @@ describe('partida em andamento: relato do fim do jogo (E353)', () => {
     discardPeriodicTasks();
   }));
 
+  it('a tela sai antes de o jogo acabar (voto à mão): o relato ainda vai, sem aviso', fakeAsync(() => {
+    const { api, screen, avisos } = tela(true);
+
+    screen.startResultReport();
+    tick(0);
+    screen.gameData = signal(null);
+    screen.ngOnDestroy();
+    api.getLCUMatchHistoryAll.and.returnValue(
+      of({ matches: [{ gameId: 5, gameCreation: 1, queueId: 0 }] }),
+    );
+    api.reportGame.and.returnValue(
+      of({ hasConsensus: true, linked: false, linkReason: 'Os relatos do jogo não batem' }),
+    );
+    tick(60_000);
+
+    expect(api.reportGame.calls.allArgs()).toEqual([[7, 'Jog#BR1', { gameId: 5 }, true]]);
+    expect(avisos.tell).not.toHaveBeenCalled();
+    discardPeriodicTasks();
+  }));
+
   it('no navegador não lê o LoL', fakeAsync(() => {
     const { api, screen } = tela(false);
 

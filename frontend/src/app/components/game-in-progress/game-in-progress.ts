@@ -5,7 +5,7 @@ import { ApiService, ADMIN_UNKNOWN } from '../../services/api';
 import { championFromActions, ChampionService } from '../../services/champion.service';
 import { interval, timer, from, Subscription, Observable, of, firstValueFrom, EMPTY, Subject } from 'rxjs';
 import { shareReplay, exhaustMap, catchError, takeUntil, retry } from 'rxjs/operators';
-import { reportFinishedGame } from '../../services/game-report';
+import { REPORT_EVERY_MS, reportAfterLeaving, reportFinishedGame } from '../../services/game-report';
 import { historyProblem, NO_CUSTOM_GAME, recentCustomGames } from '../../services/lol-history';
 import { ProfileIconService } from '../../services/profile-icon.service';
 import { BotService } from '../../services/bot.service';
@@ -176,6 +176,7 @@ export class GameInProgressComponent implements OnInit, OnDestroy, OnChanges {
   private readonly stopHistorySearch = new Subject<void>();
   /** Jogos do histórico já mandados ao servidor nesta partida. */
   private readonly reportedGames = new Set<number>();
+  private reporting?: { matchId: number; name: string };
 
   // ✅ CACHE: Para evitar recalcular a cada ciclo de detecção de mudanças
   private cachedTeamPlayers: Map<TeamColor, any[]> = new Map();
@@ -298,6 +299,10 @@ export class GameInProgressComponent implements OnInit, OnDestroy, OnChanges {
   }
 
   ngOnDestroy() {
+    // o jogo do LoL pode acabar depois: o relato não depende desta tela
+    if (this.reportTimer && this.reporting) {
+      reportAfterLeaving(this.apiService, this.reporting.matchId, this.reporting.name, this.reportedGames);
+    }
     this.stopHistorySearch.next();
     this.stopTimers();
     this.cleanupVoteWebSocketListeners(); // ✅ NOVO: Limpar listeners WebSocket
@@ -330,7 +335,7 @@ export class GameInProgressComponent implements OnInit, OnDestroy, OnChanges {
     if (!this.apiService.isElectron()) return;
 
     this.reportTimer?.unsubscribe();
-    this.reportTimer = timer(0, 30_000).pipe(
+    this.reportTimer = timer(0, REPORT_EVERY_MS).pipe(
       exhaustMap(() => {
         const player = this.currentPlayer();
         const name = player?.gameName && player?.tagLine
@@ -338,6 +343,7 @@ export class GameInProgressComponent implements OnInit, OnDestroy, OnChanges {
           : this.summonerName;
         const matchId = this.matchId;
         if (!matchId || !name) return EMPTY;
+        this.reporting = { matchId, name };
         // LoL fechado ou servidor fora: tenta de novo na próxima volta
         return from(reportFinishedGame(this.apiService, matchId, name, this.reportedGames))
           .pipe(catchError(() => EMPTY));
